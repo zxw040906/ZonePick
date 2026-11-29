@@ -1,0 +1,31 @@
+{
+  "run_id": "quality-20261129T165812-c197d6c2",
+  "date": "2026-11-29",
+  "code_commit": "7e3d76f4d1cf928f7ecaf16dbfa41d423da6ab2c",
+  "dataset_version": "small_v2",
+  "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+  "evaluation_protocol": "physical-M0-reverberant-v1",
+  "mic_counts": [
+    8,
+    6,
+    4,
+    3,
+    2
+  ],
+  "algorithms": {},
+  "model": {},
+  "checkpoint": null,
+  "seed": 42,
+  "environment": {
+    "python": "3.10.22",
+    "numpy": "2.2.6"
+  },
+  "training_steps": null,
+  "splits": {
+    "train": 8000,
+    "val": 1000,
+    "test": 1000
+  },
+  "status": "completed",
+  "development_validation": true
+}

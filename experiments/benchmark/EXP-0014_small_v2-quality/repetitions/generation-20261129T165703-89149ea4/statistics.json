@@ -1,0 +1,84 @@
+{
+  "scenes": 10000,
+  "newly_generated": 8000,
+  "elapsed_seconds": 1268.2384381450247,
+  "new_scenes_per_second": 6.307962098752593,
+  "bytes": 47145078069,
+  "peak": 0.9850000739097595,
+  "max_snr_error_db": 5.178133211103386e-07,
+  "speaker_overlap": 0,
+  "speech_path_overlap": 0,
+  "noise_recording_overlap": 0,
+  "speakers": {
+    "train": 349,
+    "val": 44,
+    "test": 43
+  },
+  "languages": {
+    "zh": 3522,
+    "en": 3566,
+    "mixed": 2912
+  },
+  "speakers_per_scene": {
+    "2": 1898,
+    "3": 1903,
+    "1": 1250,
+    "4": 4949
+  },
+  "occupancy": {
+    "FL": 7623,
+    "RR": 7692,
+    "RL": 7643,
+    "FR": 7593
+  },
+  "snr": {
+    "5": 1402,
+    "20": 1473,
+    "0": 1398,
+    "10": 1458,
+    "minus5": 1435,
+    "None": 1438,
+    "15": 1396
+  },
+  "noise_types": {
+    "driving": 10102,
+    "ventilation": 1458,
+    "clean": 1438,
+    "ambient": 80
+  },
+  "schedules": {
+    "continuous": 1975,
+    "overlap": 1954,
+    "alternating": 2071,
+    "pause": 2002,
+    "staggered": 1998
+  },
+  "absorption": {
+    "0.35": 3936,
+    "0.55": 4064,
+    "0.62": 484,
+    "0.42": 516,
+    "0.68": 487,
+    "0.48": 513
+  },
+  "overlap_bins": {
+    "9": 1507,
+    "0": 3037,
+    "7": 786,
+    "8": 2228,
+    "6": 983,
+    "5": 701,
+    "4": 401,
+    "2": 103,
+    "3": 232,
+    "1": 22
+  },
+  "observed_rir_ids_overlap": 0,
+  "observed_identities_overlap": 0,
+  "observed_locations_overlap": 0,
+  "observed_noise_groups_overlap": 0,
+  "overlap_mean": 0.5256359999999991,
+  "activity_mean": 0.8720336666666666,
+  "rir_cpu_seconds": 1727.0777478172677,
+  "additive_error_max": 2.384185791015625e-07
+}
