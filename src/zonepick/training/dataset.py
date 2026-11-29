@@ -1,4 +1,4 @@
-"""Picklable HDF5 dataset with per-read worker-owned file handles."""
+"""可序列化的 HDF5 数据集。每次读取时由当前进程独立打开文件。"""
 from bisect import bisect_right
 import json
 from pathlib import Path
@@ -38,15 +38,24 @@ class FourZoneDataset(Dataset):
         with h5py.File(self.files[shard]) as store:
             length = store["mixture"].shape[-1]
             size = self.samples or length
-            frame = self.config.get("acoustics", {}).get("activity_frame_samples", 1)
-            range_ = (length-size)//frame
-            offset = (int(np.random.default_rng(np.random.SeedSequence([self.seed, self.epoch, index]))
-                          .integers(range_+1)) if self.split == "train" else range_//2) * frame
-            span = slice(offset, offset+size)
+            frame_samples = self.config.get("acoustics", {}).get("activity_frame_samples", 1)
+            last_start_frame = (length - size) // frame_samples
+            start_frame = last_start_frame // 2
+            if self.split == "train":
+                # 裁剪位置由轮次和样本编号决定，避免读取进程的调度顺序影响结果。
+                seed = np.random.SeedSequence([self.seed, self.epoch, index])
+                rng = np.random.default_rng(seed)
+                start_frame = int(rng.integers(last_start_frame + 1))
+            start_sample = start_frame * frame_samples
+            stop_sample = start_sample + size
+            span = slice(start_sample, stop_sample)
             mixture = self.layout.select(store["mixture"][local, :, span])
             reference = store["reference"][local, :, span]
             if self.include_activity:
                 if "activity" not in store:
                     raise ValueError("Stored activity is unavailable on this dataset")
-                return mixture, reference, store["activity"][local, :, offset//frame:-(-(offset+size)//frame)]
+                # 结束帧向上取整，纳入只被裁剪窗口覆盖一部分的最后一帧。
+                stop_frame = (stop_sample + frame_samples - 1) // frame_samples
+                activity = store["activity"][local, :, start_frame:stop_frame]
+                return mixture, reference, activity
         return mixture, reference

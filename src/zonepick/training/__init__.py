@@ -1,1 +1,1 @@
-"""PyTorch development training and public-observation inference."""
+"""基于 PyTorch 的开发训练与公开观测推理。"""

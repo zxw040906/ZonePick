@@ -81,6 +81,7 @@ class MvdrAlgorithm(Algorithm):
             if scale == 0:
                 weights[f] = steering[f] / len(mics)
                 continue
+            # 按最大元素幅度缩放协方差，归一化后的波束权重与该比例无关。
             matrix = matrix / scale
             if np.linalg.cond(matrix) > 1e10:
                 matrix += 1e-8 * np.eye(len(mics))

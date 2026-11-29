@@ -1,4 +1,4 @@
-"""Own and clean only a temporary directory allocated by the current run."""
+"""管理并清理当前运行创建的临时目录。"""
 
 from contextlib import contextmanager
 from pathlib import Path
@@ -8,7 +8,7 @@ import tempfile
 
 @contextmanager
 def temporary_run(project_root):
-    """Create a private run root and remove it only while its identity matches."""
+    """创建独立的运行目录，清理前核验目录仍是本次创建的实例。"""
     root = Path(project_root).resolve()
     runs = root / "runs"
     runs.mkdir(exist_ok=True)

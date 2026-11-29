@@ -1,4 +1,4 @@
-"""Read local research artifacts and render explicitly requested listening samples."""
+"""读取本地实验产物，按用户请求生成试听样本。"""
 
 from functools import lru_cache
 import hashlib
@@ -195,7 +195,7 @@ class Workbench:
                               activity=activity[index] if activity is not None else None,
                               si_sdri_db=score - base if base is not None else None,
                               residual_power=float(np.mean(estimate[index] ** 2)) if not active and estimate is not None else None))
-        # Historic development shards follow the generator's split-specific seat offset.
+        # 旧版分片未记录逐场景位置，按原生成器的集合偏移重建坐标。
         positions = []
         for source in metadata["sources"]:
             index = ZONE_ORDER.index(source["zone"])

@@ -1,4 +1,4 @@
-"""Bounded, resumable fixed-zone baseline training."""
+"""在指定步数内训练固定四区基线，并支持从检查点续跑。"""
 from contextlib import nullcontext
 import hashlib
 import os
@@ -206,7 +206,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
             progress.update(force=True, validation_loss=value, best_val_loss=best,
                             latest_checkpoint=latest.name, step=step, epoch=epoch)
     if world > 1:
-        # DDP synchronizes gradients; verify the trained parameters agree between ranks.
+        # 分布式训练同步梯度，结束后检查各进程的参数是否一致。
         for parameter in model.parameters():
             reference = parameter.detach().clone()
             dist.broadcast(reference, src=0)

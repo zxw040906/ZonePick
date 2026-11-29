@@ -1,4 +1,4 @@
-"""Versioned randomized development scenes and offline quality measurements."""
+"""随机生成 V2 开发场景，并记录分片质量指标。"""
 from dataclasses import asdict, replace
 import json
 from math import gcd
@@ -57,7 +57,7 @@ def validate_protocol(protocol):
 
 
 def noise_pools(index, seed, samples, dns):
-    """Isolate conservative vehicle groups and retain the V1 DNS reservation."""
+    """按车辆组隔离实测噪声，并沿用 V1 的 DNS 噪声预留划分。"""
     groups = {}
     frames = samples / RATE
     for line in (Path(index) / "noise.jsonl").read_text().splitlines():
@@ -79,22 +79,24 @@ def noise_pools(index, seed, samples, dns):
 def sample_geometry(rng, protocol):
     base = load_car_geometry()
     scale = np.asarray(protocol["room_scales"][int(rng.integers(len(protocol["room_scales"])))])
-    points = lambda coordinates: tuple(tuple(float(x) for x in np.asarray(p) * scale) for p in coordinates)
+    def scale_points(coordinates):
+        return tuple(tuple(float(x) for x in np.asarray(point) * scale) for point in coordinates)
+
     bounds = tuple(np.asarray(base.zones.dimensions) * scale)
     dividers = tuple(np.asarray(base.zones.dividers) * scale[:2])
     zones = replace(base.zones, dimensions=bounds, dividers=dividers,
-                    representatives=points(base.zones.representatives))
+                    representatives=scale_points(base.zones.representatives))
     mics = tuple(zones.check_point(p) for p in
-                 np.asarray(points(base.microphones)) + rng.uniform(-protocol["mic_jitter_m"],
+                 np.asarray(scale_points(base.microphones)) + rng.uniform(-protocol["mic_jitter_m"],
                                                                     protocol["mic_jitter_m"], (10, 3)))
     layouts = tuple(replace(layout, microphone_positions=tuple(mics[int(id_[1:])] for id_ in layout.channel_ids))
                     for layout in base.layouts)
-    return replace(base, zones=zones, microphones=mics, seats=points(base.seats),
-                   source_candidates=tuple(points(group) for group in base.source_candidates), layouts=layouts)
+    return replace(base, zones=zones, microphones=mics, seats=scale_points(base.seats),
+                   source_candidates=tuple(scale_points(group) for group in base.source_candidates), layouts=layouts)
 
 
 def mix_sources(sources, zone_ids, noise, *, interference=()):
-    """Construct four references from the same aligned components used for mixture."""
+    """对混合信号中的同一批时间对齐分量按区求和，构造四路参考。"""
     zero = np.zeros_like(noise)
     zones = np.stack([sum((x for x, zone in zip(sources, zone_ids) if zone == z), zero)
                       for z in ZONE_ORDER])
@@ -153,30 +155,27 @@ def _schedule(size, length, rng):
                   for _ in range(size)]
 
 
-def event(split, number, config, roots, speakers, noises, speech):
-    rng = np.random.default_rng(np.random.SeedSequence([config["seed"], SPLITS.index(split), number, 2]))
-    protocol = config["acoustics"]
-    length = config["samples"]
-    threshold = protocol["activity_relative_db"]
-    geometry = sample_geometry(rng, protocol)
-    size = int(rng.choice([1, 2, 3, 4], p=protocol["speaker_probabilities"]))
-    zone_indices = rng.choice(4, size=size, replace=False)
-    assignment = [ZONE_ORDER[i] for i in zone_indices]
-    # Source offsets are bounded around mouth-height seats, not across the whole zone.
+def _sample_mouth_positions(geometry, zone_indices, protocol, rng):
+    # 在对应座位的口部参考点附近采样，并检查区域归属和最小间距。
     positions = []
-    for i in zone_indices:
-        center = geometry.zones.representatives[i]
+    for zone_index in zone_indices:
+        center = geometry.zones.representatives[zone_index]
         while True:
             candidate = geometry.zones.check_point(np.asarray(center) +
                                                    rng.uniform(-1, 1, 3) * protocol["mouth_half_width_m"])
-            if (geometry.zones.zone_id(candidate) == ZONE_ORDER[i]
+            if (geometry.zones.zone_id(candidate) == ZONE_ORDER[zone_index]
                     and min(np.linalg.norm(np.asarray(candidate) - mic) for mic in geometry.microphones) > .10
                     and all(np.linalg.norm(np.asarray(candidate) - point) > .18 for point in positions)):
                 positions.append(candidate)
                 break
+    return positions
+
+
+def _sample_speech(assignment, positions, length, threshold, roots, speakers, speech, rng):
+    size = len(assignment)
     mode, intervals = _schedule(size, length, rng)
-    language = str(rng.choice(["zh", "en"] if size==1 else ["zh", "en", "mixed"]))
-    languages = [language] * size if language != "mixed" else ["zh", "en"] + list(rng.choice(["zh", "en"], size-2))
+    language = str(rng.choice(["zh", "en"] if size == 1 else ["zh", "en", "mixed"]))
+    languages = [language] * size if language != "mixed" else ["zh", "en"] + list(rng.choice(["zh", "en"], size - 2))
     rng.shuffle(languages)
     pools = {key: [s for s in speakers if s.startswith(corpus + ":")]
              for key, corpus in (("zh", "aishell3"), ("en", "librispeech"))}
@@ -190,30 +189,57 @@ def event(split, number, config, roots, speakers, noises, speech):
         gain = 10 ** (gain_db / 20)
         clips = []
         for start, end in windows:
-            samples, paths = speech(roots, chosen, speakers[chosen], rng, end-start)
+            samples, paths = speech(roots, chosen, speakers[chosen], rng, end - start)
             signal[start:end] = samples * gain
             clips.append(dict(start=start, end=end, segments=paths))
         sequences.append(signal)
         sources.append(dict(speaker=chosen, zone=zone, position=point, gain_db=gain_db,
                             clips=clips, activity_intervals=_intervals(_activity(signal, threshold), length)))
-    snr = protocol["snr_db"][int(rng.integers(len(protocol["snr_db"])))]
-    noise_records = []
+    return sequences, sources, mode, language
+
+
+def _sample_noise(geometry, snr, length, roots, noises, rng):
+    noise_positions, noise_signals, noise_records = [], [], []
     if snr is not None:
-        # Separate dashboard/vent/rear positions generate independent propagation.
+        # 在前部和后部设置独立噪声位置，分别计算到阵列的传播响应。
         count = 1 if rng.random() < .65 else 2
-        eligible = [r for r in noises if r["frames"] >= -(-length*r["sample_rate"]//RATE)]
+        eligible = [r for r in noises if r["frames"] >= -(-length * r["sample_rate"] // RATE)]
         measured = [r for r in eligible if r["corpus"] != "dns_noise"]
         for k in range(count):
             candidates = measured if measured and rng.random() < .85 else eligible
             row = candidates[int(rng.integers(len(candidates)))]
             x, y, z = geometry.zones.dimensions
-            point = (.29*x, .22*y, .72*z) if k==0 else (.68*x, .87*y, .58*z)
-            positions.append(point)
+            point = (.29*x, .22*y, .72*z) if k == 0 else (.68*x, .87*y, .58*z)
+            noise_positions.append(point)
             signal, channel, offset = _render_noise(row, roots, length, rng)
-            sequences.append(signal)
+            noise_signals.append(signal)
             noise_records.append(dict(kind=row["kind"], corpus=row["corpus"], path=row["path"],
                                       session=row["noise_recording_id"], channel_index=channel,
                                       offset=offset, position=point))
+    return noise_positions, noise_signals, noise_records
+
+
+def event(split, number, config, roots, speakers, noises, speech):
+    """生成单个场景，确保语音、噪声和参考信号共用同一时间轴。"""
+    rng = np.random.default_rng(np.random.SeedSequence([config["seed"], SPLITS.index(split), number, 2]))
+    protocol = config["acoustics"]
+    length = config["samples"]
+    threshold = protocol["activity_relative_db"]
+    geometry = sample_geometry(rng, protocol)
+    size = int(rng.choice([1, 2, 3, 4], p=protocol["speaker_probabilities"]))
+    zone_indices = rng.choice(4, size=size, replace=False)
+    assignment = [ZONE_ORDER[i] for i in zone_indices]
+    speech_positions = _sample_mouth_positions(geometry, zone_indices, protocol, rng)
+    speech_signals, sources, mode, language = _sample_speech(
+        assignment, speech_positions, length, threshold, roots, speakers, speech, rng
+    )
+    snr_options = protocol["snr_db"]
+    target_snr = snr_options[int(rng.integers(len(snr_options)))]
+    noise_positions, noise_signals, noise_records = _sample_noise(
+        geometry, target_snr, length, roots, noises, rng
+    )
+    positions = speech_positions + noise_positions
+    sequences = speech_signals + noise_signals
     rir = RIRConfig(absorption=float(rng.choice(protocol["absorption_by_split"][split])),
                     max_order=protocol["reflection_order"])
     started = time.perf_counter()
@@ -225,36 +251,47 @@ def event(split, number, config, roots, speakers, noises, speech):
     noise_gain = None
     if noise_records:
         noise = np.sum(rendered[size:], axis=0)
-        noise_gain = (_power(clean[:,0].sum(axis=0)) / max(_power(noise[0]), 1e-30) / 10 ** (snr/10)) ** .5
+        speech_power_m0 = _power(clean[:, 0].sum(axis=0))
+        noise_power_m0 = max(_power(noise[0]), 1e-30)
+        target_power_ratio = 10 ** (target_snr / 10)
+        noise_gain = (speech_power_m0 / noise_power_m0 / target_power_ratio) ** .5
         noise *= noise_gain
     mixture, zones = mix_sources(clean, assignment, noise)
     gain = min(1., .985 / max(float(np.max(np.abs(mixture))), 1e-20))
     mixture *= gain
     zones *= gain
-    main = zones[:,0]
-    activity = np.stack([_activity(row, threshold) for row in main])
-    emission = np.stack([_activity(s, threshold) for s in sequences[:size]])
-    speech_peak = float(np.max(np.abs(mixture)))
-    additive = float(np.max(np.abs(mixture - (clean.sum(axis=0)+noise)*gain)))
-    snr_actual = (10*np.log10(_power(main.sum(axis=0)) / _power(noise[0]*gain))) if noise_records else None
+    reference_m0 = zones[:, 0]
+    activity = np.stack([_activity(row, threshold) for row in reference_m0])
+    emission = np.stack([_activity(s, threshold) for s in speech_signals])
+    mixture_peak = float(np.max(np.abs(mixture)))
+    additive = float(np.max(np.abs(mixture - (clean.sum(axis=0) + noise) * gain)))
+    measured_snr = None
+    if noise_records:
+        measured_snr = 10 * np.log10(_power(reference_m0.sum(axis=0)) / _power(noise[0] * gain))
     sir = {}
     for i, zone in enumerate(ZONE_ORDER):
-        target = _power(main[i])
-        interference = _power(np.delete(main, i, axis=0).sum(axis=0))
-        sir[zone] = float(10*np.log10(target/interference)) if min(target,interference)>0 else None
-    if (not np.isfinite(mixture).all() or not np.isfinite(main).all() or speech_peak>=1 or additive>2e-6
-            or (snr is not None and (not np.isfinite(snr_actual) or abs(snr_actual-snr)>1e-4))
-            or any(np.any(ref) for zone,ref in zip(ZONE_ORDER,main) if zone not in assignment)):
+        target = _power(reference_m0[i])
+        interference = _power(np.delete(reference_m0, i, axis=0).sum(axis=0))
+        sir[zone] = float(10 * np.log10(target / interference)) if min(target, interference) > 0 else None
+    invalid_waveform = not np.isfinite(mixture).all() or not np.isfinite(reference_m0).all()
+    invalid_snr = target_snr is not None and (
+        not np.isfinite(measured_snr) or abs(measured_snr - target_snr) > 1e-4
+    )
+    nonzero_empty_zone = any(
+        np.any(reference) for zone, reference in zip(ZONE_ORDER, reference_m0)
+        if zone not in assignment
+    )
+    if invalid_waveform or mixture_peak >= 1 or additive > 2e-6 or invalid_snr or nonzero_empty_zone:
         raise RuntimeError("V2 scene waveform or label invariant failed")
     metadata = dict(scene_id=f"{split}-{number:06d}", language=language, sources=sources,
-                    snr_db=float(snr_actual) if snr_actual is not None else None, target_snr_db=snr,
+                    snr_db=float(measured_snr) if measured_snr is not None else None, target_snr_db=target_snr,
                     sir_db=sir, noise_id="+".join(sorted({n["session"] for n in noise_records})) or None,
                     noise=noise_records, noise_gain=noise_gain, reference=config["evaluation_protocol"], scale=gain,
                     geometry=geometry.to_dict(), rir=asdict(rir), rir_id=result.cache_id,
                     rir_seconds=rir_seconds, mode=mode, occupied=list(assignment),
-                    overlap=float(np.mean(emission.sum(axis=0)>1)), activity_ratio=float(emission.any(axis=0).mean()),
+                    overlap=float(np.mean(emission.sum(axis=0) > 1)), activity_ratio=float(emission.any(axis=0).mean()),
                     additive_error=additive)
-    return mixture, main, zones[:,9], activity, metadata, speech_peak
+    return mixture, reference_m0, zones[:, 9], activity, metadata, mixture_peak
 
 
 def write_shard(store, task, speech):
@@ -308,7 +345,7 @@ def write_shard(store, task, speech):
 
 
 def verify_shard(store, config, split, start, end):
-    """Read persisted chunks through HDF5 checksums and verify publication shape and IDs."""
+    """回读分片触发 HDF5 校验，并核对波形形状与场景编号。"""
     n, length = end-start, config["samples"]
     names = {"mixture": (n,10,length), "reference": (n,4,length),
              "activity": (n,4,-(-length//FRAME))}

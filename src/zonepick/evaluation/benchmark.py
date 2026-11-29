@@ -1,4 +1,4 @@
-"""Score fixed-zone estimates on the shared development M0 reference."""
+"""以开发数据的公共 M0 参考评价固定四区输出。"""
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 import hashlib
@@ -24,6 +24,7 @@ def _align(output, geometry, layout, zone, rate):
         return output
     point = np.asarray(geometry.zones.representative(zone))
     origin = layout.microphone_positions[layout.reference_channel]
+    # 用公开代表点估算参考麦到 M0 的时延差，补偿时不读取真实声源位置。
     shift = (np.linalg.norm(point - geometry.microphones[0]) - np.linalg.norm(point - origin)) * rate / 343.0
     indices = np.arange(len(output))
     return np.interp(indices - shift, indices, output, left=0, right=0)
@@ -65,6 +66,7 @@ def _records(task):
             target = store["reference_m9" if native else "reference"][index]
             reference = target.astype("float64")
             reference -= reference.mean(axis=1, keepdims=True)
+            # 联合估计各区参考的投影系数。空区可能导致矩阵秩亏，使用伪逆求解。
             gram = reference @ reference.T
             inv = np.linalg.pinv(gram, rcond=1e-8)
             for count in mic_counts:

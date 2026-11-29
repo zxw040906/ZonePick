@@ -180,8 +180,8 @@
 const $ = (id) => document.getElementById(id);
 const state = {
   scenarios: [], current: null, detail: null, compare: [],
-  mode: "center", // center | draw | radius
-  viewMode: "2d", // 2d | 3d
+  mode: "center", // 圆心、绘制或半径调整模式
+  viewMode: "2d", // 二维或三维视图
   azimuth: 35,
   geometry: { microphones: [], sources: [] },
   view: null, // 二维像素映射：px(x), py(y), ux(px), uy(py)

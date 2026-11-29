@@ -1,4 +1,4 @@
-"""Free-field and deterministic shoebox cabin responses on the master array."""
+"""计算主阵列上的自由场与确定性鞋盒车厢脉冲响应。"""
 
 from dataclasses import asdict, dataclass
 import fcntl
@@ -56,7 +56,7 @@ def _compute(geometry, positions, config, pra):
             room.add_source(position)
         room.compute_rir()
         delay = pra.constants.get("frac_delay_length") // 2
-        # Remove the backend's common filter latency. Preserve propagation delay.
+        # 去除后端分数延时滤波器的公共延迟，保留真实传播时延。
         raw = [[response[delay:] for response in channel] for channel in zip(*room.rir)]
     length = max(len(response) for source in raw for response in source)
     return np.asarray([[np.pad(response, (0, length - len(response))) for response in source]

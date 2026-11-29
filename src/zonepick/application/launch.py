@@ -1,4 +1,4 @@
-"""Configuration and lifecycle for the local Web and TensorBoard services."""
+"""加载本地网页和 TensorBoard 的配置，管理服务启动与退出。"""
 import argparse
 from contextlib import nullcontext
 import errno

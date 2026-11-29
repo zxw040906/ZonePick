@@ -1,4 +1,4 @@
-// Browser acceptance against a running, local ZonePick workbench with Pilot data.
+// 通过本地服务和 Pilot 数据验收科研工作台的浏览器交互。
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');

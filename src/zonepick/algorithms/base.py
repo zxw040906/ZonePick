@@ -53,14 +53,14 @@ class Algorithm:
     """算法插件基类；子类实现 load()/enhance()。"""
 
     name: str = ""
-    kind: str = "classical"  # classical | hybrid | neural | oracle
+    kind: str = "classical"  # 传统、混合、神经网络或真值辅助算法
 
     def load(self, **params) -> "Algorithm":
         """加载配置/权重并返回自身；无状态算法直接返回 self。"""
         return self
 
     def parameters(self) -> dict:
-        """Return resolved run parameters for the experiment manifest."""
+        """返回写入实验清单的实际运行参数。"""
         return {}
 
     def enhance(self, inp: AlgorithmInput) -> np.ndarray:

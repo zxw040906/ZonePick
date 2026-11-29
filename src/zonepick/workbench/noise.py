@@ -31,7 +31,7 @@ class NoiseConfig:
     driving_speeds: list = field(default_factory=lambda: [0, 40, 80, 120])
     snr_db: tuple = (5.0, 20.0)          # 相对目标能量的信噪比范围（均匀分布）
     max_sources: int = 3                 # 每次注入最多叠加几个噪声源
-    spatial: str = "diffuse"             # diffuse | captured
+    spatial: str = "diffuse"             # 扩散噪声，或使用原始采集通道
     seed: int = 0
     enabled: bool = False
 

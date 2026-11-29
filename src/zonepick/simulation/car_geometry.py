@@ -1,4 +1,4 @@
-"""Validated cabin geometry shared by the CLI, web and scene builder."""
+"""供命令行、网页和场景生成器共用的车厢几何。"""
 
 from dataclasses import dataclass
 import json
@@ -112,7 +112,7 @@ def load_car_geometry(geometry_path=None, array_path=None):
 
 
 def geometry_for_scene(metadata):
-    """Select public scene geometry, falling back to the historical fixed layout."""
+    """读取场景公开几何。缺少逐场景信息时沿用旧版固定布局。"""
     actual = metadata.get("geometry")
     default = load_car_geometry()
     if actual is None:

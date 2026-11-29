@@ -33,5 +33,6 @@ def enhance(mixture, rate, microphones, point, reference, n_fft=512, sound_speed
         raise ValueError("麦克风坐标数与音频通道数不一致")
     frequencies, spectrum = analysis(mixture, rate, n_fft)
     weights = das_weights(frequencies, delays)
+    # 对权重取共轭抵消相对传播相位，再沿麦克风维求和。
     output = np.einsum("fm,mft->ft", weights.conj(), spectrum)
     return synthesis(output, rate, n_fft, mixture.shape[-1])

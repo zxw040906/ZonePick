@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch the ZonePick research workbench with the selected Python interpreter."""
+"""使用当前 Python 解释器启动 ZonePick 科研工作台。"""
 from pathlib import Path
 import sys
 

@@ -1,4 +1,4 @@
-"""Verify local downloads against extracted bytes, or stage a ZIP extraction."""
+"""逐字节核对本地归档与解压文件，或先把 ZIP 解压到暂存目录。"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import gzip
@@ -41,7 +41,7 @@ def stream_digest(stream, digest):
 
 
 class HashingReader:
-    """Hash compressed bytes while gzip consumes its forward-only stream."""
+    """在 gzip 单向读取压缩流的同时计算原始字节的哈希。"""
 
     def __init__(self, stream):
         self.stream = stream
@@ -54,7 +54,7 @@ class HashingReader:
 
 
 def verify_tar(archive, root):
-    """Index TAR member digests sequentially, then compare the extracted files."""
+    """顺序记录 TAR 成员哈希，再与已解压文件逐一对照。"""
     files = {}
     directories = set()
     with archive.open("rb", buffering=1024 * 1024) as raw:
@@ -72,7 +72,7 @@ def verify_tar(archive, root):
                     with container.extractfile(member) as source:
                         files[member.name] = (member.size, stream_digest(source, hashlib.sha256()))
             while stream.read(1024 * 1024):
-                pass  # consume gzip trailer and validate CRC
+                pass  # 读完 gzip 尾部，触发 CRC 校验
         checksum = reader.digest.hexdigest()
 
     targets = {}
@@ -94,7 +94,7 @@ def verify_tar(archive, root):
         if target in targets:
             raise ValueError(f"Duplicate TAR path: {target}")
         targets[target] = entry
-    # A bounded dispatch keeps disk requests in inventory order without queuing every file.
+    # 限制并发队列长度，按清单顺序提交读盘任务。
     with ThreadPoolExecutor(max_workers=8) as pool:
         items = iter(targets.items())
         while batch := list(islice(items, 256)):
@@ -162,7 +162,7 @@ def verify(archive, root, expected_md5=None, *, extract=False):
                 if len(top) != 1 or not top[0].is_dir():
                     raise ValueError("Expected a single top-level dataset directory")
                 destination = root / top[0].name
-                destination.mkdir()  # exclusive, even if another run published concurrently
+                destination.mkdir()  # 以独占方式发布，防止覆盖并发运行已写入的结果
                 top[0].rename(destination)
                 stage.rmdir()
     else:

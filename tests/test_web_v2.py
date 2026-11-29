@@ -1,4 +1,4 @@
-"""Small server regression tests independent of the local Pilot corpus."""
+"""使用临时数据的网页服务回归测试。"""
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 import json

@@ -1,4 +1,4 @@
-"""Render paper figures directly from archived metric tables."""
+"""根据归档指标表生成论文图表。"""
 
 import csv
 from itertools import groupby

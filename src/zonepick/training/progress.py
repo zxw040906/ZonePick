@@ -1,4 +1,4 @@
-"""Atomic progress snapshots for the read-only workbench."""
+"""以原子方式写入只读工作台使用的进度快照。"""
 from pathlib import Path
 import os
 import time
@@ -7,7 +7,7 @@ from zonepick.datasets.generate import dump
 
 
 def process_started(pid):
-    """Linux process start ticks distinguish reused process IDs."""
+    """用 Linux 进程启动时刻区分被复用的进程编号。"""
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
     except (OSError, IndexError):

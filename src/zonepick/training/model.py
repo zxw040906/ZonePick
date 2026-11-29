@@ -1,4 +1,4 @@
-"""Small waveform CNN used to verify the Benchmark training interface."""
+"""用于验证基准训练接口的轻量波形卷积网络。"""
 from torch import nn
 
 

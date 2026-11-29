@@ -12,15 +12,14 @@ class LayerNorm(nn.LayerNorm):
 
     def __init__(self, seq_last: bool, **kwargs) -> None:
         """
-        Arg s:
-            seq_last (bool): whether the sequence dim is the last dim
+        参数 seq_last 表示序列维是否位于最后。
         """
         super().__init__(**kwargs)
         self.seq_last = seq_last
 
     def forward(self, input: Tensor) -> Tensor:
         if self.seq_last:
-            input = input.transpose(-1, 1)  # [B, H, Seq] -> [B, Seq, H], or [B,H,w,h] -> [B,h,w,H]
+            input = input.transpose(-1, 1)  # 将特征维移到最后一维，以便执行层归一化
         o = super().forward(input)
         if self.seq_last:
             o = o.transpose(-1, 1)
@@ -28,7 +27,7 @@ class LayerNorm(nn.LayerNorm):
 
 
 class GlobalLayerNorm(nn.Module):
-    """gLN in convtasnet"""
+    """Conv-TasNet 使用的全局层归一化。"""
 
     def __init__(self, dim_hidden: int, seq_last: bool, eps: float = 1e-5) -> None:
         super().__init__()
@@ -47,8 +46,7 @@ class GlobalLayerNorm(nn.Module):
 
     def forward(self, input: Tensor) -> Tensor:
         """
-        Args:
-            input (Tensor): shape [B, Seq, H] or [B, H, Seq]
+        输入形状为 [B, Seq, H] 或 [B, H, Seq]。
         """
         var, mean = torch.var_mean(input, dim=(1, 2), unbiased=False, keepdim=True)
 
@@ -69,8 +67,8 @@ class BatchNorm1d(nn.Module):
 
     def forward(self, input: Tensor) -> Tensor:
         if not self.seq_last:
-            input = input.transpose(-1, -2)  # [B, Seq, H] -> [B, H, Seq]
-        o = self.bn.forward(input)  # accepts [B, H, Seq]
+            input = input.transpose(-1, -2)  # 将特征维移到序列维前面：[B, Seq, H] → [B, H, Seq]
+        o = self.bn.forward(input)  # 接收形状为 [B, H, Seq] 的张量
         if not self.seq_last:
             o = o.transpose(-1, -2)
         return o
@@ -85,20 +83,16 @@ class GroupNorm(nn.GroupNorm):
     def forward(self, input: Tensor) -> Tensor:
         if self.seq_last == False:
             input = input.transpose(-1, 1)  # [B, ..., H] -> [B, H, ...]
-        o = super().forward(input)  # accepts [B, H, ...]
+        o = super().forward(input)  # 接收形状为 [B, H, ...] 的张量
         if self.seq_last == False:
             o = o.transpose(-1, 1)
         return o
 
 
 class GroupBatchNorm(Module):
-    """Applies Group Batch Normalization over a group of inputs
+    """按组计算批归一化，训练和评价都使用当前输入的统计量。
 
-    This layer uses statistics computed from input data in both training and
-    evaluation modes.
-
-    see: `Changsheng Quan, Xiaofei Li. NBC2: Multichannel Speech Separation with Revised Narrow-band Conformer. arXiv:2212.02076.`
-
+    参考论文：Changsheng Quan、Xiaofei Li，NBC2，arXiv:2212.02076。
     """
 
     dim_hidden: int
@@ -120,15 +114,11 @@ class GroupBatchNorm(Module):
         dim_affine: int = None,
     ) -> None:
         """
-        Args:
-            dim_hidden (int): hidden dimension
-            group_size (int): the size of group, optional
-            share_along_sequence_dim (bool): share statistics along the sequence dimension. Defaults to False.
-            seq_last (bool): whether the shape of input is [B, Seq, H] or [B, H, Seq]. Defaults to False, i.e. [B, Seq, H].
-            affine (bool): affine transformation. Defaults to True.
-            eps (float): Defaults to 1e-5.
-            dims_norm: the dims for normalization
-            dim_affine: the dims for affine transformation
+        dim_hidden 为隐藏维度，group_size 为可选的组大小。
+        share_along_sequence_dim 决定是否共享序列维统计量，默认不共享。
+        seq_last 为真时输入为 [B, H, Seq]，否则为 [B, Seq, H]。
+        affine 控制仿射变换，默认开启。eps 默认为 1e-5。
+        dims_norm 和 dim_affine 分别指定归一化和仿射变换的维度。
         """
         super(GroupBatchNorm, self).__init__()
 
@@ -168,9 +158,9 @@ class GroupBatchNorm(Module):
 
     def forward(self, x: Tensor, group_size: int = None) -> Tensor:
         """
-        Args:
-            x: shape [B, Seq, H] if seq_last=False, else shape [B, H, Seq] , where B = num of groups * group size.
-            group_size: the size of one group. if not given anywhere, the input must be 4-dim tensor with shape [B, group_size, Seq, H] or [B, group_size, H, Seq]
+        三维输入形状为 [B, Seq, H] 或 [B, H, Seq]，取决于 seq_last。
+        B 等于组数乘以组大小。未指定组大小时，输入须为四维，
+        形状为 [B, group_size, Seq, H] 或 [B, group_size, H, Seq]。
         """
         if self.group_size != None:
             assert group_size == None or group_size == self.group_size, (group_size, self.group_size)

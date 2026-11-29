@@ -1,1 +1,1 @@
-"""Local Benchmark resource indexing and generation."""
+"""本地基准数据的资源索引与生成。"""

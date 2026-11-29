@@ -39,13 +39,14 @@ class SplitManifest:
 
     config: dict
     created_at: str
-    splits: dict = field(default_factory=dict)   # {split: {group: [relative paths]}}
+    splits: dict = field(default_factory=dict)   # 各集合下按身份分组保存相对路径
 
     def to_json(self):
         return json.dumps(asdict(self), ensure_ascii=False, indent=2)
 
     @property
     def content_hash(self):
+        # 哈希只包含划分与配置，忽略生成时间，便于重复验证。
         payload = json.dumps({"config": self.config, "splits": self.splits}, sort_keys=True)
         return hashlib.sha256(payload.encode()).hexdigest()
 
@@ -57,6 +58,7 @@ class SplitManifest:
             try:
                 stream.write(self.to_json() + "\n")
                 stream.flush()
+                # 目标存在时硬链接会失败，保护已冻结的清单。
                 os.link(temporary, path)
             finally:
                 temporary.unlink()
@@ -110,6 +112,7 @@ def build_split(entries, root, config, *, corpus=None, official=False):
         raise ValueError("Official split is only supported for LibriSpeech")
     if corpus and config.strategy != "group":
         raise ValueError("Speech corpora require speaker-disjoint grouping")
+    # 先按语料库命名空间和说话人归组，再分配整个组，防止同一身份跨集合。
     for entry in sorted(set(map(str, entries))):
         if corpus:
             key, recording, subset = speech_identity(entry, corpus)
@@ -131,13 +134,16 @@ def build_split(entries, root, config, *, corpus=None, official=False):
         raise ValueError(f"No recordings found: {root}")
     if not official:
         ratios = np.asarray([config.train_ratio, config.val_ratio, config.test_ratio])
+        # 固定初始顺序和随机种子，使结果与文件遍历顺序无关。
         keys = np.random.default_rng(config.seed).permutation(sorted(groups))
         quotas = len(keys) * ratios / ratios.sum()
         counts = np.floor(quotas).astype(int)
         remainder = len(keys) - counts.sum()
         candidates = np.flatnonzero(ratios > 0)
         order = candidates[np.argsort(-(quotas - counts)[candidates], kind="stable")]
+        # 先取整，再按余数大小分配剩余名额。比例为零的集合不参与。
         counts[order[:remainder]] += 1
+        # 身份数量足够时，为每个非零比例的集合至少保留一组。
         if len(keys) >= len(candidates):
             for index in candidates[counts[candidates] == 0]:
                 donor = np.argmax(counts - quotas + np.where(counts > 1, 0, -np.inf))
@@ -152,6 +158,7 @@ def build_split(entries, root, config, *, corpus=None, official=False):
         split = assignments[key]
         splits[split][key] = paths
         recordings[split].update(recording_ids[entry] for entry in paths)
+    # 再按原始录音标识检查交集，可发现同一录音以不同路径出现的情况。
     if len(set.union(*recordings.values())) != sum(map(len, recordings.values())):
         raise ValueError("Original recordings cross splits")
     return SplitManifest(

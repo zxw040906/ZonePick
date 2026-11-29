@@ -1,4 +1,4 @@
-"""Index local speech, noise and measured RIRs with stable content digests."""
+"""索引本地语音、噪声和实测房间脉冲响应，并为索引生成内容哈希。"""
 import hashlib
 import json
 import os
@@ -95,7 +95,7 @@ def build_index(roots, output):
 
 
 def development_speech(index, *, seed=42):
-    """Reserve LibriSpeech official dev/test and a separate AISHELL speaker pool."""
+    """预留 LibriSpeech 官方验证集和测试集，以及独立的 AISHELL-3 说话人池。"""
     with (Path(index) / "speech.jsonl").open(encoding="utf-8") as stream:
         rows = [json.loads(line) for line in stream]
     result = {split: {} for split in ("train", "val", "test")}
@@ -108,6 +108,7 @@ def development_speech(index, *, seed=42):
                                       if row["original_subset"] != "train-clean-100")
             reserved[corpus] = sorted(set(reserved[corpus]))
         else:
+            # 先按说话人预留 15%，再用剩余身份划分开发集。
             holdout = build_split([row["path"] for row in entries], corpus,
                                    SplitConfig(0.85, 0, 0.15, seed), corpus=corpus)
             available = holdout.paths_for("train")
@@ -115,6 +116,7 @@ def development_speech(index, *, seed=42):
         development = build_split(available, corpus, SplitConfig(0.8, 0.1, 0.1, seed), corpus=corpus)
         for split, speakers in development.splits.items():
             result[split].update(speakers)
+    # 开发集的三个集合及正式预留池均应保持说话人互斥。
     groups = [set(speakers) for speakers in result.values()] + [set().union(*reserved.values())]
     if len(set.union(*groups)) != sum(map(len, groups)):
         raise ValueError("Development/reserved speaker leakage")

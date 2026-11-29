@@ -1,4 +1,4 @@
-"""Deterministic, resumable development Benchmark shards."""
+"""按固定随机种子生成可续跑的开发数据分片。"""
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from dataclasses import asdict
@@ -116,7 +116,7 @@ def _shard(task):
     geometry = load_car_geometry()
     pools = {language: sorted(s for s in speakers if s.startswith(corpus + ":"))
              for language, corpus in (("zh", "aishell3"), ("en", "librispeech"))}
-    # Source placements are disjoint by development split for every zone.
+    # V1 的每个区域按训练、验证和测试集合使用不同的固定声源偏移。
     centers = np.asarray(geometry.seats)
     centers[:, 1] += {"train": -0.06, "val": 0.0, "test": 0.06}[split]
     responses = cabin_rir(geometry, centers, RIRConfig(), cache).responses
@@ -175,6 +175,7 @@ def _shard(task):
 
 
 def _check_pools(manifest):
+    """在生成场景前核对说话人、原始录音、噪声组和房间实例的划分。"""
     speakers, noise = manifest["speakers"], manifest["noise"]
     if set(speakers) != set(SPLITS) or not set(SPLITS) <= noise.keys():
         raise ValueError("Expected train/val/test resource pools")
@@ -266,7 +267,7 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
         config_path = output / "dataset_config.json"
         if config_path.exists():
             original = json.loads(config_path.read_text())
-            # A docs-only or archive commit does not invalidate an existing dataset.
+            # 核对已写入的数据配置时忽略提交号，允许在文档更新后继续生成。
             for field in set(original) | set(config):
                 if field != "code_commit" and original.get(field) != config.get(field):
                     raise ValueError(f"Existing dataset configuration differs: {field}")

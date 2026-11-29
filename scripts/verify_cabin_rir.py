@@ -1,4 +1,4 @@
-"""Measure direct paths, additivity and cache behavior, then seal public metrics."""
+"""测量直达路径、叠加误差和缓存表现，再封存可公开指标。"""
 
 import argparse
 from dataclasses import asdict

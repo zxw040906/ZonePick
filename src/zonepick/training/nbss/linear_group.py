@@ -19,7 +19,7 @@ class LinearGroup(nn.Module):
         self.reset_parameters()
 
     def reset_parameters(self) -> None:
-        # same as linear
+        # 采用与标准线性层相同的参数初始化方式
         init.kaiming_uniform_(self.weight, a=math.sqrt(5))
         if self.bias is not None:
             fan_in, _ = init._calculate_fan_in_and_fan_out(self.weight)
@@ -27,7 +27,7 @@ class LinearGroup(nn.Module):
             init.uniform_(self.bias, -bound, bound)
 
     def forward(self, x: Tensor) -> Tensor:
-        """shape [..., group, feature]"""
+        """输入末两维分别为分组和特征。"""
         x = torch.einsum("...gh,gkh->...gk", x, self.weight)
         if self.bias is not None:
             x = x + self.bias
@@ -54,7 +54,7 @@ class Conv1dGroup(nn.Module):
         self.reset_parameters()
 
     def reset_parameters(self) -> None:
-        # same as linear
+        # 采用与标准线性层相同的参数初始化方式
         init.kaiming_uniform_(self.weight, a=math.sqrt(5))
         if self.bias is not None:
             fan_in, _ = init._calculate_fan_in_and_fan_out(self.weight)
@@ -62,7 +62,7 @@ class Conv1dGroup(nn.Module):
             init.uniform_(self.bias, -bound, bound)
 
     def forward(self, x: Tensor) -> Tensor:
-        """shape [batch, time, group, feature]"""
+        """输入依次为批次、时间、分组和特征。"""
         (B, T, G, F), K = x.shape, self.kernel_size
         x = x.permute(0, 2, 3, 1).reshape(B * G * F, 1, 1, T)  # [B*G*F,1,1,T]
         x = torch.nn.functional.unfold(x, kernel_size=(1, K), padding=(0, K // 2))  # [B*G*F,K,T]

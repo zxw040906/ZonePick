@@ -30,33 +30,33 @@ class SpatialNetLayer(nn.Module):
         f_kernel_size = kernel_size[0]
         t_kernel_size = kernel_size[1]
 
-        # cross-band block
-        # frequency-convolutional module
+        # 跨频带模块
+        # 频率轴卷积模块
         self.fconv1 = nn.ModuleList([
             new_norm(norms[3], dim_hidden, seq_last=True, group_size=None, num_groups=f_conv_groups),
             nn.Conv1d(in_channels=dim_hidden, out_channels=dim_hidden, kernel_size=f_kernel_size, groups=f_conv_groups, padding='same', padding_mode=padding),
             nn.PReLU(dim_hidden),
         ])
-        # full-band linear module
+        # 全频带线性模块
         self.norm_full = new_norm(norms[5], dim_hidden, seq_last=False, group_size=None, num_groups=f_conv_groups)
         self.full_share = False if full == None else True
         self.squeeze = nn.Sequential(nn.Conv1d(in_channels=dim_hidden, out_channels=dim_squeeze, kernel_size=1), nn.SiLU())
         self.dropout_full = nn.Dropout2d(dropout[2]) if dropout[2] > 0 else None
         self.full = LinearGroup(num_freqs, num_freqs, num_groups=dim_squeeze) if full == None else full
         self.unsqueeze = nn.Sequential(nn.Conv1d(in_channels=dim_squeeze, out_channels=dim_hidden, kernel_size=1), nn.SiLU())
-        # frequency-convolutional module
+        # 频率轴卷积模块
         self.fconv2 = nn.ModuleList([
             new_norm(norms[4], dim_hidden, seq_last=True, group_size=None, num_groups=f_conv_groups),
             nn.Conv1d(in_channels=dim_hidden, out_channels=dim_hidden, kernel_size=f_kernel_size, groups=f_conv_groups, padding='same', padding_mode=padding),
             nn.PReLU(dim_hidden),
         ])
 
-        # narrow-band block
-        # MHSA module
+        # 窄带模块
+        # 时间轴多头自注意力模块
         self.norm_mhsa = new_norm(norms[0], dim_hidden, seq_last=False, group_size=None, num_groups=t_conv_groups)
         self.mhsa = MultiheadAttention(embed_dim=dim_hidden, num_heads=num_heads, batch_first=True)
         self.dropout_mhsa = nn.Dropout(dropout[0])
-        # T-ConvFFN module
+        # 带时间卷积的前馈网络
         self.tconvffn = nn.ModuleList([
             new_norm(norms[1], dim_hidden, seq_last=True, group_size=None, num_groups=t_conv_groups),
             nn.Conv1d(in_channels=dim_hidden, out_channels=dim_ffn, kernel_size=1),
@@ -74,18 +74,14 @@ class SpatialNetLayer(nn.Module):
 
     def forward(self, x: Tensor, att_mask: Optional[Tensor] = None) -> Tensor:
         r"""
-        Args:
-            x: shape [B, F, T, H]
-            att_mask: the mask for attention along T. shape [B, T, T]
-
-        Shape:
-            out: shape [B, F, T, H]
+        输入与输出均为 [B, F, T, H]。
+        att_mask 沿时间轴限制自注意力，形状为 [B, T, T]。
         """
-        # Figure 1(a), III-B: cross-band residuals preserve the [B,F,T,H] layout.
+        # 论文图 1(a) 与第三节 B。跨频带残差连接保持 [B,F,T,H]。
         x = x + self._fconv(self.fconv1, x)
         x = x + self._full(x)
         x = x + self._fconv(self.fconv2, x)
-        # III-A: independent frequency tracks use time attention and T-ConvFFN.
+        # 论文第三节 A。每个频点独立执行时间轴自注意力和卷积前馈。
         x_, attn = self._tsa(x, att_mask)
         x = x + x_
         x = x + self._tconvffn(x)
@@ -102,7 +98,7 @@ class SpatialNetLayer(nn.Module):
 
     def _tconvffn(self, x: Tensor) -> Tensor:
         B, F, T, H0 = x.shape
-        # T-Conv
+        # 沿时间轴卷积
         x = x.transpose(-1, -2)  # [B,F,H,T]
         x = x.reshape(B * F, H0, T)
         for m in self.tconvffn:
@@ -136,7 +132,7 @@ class SpatialNetLayer(nn.Module):
         if self.dropout_full:
             x = x.reshape(B, T, -1, F)
             x = x.transpose(1, 3)  # [B,F,H',T]
-            x = self.dropout_full(x)  # dropout some frequencies in one utterance
+            x = self.dropout_full(x)  # 在同一条语音中随机屏蔽部分频点
             x = x.transpose(1, 3)  # [B,T,H',F]
             x = x.reshape(B * T, -1, F)
 
@@ -154,8 +150,8 @@ class SpatialNet(nn.Module):
 
     def __init__(
             self,
-            dim_input: int,  # the input dim for each time-frequency point
-            dim_output: int,  # the output dim for each time-frequency point
+            dim_input: int,  # 每个时频点的输入特征维度
+            dim_output: int,  # 每个时频点的输出特征维度
             dim_squeeze: int,
             num_layers: int,
             num_freqs: int,
@@ -168,14 +164,14 @@ class SpatialNet(nn.Module):
             conv_groups: Tuple[int, int] = (8, 8),
             norms: List[str] = ("LN", "LN", "GN", "LN", "LN", "LN"),
             padding: str = 'zeros',
-            full_share: int = 0,  # share from layer 0
+            full_share: int = 0,  # 从第 0 层开始共享全频带线性层
     ):
         super().__init__()
 
-        # encoder
+        # 输入编码器
         self.encoder = nn.Conv1d(in_channels=dim_input, out_channels=dim_hidden, kernel_size=encoder_kernel_size, stride=1, padding="same")
 
-        # spatialnet layers
+        # 跨频带和窄带交替处理的主干层
         full = None
         layers = []
         for l in range(num_layers):
@@ -197,11 +193,11 @@ class SpatialNet(nn.Module):
             layers.append(layer)
         self.layers = nn.ModuleList(layers)
 
-        # decoder
+        # 输出投影层
         self.decoder = nn.Linear(in_features=dim_hidden, out_features=dim_output)
 
     def forward(self, x: Tensor, return_attn_score: bool = False) -> Tensor:
-        # x: [Batch, Freq, Time, Feature]
+        # 输入维度依次为批次、频点、时间帧和特征
         B, F, T, H0 = x.shape
         x = self.encoder(x.reshape(B * F, T, H0).permute(0, 2, 1)).permute(0, 2, 1)
         H = x.shape[2]

@@ -1,4 +1,4 @@
-"""Produce reproducible, CPU-only V2 quality, acoustics and model evidence."""
+"""在 CPU 上复核 V2 数据质量、声学条件和模型通路。"""
 from argparse import ArgumentParser
 from collections import Counter
 import hashlib
@@ -138,7 +138,7 @@ def spatialnet(dataset):
     data = FourZoneDataset(dataset, "val", 8, samples=2048, include_activity=True)
     wave, reference, labels = data[0]
     wave, reference = (torch.from_numpy(x[None]) for x in (wave, reference))
-    # A silent crop is informative for spatial loss but cannot verify active-target gradients.
+    # 此用例需要至少一个活跃目标，才能检查活跃区损失的梯度。
     if not reference.any():
         raise ValueError("Diagnostic crop has no activity")
     spec = dict(name="spatialnet_small", mic_count=8)
@@ -172,7 +172,7 @@ def spatialnet(dataset):
     run = create_run(config, "spatialnet-cpu", {"spatialnet_small": {}}, statistics=stats, model=spec,
                      checkpoint=checkpoint, steps=0, environment={"torch": str(torch.__version__), "device": "cpu"},
                      mic_counts=(8,))
-    # Short audio is diagnostic-only; no untrained checkpoint is exposed as an experiment model.
+    # 短音频供独立通路诊断，随机初始化权重不会作为实验模型提供。
     audio = run.parent / "untrained-diagnostic-audio"
     audio.mkdir()
     for name, signal in [("mixture", wave[0,0]), *[(z, output[0,i]) for i,z in enumerate(ZONE_ORDER)],

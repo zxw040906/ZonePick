@@ -1,4 +1,4 @@
-"""Four fixed cabin zones in the project coordinate system."""
+"""项目坐标系下的四个固定车厢区域。"""
 
 from dataclasses import dataclass
 

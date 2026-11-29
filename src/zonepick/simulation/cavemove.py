@@ -1,4 +1,4 @@
-"""Read CAVEMOVE v4 on its original eight-channel measured arrays."""
+"""读取 CAVEMOVE v4 原生八通道阵列测量数据。"""
 from pathlib import Path
 import re
 

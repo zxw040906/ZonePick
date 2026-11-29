@@ -1,4 +1,4 @@
-"""Publish bounded, checksummed scientific records from local run bundles."""
+"""从本地运行导出经过大小限制和校验和验证的科研档案。"""
 
 import csv
 import fcntl
@@ -186,7 +186,7 @@ def _bundle(source):
 
 
 def seal_run(directory):
-    """Seal the producer's explicitly prepared public files after the run ends."""
+    """运行结束后，为已选定的公开文件生成校验清单。"""
     directory = Path(directory)
     files = {}
     for name in sorted({"config.json", "metadata.json"} | TABLES | JSON_FILES):
@@ -247,7 +247,7 @@ def _review_note(path):
 
 
 def export_run(source, root, category, slug, note=None, experiment_id=None, *, figures=False):
-    """Add one immutable run. Supply an existing EXP ID to add a repetition."""
+    """归档一条不可覆盖的运行记录。指定已有实验编号可添加复跑。"""
     if category not in CATEGORIES:
         raise ValueError("Unknown experiment category")
     if not re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)*", slug):
@@ -331,7 +331,7 @@ def export_run(source, root, category, slug, note=None, experiment_id=None, *, f
 
 
 def invalidate(root, experiment_id, reason):
-    """Record an invalidation without replacing or removing run evidence."""
+    """登记失效原因并保留原始运行记录。"""
     root = Path(root)
     with (root / ".archive.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -347,7 +347,7 @@ def invalidate(root, experiment_id, reason):
 
 
 def read_archive(root, experiment_id=None):
-    """Read only the publication records listed in the experiment index."""
+    """读取实验索引中登记的公开归档。"""
     root = Path(root).resolve()
     rows = _index(root)
     if experiment_id is None:

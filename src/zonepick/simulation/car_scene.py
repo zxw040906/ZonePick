@@ -1,4 +1,4 @@
-"""Small four-zone scene builder consuming already prepared speech and RIRs."""
+"""用准备好的语音和脉冲响应构建四区场景。"""
 
 from dataclasses import asdict, dataclass
 import json
@@ -151,7 +151,7 @@ class FourZoneScene:
                              layout, self.geometry)
 
     def physical_reference(self, count):
-        """Return [4, M, T] isolated zones on the selected physical microphones."""
+        """返回所选物理麦克风上的独立四区分量，形状为 [4, M, T]。"""
         return self.geometry.layout(count).select(self.zone_components)
 
     def interference(self, zone_id, *, include_noise=False):
@@ -176,7 +176,7 @@ def _audio(signal, shape, name):
 
 
 def build_car_scene(geometry, metadata, speech, responses, noise=None):
-    """Build one paired event. Each RIR must use the master M0–M9 channel order."""
+    """构建一个可在不同麦克风布局下配对的事件。脉冲响应须按 M0 至 M9 排列。"""
     metadata.validate(geometry)
     length = metadata.num_samples
     shape = (len(MIC_IDS), length)
