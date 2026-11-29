@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import platform
 import subprocess
 import tempfile
@@ -25,6 +26,7 @@ from zonepick.regions.car_zones import ZONE_ORDER
 from zonepick.simulation import convolve
 from zonepick.simulation.cabin_rir import RIRConfig, cabin_rir
 from zonepick.simulation.car_geometry import load_car_geometry
+from zonepick.workbench.splits import speech_identity
 
 
 SPLITS = ("train", "val", "test")
@@ -162,32 +164,76 @@ def _shard(task):
     return quality
 
 
+def _check_pools(manifest):
+    speakers, noise = manifest["speakers"], manifest["noise"]
+    if set(speakers) != set(SPLITS) or not set(SPLITS) <= noise.keys():
+        raise ValueError("Expected train/val/test resource pools")
+    seen_speakers, seen_audio, seen_noise = set(), set(), set()
+    for split in SPLITS:
+        entries, audio_ids = speakers[split], set()
+        for speaker, files in entries.items():
+            corpus = speaker.split(":")[0]
+            for relative in files:
+                identity, audio, _ = speech_identity(relative, corpus)
+                if identity != speaker:
+                    raise ValueError("Speech identity disagrees with the resource pool")
+                audio_ids.add(audio)
+        for corpus in ("librispeech:", "aishell3:"):
+            if sum(key.startswith(corpus) for key in entries) < 4:
+                raise ValueError("Each development or frozen set needs four speakers per corpus")
+        if set(entries) & seen_speakers or audio_ids & seen_audio:
+            raise ValueError("Speech pool leakage")
+        seen_speakers.update(entries)
+        seen_audio.update(audio_ids)
+        recordings = {record["noise_recording_id"] for record in noise[split]}
+        if not recordings or recordings & seen_noise:
+            raise ValueError("Missing noise pool or overlapping recordings")
+        for record in noise[split]:
+            path = Path(record["path"])
+            if path.is_absolute() or ".." in path.parts:
+                raise ValueError("Noise path must stay inside the configured root")
+        seen_noise.update(recordings)
+    if len(set(manifest["room_instance"].values())) != len(SPLITS):
+        raise ValueError("Expected three distinct room instance IDs")
+
+
 def generate(roots, index, output, version, counts, seed, seconds, workers, shard_size, compression,
-             *, dry_run=False):
+             *, dry_run=False, frozen_split=None, frozen_hash=None):
     if (len(counts) != len(SPLITS) or any(type(value) is not int or value <= 0 for value in (*counts, workers, shard_size))
             or seconds <= 0 or seed < 0):
         raise ValueError("Expected positive scene counts, seconds, workers and shard size")
     samples = round(RATE * seconds)
     if samples < 1:
         raise ValueError("Duration rounds to zero samples")
+    development = version.startswith(("pilot", "smoke"))
     config = dict(dataset_version=version, seed=seed, sample_rate=RATE, samples=samples,
                   counts=dict(zip(SPLITS, counts)), shard_size=shard_size, compression=compression,
-                  evaluation_protocol=REFERENCE, domain="simulated_shoebox", development_validation=True)
+                  evaluation_protocol=REFERENCE, domain="simulated_shoebox", development_validation=development)
     estimate = sum(counts) * 14 * samples * 4
     if dry_run:
         return {"scenes": sum(counts), "uncompressed_waveform_bytes": estimate, "config": config}
-    if not version.startswith(("pilot", "smoke")):
-        raise ValueError("Generation currently uses the development resource pool")
+    if not development and (not frozen_split or not frozen_hash):
+        raise ValueError("Formal generation requires an approved frozen manifest and its SHA-256")
+    if development and (frozen_split or frozen_hash):
+        raise ValueError("Smoke/Pilot use the development pool")
     started = perf_counter()
     roots = {key: Path(value) for key, value in roots.items()}
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     with (output / ".generation.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        speakers, reserved = development_speech(index, seed=seed)
-        noise = _noise_rows(index, seed)
-        manifest = dict(speakers=speakers, reserved_speakers=reserved, noise=noise,
-                        room_instance={split: f"cabin-v0-{split}" for split in SPLITS})
+        if development:
+            speakers, reserved = development_speech(index, seed=seed)
+            noise = _noise_rows(index, seed)
+            manifest = dict(speakers=speakers, reserved_speakers=reserved, noise=noise,
+                            room_instance={split: f"cabin-v0-{split}" for split in SPLITS})
+        else:
+            manifest = json.loads(Path(frozen_split).read_text())
+            if digest(manifest) != frozen_hash or manifest.get("dataset_version") != version:
+                raise ValueError("Frozen split digest or version differs")
+            speakers, noise = manifest["speakers"], manifest["noise"]
+            reserved = manifest.get("reserved_speakers", {})
+        _check_pools(manifest)
         config["split_hash"] = digest(manifest)
         config["code_commit"] = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         config_path = output / "dataset_config.json"
@@ -214,6 +260,8 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
                     total += min(count, start + shard_size) - start
                 tasks.append((path, split, start, min(count, start + shard_size), config,
                               roots, speakers[split], noise[split], "data/rir/simulated"))
+        if shutil.disk_usage(output).free < total * 14 * samples * 4:
+            raise OSError("Free space is below the remaining uncompressed waveform estimate")
         executor = ProcessPoolExecutor(max_workers=workers) if workers > 1 else nullcontext()
         with executor as pool:
             reports = list(pool.map(_shard, tasks) if pool else map(_shard, tasks))

@@ -1,0 +1,9 @@
+{
+  "version": "benchmark_v1",
+  "counts": [50000, 5000, 5000],
+  "seconds": 6,
+  "seed": 42,
+  "workers": 8,
+  "shard_size": 20,
+  "compression": "lzf"
+}

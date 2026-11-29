@@ -44,13 +44,16 @@ def main():
     generation.add_argument("--datasets")
     generation.add_argument("--index", default="data/index")
     generation.add_argument("--output", required=True)
-    generation.add_argument("--version", required=True)
-    generation.add_argument("--counts", type=int, nargs=3, required=True, metavar=("TRAIN", "VAL", "TEST"))
-    generation.add_argument("--seed", type=int, default=42)
+    generation.add_argument("--version")
+    generation.add_argument("--config")
+    generation.add_argument("--frozen-split")
+    generation.add_argument("--frozen-hash")
+    generation.add_argument("--counts", type=int, nargs=3, metavar=("TRAIN", "VAL", "TEST"))
+    generation.add_argument("--seed", type=int)
     generation.add_argument("--seconds", type=float, default=6.)
-    generation.add_argument("--workers", type=int, default=2)
-    generation.add_argument("--shard-size", type=int, default=20)
-    generation.add_argument("--compression", choices=["lzf", "gzip"], default="lzf")
+    generation.add_argument("--workers", type=int)
+    generation.add_argument("--shard-size", type=int)
+    generation.add_argument("--compression", choices=["lzf", "gzip"])
     generation.add_argument("--dry-run", action="store_true")
     evaluation = commands.add_parser("evaluate", help="按固定四区参考批量测评")
     evaluation.add_argument("dataset")
@@ -104,9 +107,16 @@ def main():
                               perceptual=args.perceptual)
         elif args.command == "generate":
             from zonepick.datasets.generate import generate
-            report = generate(dataset_paths(args.datasets), args.index, args.output, args.version,
-                              args.counts, args.seed, args.seconds, args.workers, args.shard_size,
-                              args.compression, dry_run=args.dry_run)
+            settings = dict(seed=42, seconds=6., workers=2, shard_size=20, compression="lzf")
+            if args.config:
+                settings.update(read_mapping(args.config))
+            for key in ("version", "counts", "seed", "seconds", "workers", "shard_size", "compression"):
+                if getattr(args, key) is not None:
+                    settings[key] = getattr(args, key)
+            if not {"version", "counts"} <= settings.keys():
+                raise ValueError("Generation requires a version and counts")
+            report = generate(dataset_paths(args.datasets), args.index, args.output, **settings,
+                              dry_run=args.dry_run, frozen_split=args.frozen_split, frozen_hash=args.frozen_hash)
         elif args.command == "index-resources":
             from zonepick.datasets.index import build_index
             report = build_index(dataset_paths(args.datasets), args.output)
