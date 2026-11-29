@@ -1,0 +1,11 @@
+{
+  "model": "spatialnet_small",
+  "upstream": "cc42fc8ad2e6642c09b8f4169a85b4766dc22b7e",
+  "reference": "physical-M0-reverberant-v1",
+  "sample_rate": 16000,
+  "n_fft": 512,
+  "hop_length": 256,
+  "normalization": "offline-frequency-M0",
+  "mic_count": 8,
+  "zone_order": ["FL", "FR", "RL", "RR"]
+}

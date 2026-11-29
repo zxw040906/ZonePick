@@ -63,6 +63,7 @@ def main():
     evaluation.add_argument("--limit", type=int)
     evaluation.add_argument("--checkpoint")
     evaluation.add_argument("--perceptual", action="store_true")
+    evaluation.add_argument("--native-m9", action="store_true")
     training = commands.add_parser("train", help="用开发数据验证四区神经网络训练")
     training.add_argument("dataset")
     training.add_argument("--steps", type=int, default=12)
@@ -71,6 +72,8 @@ def main():
     training.add_argument("--workers", type=int, default=0)
     training.add_argument("--device", default="cpu")
     training.add_argument("--amp", action="store_true")
+    training.add_argument("--model", choices=["neural_baseline_v0", "spatialnet_small"], default="neural_baseline_v0")
+    training.add_argument("--crop-seconds", type=float)
     training.add_argument("--resume")
     commands.add_parser("geometry", help="导出暂定四区车厢和阵列几何")
     archive = commands.add_parser("experiment", help="校验并归档公开实验结果")
@@ -99,14 +102,14 @@ def main():
             from zonepick.training.train import train
             report = train(args.dataset, mic_count=args.mic_count, steps=args.steps,
                            batch_size=args.batch_size, workers=args.workers, device=args.device,
-                           amp=args.amp, resume=args.resume)
+                           amp=args.amp, resume=args.resume, model_name=args.model, crop_seconds=args.crop_seconds)
             if report is None:
                 return
         elif args.command == "evaluate":
             from zonepick.evaluation.benchmark import evaluate
             report = evaluate(args.dataset, split=args.split, workers=args.workers,
                               mic_counts=args.mic_counts, limit=args.limit, checkpoint=args.checkpoint,
-                              perceptual=args.perceptual)
+                              perceptual=args.perceptual, native=args.native_m9)
         elif args.command == "generate":
             from zonepick.datasets.generate import generate
             settings = dict(seed=42, seconds=6., workers=2, shard_size=20, compression="lzf")

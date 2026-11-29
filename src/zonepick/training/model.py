@@ -15,3 +15,12 @@ class NeuralBaseline(nn.Module):
 
     def forward(self, mixture):
         return self.layers(mixture)
+
+
+def build_model(name="neural_baseline_v0", **config):
+    if name == "neural_baseline_v0":
+        return NeuralBaseline(**config)
+    if name == "spatialnet_small":
+        from .spatialnet import SpatialNetSmall
+        return SpatialNetSmall(**config)
+    raise ValueError(f"Unknown model: {name}")

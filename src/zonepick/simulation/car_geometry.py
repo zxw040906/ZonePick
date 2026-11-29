@@ -109,3 +109,20 @@ def load_car_geometry(geometry_path=None, array_path=None):
                                    tuple(microphones[MIC_IDS.index(mic)] for mic in ids),
                                    ids.index(entry["reference_id"])))
     return CarGeometry(geometry["room_id"], zones, seats, candidates, microphones, tuple(layouts))
+
+
+def geometry_for_scene(metadata):
+    """Select public scene geometry, falling back to the historical fixed layout."""
+    actual = metadata.get("geometry")
+    default = load_car_geometry()
+    if actual is None:
+        return default
+    zones = CarZones(tuple(actual["dimensions"]), tuple(actual["zone_dividers"]),
+                     tuple(tuple(actual["zones"][z]["representative_point"]) for z in ZONE_ORDER))
+    microphones = tuple(zones.check_point(actual["microphones"][mic]) for mic in MIC_IDS)
+    layouts = tuple(ArrayLayout(layout.array_id, layout.channel_ids,
+                                tuple(microphones[MIC_IDS.index(mic)] for mic in layout.channel_ids),
+                                layout.reference_channel) for layout in default.layouts)
+    return CarGeometry(actual["room_id"], zones, tuple(tuple(actual["zones"][z]["seat"]) for z in ZONE_ORDER),
+                       tuple(tuple(tuple(p) for p in actual["zones"][z]["source_candidates"]) for z in ZONE_ORDER),
+                       microphones, layouts)

@@ -15,7 +15,7 @@ import tempfile
 
 CATEGORIES = {
     "benchmark", "classical/identity", "classical/das", "classical/mvdr",
-    "hybrid", "neural", "comparisons", "ablation", "generalization", "efficiency",
+    "hybrid", "neural", "neural/spatialnet", "comparisons", "ablation", "generalization", "efficiency",
 }
 STATES = {"planned", "running", "completed", "failed", "invalidated"}
 INDEX = (
@@ -125,8 +125,8 @@ def _metadata(meta):
         raise ValueError("Expected a terminal run")
     if type(meta["development_validation"]) is not bool:
         raise ValueError("Expected a development-validation flag")
-    if meta["dataset_version"].lower().startswith(("smoke", "pilot")) and not meta["development_validation"]:
-        raise ValueError("Smoke/Pilot must be marked as development validation")
+    if meta["dataset_version"].lower().startswith(("smoke", "pilot", "small")) and not meta["development_validation"]:
+        raise ValueError("Smoke/Pilot/Small must be marked as development validation")
     counts = meta["mic_counts"]
     if not isinstance(counts, list) or len(counts) != len(set(counts)) or any(
         type(count) is not int or count not in (2, 3, 4, 6, 8) for count in counts

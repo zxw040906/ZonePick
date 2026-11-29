@@ -24,3 +24,4 @@ testpaths = ["tests"]
 
 [tool.setuptools.package-data]
 "zonepick.web" = ["static/*.html", "static/*.css", "static/*.js"]
+"zonepick.training.nbss" = ["LICENSE"]

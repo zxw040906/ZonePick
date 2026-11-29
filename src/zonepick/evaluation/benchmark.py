@@ -15,7 +15,7 @@ from zonepick.evaluation.metrics import aggregate as metric_distribution
 from zonepick.datasets.generate import create_run
 from zonepick.evaluation import si_sdr
 from zonepick.regions.car_zones import ZONE_ORDER
-from zonepick.simulation.car_geometry import LAYOUT_SIZES, load_car_geometry
+from zonepick.simulation.car_geometry import LAYOUT_SIZES, geometry_for_scene
 
 
 def _align(output, geometry, layout, zone, rate):
@@ -29,7 +29,7 @@ def _align(output, geometry, layout, zone, rate):
     return np.interp(indices - shift, indices, output, left=0, right=0)
 
 
-def classical_estimates(algorithm, mixture, geometry, layout, rate):
+def classical_estimates(algorithm, mixture, geometry, layout, rate, *, align=True):
     estimates = []
     for zone in ZONE_ORDER:
         point = geometry.zones.representative(zone)
@@ -38,13 +38,12 @@ def classical_estimates(algorithm, mixture, geometry, layout, rate):
         out = np.asarray(algorithm.enhance(inp))
         if out.shape != (mixture.shape[-1],) or not np.isfinite(out).all():
             raise ValueError("Invalid estimate")
-        estimates.append(_align(out, geometry, layout, zone, rate))
+        estimates.append(_align(out, geometry, layout, zone, rate) if align else out)
     return np.asarray(estimates)
 
 
 def _records(task):
-    path, rate, algorithms, mic_counts, limit, checkpoint, perceptual = task
-    geometry = load_car_geometry()
+    path, rate, algorithms, mic_counts, limit, checkpoint, perceptual, native = task
     plugins = {name: get_algorithm(name, **params) for name, params in algorithms.items()}
     if any(plugin.kind == "oracle" for plugin in plugins.values()):
         raise ValueError("Oracle cannot enter the ordinary benchmark")
@@ -52,7 +51,8 @@ def _records(task):
         import torch
         from zonepick.training.train import load_model
         torch.set_num_threads(1)
-        model, _ = load_model(checkpoint)
+        model, state = load_model(checkpoint)
+        model_name = state["model_config"].get("name", "neural_baseline_v0")
     if perceptual:
         from pesq import pesq
         from pystoi import stoi
@@ -60,7 +60,9 @@ def _records(task):
     with h5py.File(path) as store:
         for index in range(min(len(store["metadata"]), limit)):
             metadata = json.loads(store["metadata"][index])
-            master, target = store["mixture"][index], store["reference"][index]
+            geometry = geometry_for_scene(metadata)
+            master = store["mixture"][index]
+            target = store["reference_m9" if native else "reference"][index]
             reference = target.astype("float64")
             reference -= reference.mean(axis=1, keepdims=True)
             gram = reference @ reference.T
@@ -68,8 +70,8 @@ def _records(task):
             for count in mic_counts:
                 layout = geometry.layout(count)
                 mix = layout.select(master)
-                baseline = classical_estimates(plugins["identity"], mix, geometry, layout, rate)
-                for name in [*plugins, *(["neural_baseline_v0"] if checkpoint else [])]:
+                baseline = classical_estimates(plugins["identity"], mix, geometry, layout, rate, align=not native)
+                for name in [*plugins, *([model_name] if checkpoint else [])]:
                     plugin = plugins.get(name)
                     start = perf_counter()
                     error = None
@@ -80,7 +82,7 @@ def _records(task):
                             if not np.isfinite(estimates).all():
                                 raise ValueError("Nonfinite neural output")
                         else:
-                            estimates = classical_estimates(plugin, mix, geometry, layout, rate)
+                            estimates = classical_estimates(plugin, mix, geometry, layout, rate, align=not native)
                     except (ValueError, RuntimeError, ArithmeticError, np.linalg.LinAlgError) as exc:
                         error = type(exc).__name__
                         estimates = [None] * 4
@@ -123,7 +125,9 @@ def _records(task):
 
 
 def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algorithms=None,
-             limit=None, checkpoint=None, perceptual=False):
+             limit=None, checkpoint=None, perceptual=False, native=False):
+    if native and (tuple(mic_counts) != (2,) or checkpoint):
+        raise ValueError("Native M9 evaluation requires 2 MIC classical algorithms")
     dataset = Path(dataset)
     info = json.loads((dataset / "dataset_info.json").read_text())
     config = info["config"]
@@ -143,7 +147,7 @@ def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algor
         path = Path(checkpoint)
         checkpoint_info = {"id": f"{path.parent.name}.{path.name}",
                            "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-        algorithms["neural_baseline_v0"] = model_info
+        algorithms[model_info.get("name", "neural_baseline_v0")] = model_info
         environment = {"torch": str(torch.__version__)}
     paths = sorted((dataset / split).glob("*.h5"))
     if not paths or split not in counts or workers < 1:
@@ -154,7 +158,7 @@ def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algor
         if remaining <= 0:
             break
         count = min(remaining, config["shard_size"])
-        tasks.append((path, rate, overrides, mic_counts, count, checkpoint, perceptual))
+        tasks.append((path, rate, overrides, mic_counts, count, checkpoint, perceptual, native))
         remaining -= count
     if remaining:
         raise ValueError("Dataset is missing expected shards")
@@ -193,7 +197,7 @@ def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algor
                 if key in baseline and row["si_sdr_db"] is not None:
                     differences.setdefault(key[0], []).append(row["si_sdr_db"] - baseline[key])
             paired[f"{name}_{count}_vs_{top}MIC"] = metric_distribution(
-                [np.mean(values) for values in differences.values() if len(values) == len(ZONE_ORDER)])
+                [np.mean(values) for values in differences.values() if values])
             values = []
             for zone in ZONE_ORDER:
                 group = [row for row in selected if row["zone"] == zone]
@@ -205,9 +209,10 @@ def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algor
                 matrix[f"{name}_{count}MIC"] = dict(metric="mean_squared_projection_coefficient", values=values)
     config = dict(config, dataset_code_commit=config["code_commit"],
                   code_commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
-                  evaluation_protocol="four-zone-development-v1", reference=config["evaluation_protocol"],
+                  evaluation_protocol="four-zone-native-M9-v1" if native else "four-zone-development-v1",
+                  reference="physical-M9-reverberant-v1" if native else config["evaluation_protocol"],
                   evaluation_split=split, evaluation_limit=limit, workers=workers,
-                  alignment="representative_point_tdoa", resolved_algorithms=algorithms, perceptual=perceptual)
+                  alignment="native" if native else "representative_point_tdoa", resolved_algorithms=algorithms, perceptual=perceptual)
     stats = dict(scenes=len({row["scene_id"] for row in rows}), failed_rows=sum(bool(row["failure"]) for row in rows))
     stats["paired_scene_si_sdr_differences_db"] = paired
     tables = {"summary.csv": summary, "per_zone_metrics.csv": zones, "per_scene_metrics.csv": rows}

@@ -111,3 +111,11 @@ SEtrain 的 `plus` 分支将 Dataset、模型、损失、训练入口分开，�
 六页由原生 ES Modules 路由，使用共同布局、CSS、SVG 图表与浏览器音频组件，和 Python API 同端口部署。`web.workbench` 从本地分片、公开实验档案和训练状态读取展示记录。四区试听复用通用评测的阵列选择及传统推理接口，CNN 只接收选中阵列观测。监听服务按固定统一增益生成 PCM-16 WAV，支持字节范围响应。CPU 试听估计以数据、分片版本、MIC、算法和检查点标识寻址，独立存放于 `runs/web-v2-preview/`。
 
 训练主进程节流写入原子 JSON 状态快照，Web 用进程启动标记排除已终止或 PID 复用的任务。历史曲线来自归档，主机 GPU 总量与项目训练状态分开显示。
+
+### V2 开发声学与 SpatialNet-small
+
+V2 每个事件保存实际口部位置、房间尺寸、公开阵列坐标、活动窗、噪声素材与原始通道、SNR、RIR 内容 ID 和配置。传统导向只使用公开几何及区域代表点。Smoke/Pilot 另存物理 M9 区域参考用于单独的协议诊断。数据集的四区布尔活动以 20 ms 为单位，训练裁剪可同步返回活动帧。
+
+SpatialNet-small 引用 [NBSS 固定上游版本](https://github.com/Audio-WestlakeU/NBSS/tree/cc42fc8ad2e6642c09b8f4169a85b4766dc22b7e)，论文 DOI 10.1109/TASLP.2024.3357036。MIT 许可随核心 SpatialNet、归一化和分组线性实现附带。上游非线性文件经核对未被此架构使用。改动限定为包内导入、去除独立演示、显式默认关闭注意力权重及架构注释。核对上游 STFT、Norm、Loss、SharedTrainer 和 YAML 后，本地适配复用 ZonePick 训练入口。
+
+8 层、hidden 96、FFN 192、4 头与 full_share=0 保持官方小模型配置。采用官方 YAML 的频率核 5、时间核 3，保留与论文正文的差异。16 kHz 下使用 512 点 Hann、256 hop、257 频点，通常以反射方式中心填充，过短信号用零填充。以 M0 的逐频平均幅度加 1e-6 对所有 MIC 同步归一化，实虚交错输入 16 维，输出 8 维复原到 FL/FR/RL/RR，并逆归一化、按原长度 ISTFT。离线处理复用上游 frequency 模式的时间均值变体。区域损失为活跃区平均负 SI-SDR、0.1 倍全区 L1，加空区输出平均能量。没有 PIT。目标为完整 M0 区域混响。

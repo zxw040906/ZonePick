@@ -24,10 +24,10 @@ const archiveList = () => request('/api/experiments');
 const newest = rows => [...rows].sort((a,b)=>b.experiment_id.localeCompare(a.experiment_id));
 function compareRun(item) { return item?.runs.find(run=>new Set((run['summary.csv']||[]).map(row=>row.mic_count)).size>1); }
 function datasetProgress(data) {
-  const ids=['smoke_v1','pilot_v1',...data.versions.filter(v=>v.id.startsWith('small')).map(v=>v.id),data.plan.version];
+  const ids=[...new Set(['smoke_v1','pilot_v1',...data.versions.map(v=>v.id),...Object.keys(data.development_plans || {}),data.plan.version])];
   return ids.map(id=>{
     const actual=data.versions.find(v=>v.id===id);
-    const planned=actual ? Object.values(actual.config.counts).reduce((a,b)=>a+b,0) : id===data.plan.version ? data.plan.counts.reduce((a,b)=>a+b,0) : null;
+    const planned=actual ? Object.values(actual.config.counts).reduce((a,b)=>a+b,0) : id===data.plan.version ? data.plan.counts.reduce((a,b)=>a+b,0) : data.development_plans?.[id];
     return `<div class="progress"><strong>${esc(id)}</strong>${planned?`<progress max="${planned}" value="${actual?.quality.scenes || 0}" aria-label="${esc(id)}"></progress>`:'<span></span>'}<small>${actual?`${actual.quality.scenes} / ${planned}`:planned?`未开始 / ${planned}`:'未开始'}</small></div>${actual?`<small>${actual.quality.scenes===planned?'质量报告齐备':'生成未完成'} · ${actual.config.development_validation?'开发划分':'正式划分'}</small>`:''}`;
   }).join('');
 }
@@ -193,7 +193,7 @@ export async function datasets(view) {
     const q=v.quality,c=v.config;
     return panel('db',v.id,c.domain,`<p class="row"><span class="chip">${q.scenes} 场景</span><span class="chip">${c.sample_rate} Hz</span><span class="chip">${num(c.samples/c.sample_rate,1)} s / 场景</span><span class="chip">${units(q.bytes)}</span></p>
     ${table(Object.entries(c.counts).map(([split,count])=>({split,count,speakers:q.speakers?.[split]})),[['split','划分'],['count','场景数'],['speakers','说话人']])}
-    <p class="muted">语言分布 ${Object.entries(q.languages||{}).map(([key,value])=>`${esc(key)} ${value}`).join(' · ')}</p>
+    <p class="muted">平均活动 ${q.activity_mean==null?'—':num(q.activity_mean*100,1)+'%'} · 平均重叠 ${q.overlap_mean==null?'—':num(q.overlap_mean*100,1)+'%'}</p><p class="muted">语言分布 ${Object.entries(q.languages||{}).map(([key,value])=>`${esc(key)} ${value}`).join(' · ')}</p>
     <p class="muted">说话人交集 ${esc(q.speaker_overlap)} · 语音交集 ${esc(q.speech_path_overlap)} · 噪声交集 ${esc(q.noise_recording_overlap)}</p>
     <a data-nav href="${esc(uri('/scene',{dataset:v.id,split:'test',scene:'test-000000'}))}">浏览场景 →</a>`);
   }).join('')}</div>`;

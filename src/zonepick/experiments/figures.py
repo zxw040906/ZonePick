@@ -68,6 +68,37 @@ def render(directory):
                                   key=lambda row: row.get("mic_count", "")):
             plot(list(group), "zone", metric, "algorithm", f"_{mic}MIC" if mic else "")
     scenes = table("per_scene_metrics.csv")
+    statfile = directory / "statistics.json"
+    stats = json.loads(statfile.read_text(encoding="utf-8")) if statfile.exists() else {}
+    if "speakers_per_scene" in stats:
+        fig, axes = plt.subplots(2, 4, figsize=(13, 5))
+        for ax, (key, label) in zip(axes.ravel(), (
+            ("speakers_per_scene", "Speakers"), ("occupancy", "Zone occupancy"),
+            ("snr", "SNR (dB)"), ("overlap_bins", "Overlap deciles"),
+            ("languages", "Language"), ("absorption", "Absorption"),
+            ("noise_types", "Noise material"), ("schedules", "Schedule")
+        )):
+            values = stats[key]
+            labels = sorted(values)
+            if key == "snr":
+                labels = [label for label in ("minus5", "0", "5", "10", "15", "20", "None") if label in values]
+            ticks = [label.replace("minus", "-").replace("None", "clean") for label in labels]
+            ax.bar(ticks, [values[label] for label in labels], color="#4b78d7")
+            ax.set_title(label)
+            if any(len(label)>7 for label in ticks):
+                ax.tick_params(axis="x", labelrotation=24)
+        fig.text(.5,.01, f"{stats['scenes']} scenes · {stats['new_scenes_per_second']:.2f} scenes/s · {stats['bytes']/1e9:.2f} GB", ha="center")
+        fig.subplots_adjust(bottom=.15)
+        save(fig, "dataset_quality")
+    if scenes and "x_m" in scenes[0]:
+        fig, ax = plt.subplots()
+        for zone in ("FL", "FR", "RL", "RR"):
+            selected = [r for r in scenes if r["zone"] == zone]
+            ax.scatter([float(r["x_m"]) for r in selected], [float(r["y_m"]) for r in selected], s=10, label=zone)
+        ax.invert_yaxis()
+        ax.set(xlabel="Cabin x (m)", ylabel="Cabin y (m)")
+        ax.legend()
+        save(fig, "sampled_mouth_positions")
     if scenes:
         for metric in ("si_sdr_db", "si_sdri_db"):
             averages = {}

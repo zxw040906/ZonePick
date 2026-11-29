@@ -1,8 +1,9 @@
 import { $, api, esc, hero, note, num, options, panel, table, uri } from './ui.js';
 
 const names = {FL:'主驾驶', FR:'副驾驶', RL:'后排左', RR:'后排右'};
-const algorithms = [['identity','Identity'], ['das','DAS'], ['mvdr','MVDR'], ['neural_baseline_v0','CNN · neural_baseline_v0']];
+const algorithms = [['identity','Identity'], ['das','DAS'], ['mvdr','MVDR'], ['neural_baseline_v0','CNN · neural_baseline_v0'], ['spatialnet_small','SpatialNet-small（需训练检查点）']];
 const counts = [2,3,4,6,8];
+const isNeural = id => ['neural_baseline_v0','spatialnet_small'].includes(id);
 const splits = ['train','val','test'];
 
 function cabin(detail, perspective) {
@@ -139,14 +140,14 @@ export async function scene(view, query) {
     channel=detail.channels.includes(channel) ? channel : ref;
     const rows=detail.zones;
     const selectedOutput=detail.estimate_available;
-    const choose=state.algorithm==='neural_baseline_v0';
+    const choose=isNeural(state.algorithm);
     el('#checkpoint-label').hidden=!choose;
     el('#checkpoint').innerHTML=options([['','选择检查点'],...detail.checkpoints.filter(c=>c.exists).map(c=>[c.id,c.id])],state.checkpoint);
     const items=[
       ['语种',detail.language],['说话人数',detail.speakers.length],['SNR',detail.snr_db==null?'无加噪':`${num(detail.snr_db)} dB`],
-      ['噪声来源',detail.noise || '无'],['仿真域',detail.config.domain],['评价参考',detail.config.evaluation_protocol]
+      ['重叠率',detail.overlap==null?'—':`${num(detail.overlap*100,1)}%`],['RIR',detail.rir?`${detail.rir.backend} · α ${detail.rir.absorption}`:'—'],['噪声来源',detail.noise || '无'],['仿真域',detail.config.domain],['评价参考',detail.config.evaluation_protocol]
     ].map(([name,value])=>({name,value}));
-    const list=rows.map(r=>`<article class="zone" style="--zone:var(--${r.id.toLowerCase()})"><div class="row between"><h3>${r.id} · ${names[r.id]}</h3><span class="badge ${r.active?'good':''}">${r.active?'有信号':'空区'}</span></div>
+    const list=rows.map(r=>`<article class="zone" style="--zone:var(--${r.id.toLowerCase()})"><div class="row between"><h3>${r.id} · ${names[r.id]}</h3><span class="badge ${r.active?'good':''}">${r.active?(r.activity ? `活动 ${num(r.activity.filter(Boolean).length/r.activity.length*100,0)}%` : '有信号'):(r.occupied?'在座静音':'空区')}</span></div>
       <div class="metrics"><small>SI-SDR <b>${num(r.si_sdr_db)}</b> dB</small><small>SI-SDRi <b>${num(r.si_sdri_db)}</b> dB</small></div>
       <div><strong>目标参考 Reference</strong>${player(`reference-${r.id}`,url('reference',r.id))}</div>
       ${selectedOutput ? `<div><strong>算法输出 Estimate</strong>${player(`estimate-${r.id}`,url('estimate',r.id))}</div>` : '<p class="notice">Estimate 未运行</p>'}
@@ -159,7 +160,7 @@ export async function scene(view, query) {
       ${panel('wave','原始混合与四区输出','Listening',`<div class="row between"><strong>Mixture · ${esc(detail.config.domain)}</strong><label>试听通道 <select id="mixture-channel">${options(detail.channels,channel)}</select></label><small>${detail.config.sample_rate} Hz · ${num(detail.config.samples/detail.config.sample_rate,1)} s · PCM 统一增益 ×${detail.audio_gain}</small></div>
       <div>${player('mixture',url('mixture',channel))}</div>
       <div class="row between"><small>${esc(detail.scene_id)} · 参考麦 ${esc(ref)}</small><button class="primary" id="run-inference" ${choose&&!state.checkpoint?'disabled':''}>${selectedOutput?'复用已生成输出':'运行单场景推理（CPU）'}</button></div>
-      <p id="inference-message"></p><div class="grid zones">${list}</div>`)}
+      <p id="inference-message">${state.algorithm==='spatialnet_small'&&!detail.checkpoints.some(c=>c.exists)?'SpatialNet-small 尚无可用训练检查点。':''}</p><div class="grid zones">${list}</div>`)}
       ${panel('wave','同步试听','A/B Listening',`<div class="toolbar"><label>目标区域 <select id="ab-zone">${options(Object.keys(names),abZone)}</select></label>
       <label>信号 <select id="ab-kind">${options([['mixture','Mixture'],['reference','Reference'],...(selectedOutput?[['estimate','Estimate']]:[])],abKind)}</select></label>
       <label>对照算法 <select id="ab-algorithm">${options(algorithms,comparison?.algorithm || 'das')}</select></label><button id="ab-compare">加载对照输出</button></div>
@@ -196,9 +197,9 @@ export async function scene(view, query) {
       button.disabled=true;
       try {
         let result=await api('scene',compare);
-        if (algorithm==='neural_baseline_v0'&&!compare.checkpoint) {
+        if (isNeural(algorithm)&&!compare.checkpoint) {
           const checkpoint=result.checkpoints.filter(c=>c.exists).at(-1);
-          if(!checkpoint) throw Error('当前数据集与布局没有可用 CNN 检查点');
+          if(!checkpoint) throw Error('当前数据集与布局没有可用训练检查点');
           compare.checkpoint=checkpoint.id;
         }
         if(!result.estimate_available) result=await api('scene',null,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(compare)});

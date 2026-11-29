@@ -22,11 +22,12 @@ from zonepick.evaluation import si_sdr
 from zonepick.evaluation.benchmark import classical_estimates
 from zonepick.experiments import read_archive
 from zonepick.regions.car_zones import ZONE_ORDER
-from zonepick.simulation.car_geometry import load_car_geometry
+from zonepick.simulation.car_geometry import geometry_for_scene, load_car_geometry
 
 
 SPLITS = ("train", "val", "test")
 CLASSICAL = ("identity", "das", "mvdr")
+NEURAL = ("neural_baseline_v0", "spatialnet_small")
 SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 AUDIO_GAIN = 0.25
 
@@ -82,7 +83,12 @@ class Workbench:
         resources = [{"id": key, "available": bool(path and path.is_dir())}
                      for key, path in self.dataset_paths().items()]
         plan = read_json(self.project / "configs/benchmark/benchmark_v1.json")
-        return dict(versions=items, resources=resources, plan=plan)
+        development_plans = {}
+        for name in ("smoke_v2", "pilot_v2", "small_v2"):
+            path = self.project / "configs/benchmark" / f"{name}.json"
+            if path.is_file():
+                development_plans[name] = sum(read_json(path)["counts"])
+        return dict(versions=items, resources=resources, plan=plan, development_plans=development_plans)
 
     def _scene(self, dataset, split, scene):
         if split not in SPLITS or not re.fullmatch(rf"{split}-[0-9]{{6,}}", scene):
@@ -101,17 +107,20 @@ class Workbench:
             raise FileNotFoundError("场景分片不存在")
         return config, file, number % size
 
-    def checkpoints(self, dataset=None, mic=None):
+    def checkpoints(self, dataset=None, mic=None, algorithm=None):
         if not (self.archive / "INDEX.csv").is_file():
             return []
         root = self.project / "checkpoints"
         output = {}
         for exp in read_archive(self.archive):
-            if exp["category"] != "neural":
+            if not exp["category"].startswith("neural") or exp["status"] == "invalidated":
                 continue
             for run in read_archive(self.archive, exp["experiment_id"])["runs"]:
                 meta = run["metadata"]
                 check = meta.get("checkpoint")
+                model = meta.get("model", {}).get("name", "neural_baseline_v0")
+                if (algorithm and model != algorithm) or meta.get("training_steps") == 0:
+                    continue
                 if not check or dataset and meta["dataset_version"] != dataset:
                     continue
                 if mic is not None and meta["mic_counts"] != [mic]:
@@ -130,12 +139,10 @@ class Workbench:
         return child(self.cache, hashlib.sha256(key.encode()).hexdigest() + ".npy")
 
     def scene(self, dataset, split, scene, mic, algorithm, checkpoint="", *, render=False):
-        if algorithm not in (*CLASSICAL, "neural_baseline_v0"):
+        if algorithm not in (*CLASSICAL, *NEURAL):
             raise ValueError("算法不可用")
         config, file, row = self._scene(dataset, split, scene)
-        geometry = load_car_geometry()
-        layout = geometry.layout(mic)
-        checks = self.checkpoints(dataset, mic) if algorithm == "neural_baseline_v0" else []
+        checks = self.checkpoints(dataset, mic, algorithm) if algorithm in NEURAL else []
         chosen = next((check for check in checks if check["id"] == checkpoint and check["exists"]), None)
         if checkpoint and not chosen:
             raise ValueError("检查点与数据集或 MIC 布局不匹配")
@@ -144,10 +151,13 @@ class Workbench:
             metadata = json.loads(store["metadata"][row])
             mixture = store["mixture"][row]
             reference = store["reference"][row]
+            activity = store["activity"][row].tolist() if "activity" in store else None
+        geometry = geometry_for_scene(metadata)
+        layout = geometry.layout(mic)
         selected = layout.select(mixture)
         rate = config["sample_rate"]
         if render and not cache.is_file():
-            if algorithm == "neural_baseline_v0":
+            if algorithm in NEURAL:
                 if not chosen:
                     raise ValueError("请选择可用的检查点")
                 import torch
@@ -158,6 +168,8 @@ class Workbench:
                 if hashlib.sha256(model_path.read_bytes()).hexdigest() != chosen["sha256"]:
                     raise ValueError("检查点校验失败")
                 model, state = load_model(model_path)
+                if state["model_config"].get("name", "neural_baseline_v0") != algorithm:
+                    raise ValueError("检查点与模型不匹配")
                 if state["compatibility"]["split_hash"] != config["split_hash"]:
                     raise ValueError("检查点对应不同的数据划分")
                 with torch.inference_mode():
@@ -179,6 +191,8 @@ class Workbench:
             score = si_sdr(estimate[index], reference[index]) if active and estimate is not None else None
             base = si_sdr(baseline[index], reference[index]) if score is not None else None
             zones.append(dict(id=zone, active=active, si_sdr_db=score,
+                              occupied=zone in metadata.get("occupied", [source["zone"] for source in metadata["sources"]]),
+                              activity=activity[index] if activity is not None else None,
                               si_sdri_db=score - base if base is not None else None,
                               residual_power=float(np.mean(estimate[index] ** 2)) if not active and estimate is not None else None))
         # Historic development shards follow the generator's split-specific seat offset.
@@ -192,6 +206,7 @@ class Workbench:
             positions.append(dict(zone=source["zone"], position=position))
         return dict(config=config, scene_id=metadata["scene_id"], language=metadata["language"],
                     snr_db=metadata.get("snr_db"), noise=metadata.get("noise_id"),
+                    rir=metadata.get("rir"), overlap=metadata.get("overlap"), sir=metadata.get("sir_db"),
                     speakers=positions, zones=zones, geometry=geometry.to_dict(),
                     channels=layout.channel_ids, reference_channel=layout.channel_ids[layout.reference_channel],
                     estimate_available=estimate is not None, checkpoints=checks, audio_gain=AUDIO_GAIN)
@@ -205,8 +220,8 @@ class Workbench:
             elif kind == "reference" and channel in ZONE_ORDER:
                 signal = store["reference"][row, ZONE_ORDER.index(channel)]
             elif kind == "estimate" and channel in ZONE_ORDER:
-                chosen = next((c for c in self.checkpoints(dataset, mic) if c["id"] == checkpoint), None) if checkpoint else None
-                if algorithm not in (*CLASSICAL, "neural_baseline_v0") or (checkpoint and not chosen):
+                chosen = next((c for c in self.checkpoints(dataset, mic, algorithm) if c["id"] == checkpoint), None) if checkpoint else None
+                if algorithm not in (*CLASSICAL, *NEURAL) or (checkpoint and not chosen):
                     raise FileNotFoundError("输出不存在")
                 path = self._estimate_path(config, scene, mic, algorithm, chosen, file)
                 if not path.is_file():
