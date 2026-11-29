@@ -1,4 +1,4 @@
-import { $, api, esc, icon, note, request } from './ui.js';
+import { $, api, esc, icon, note, preferredDataset, request } from './ui.js';
 import { dashboard, datasets, experiments, system, training } from './pages.js';
 import { scene } from './scene.js';
 
@@ -19,7 +19,7 @@ function navigation(path) {
 async function topbar() {
   const results = await Promise.allSettled([api('system'),api('datasets'),request('/api/experiments')]);
   const [system, data, archive] = results.map(r=>r.value);
-  const dataset = data?.versions.find(v=>v.id==='pilot_v1') || data?.versions.at(-1);
+  const dataset = data ? preferredDataset(data.versions) : null;
   const train = system?.training;
   $('#topbar').innerHTML = [
     ['folder',`Git ${system?.git || '不可读取'}`],

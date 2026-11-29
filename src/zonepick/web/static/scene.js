@@ -1,4 +1,4 @@
-import { $, api, esc, hero, note, num, options, panel, table, uri } from './ui.js';
+import { $, api, esc, hero, note, num, options, panel, preferredDataset, table, uri } from './ui.js';
 
 const names = {FL:'主驾驶', FR:'副驾驶', RL:'后排左', RR:'后排右'};
 const algorithms = [['identity','Identity'], ['das','DAS'], ['mvdr','MVDR'], ['neural_baseline_v0','CNN · neural_baseline_v0'], ['spatialnet_small','SpatialNet-small（需训练检查点）']];
@@ -104,7 +104,7 @@ export async function scene(view, query) {
   if (!available.length) { view.innerHTML += note('当前没有可读取的场景数据集。'); return; }
   const stored = JSON.parse(sessionStorage.getItem('zonepick.scene') || '{}');
   if (query.has("split") && !query.has("scene")) delete stored.scene;
-  const state = {dataset:available.find(v=>v.id==='pilot_v1')?.id || available[0].id,split:'test',mic:8,algorithm:'identity',checkpoint:'',...stored,...Object.fromEntries(query)};
+  const state = {dataset:preferredDataset(available).id,split:'test',mic:8,algorithm:'identity',checkpoint:'',...stored,...Object.fromEntries(query)};
   if (!available.some(v=>v.id===state.dataset)) state.dataset=available[0].id;
   if (!splits.includes(state.split)) state.split='test';
   if (!counts.includes(Number(state.mic))) state.mic=8;

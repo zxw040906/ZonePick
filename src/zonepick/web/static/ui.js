@@ -65,3 +65,8 @@ export function chart(rows, {x='mic_count', y='si_sdr_db', group='algorithm', la
     return `<polyline fill="none" stroke="${color}" stroke-width="2" points="${values.map(p=>`${xp(p[x])},${yp(p[y])}`).join(' ')}"/>${values.map(p=>`<circle cx="${xp(p[x])}" cy="${yp(p[y])}" r="3" fill="white" stroke="${color}" stroke-width="2"><title>${esc(name)} · ${esc(p[x])} · ${num(p[y])}</title></circle>`).join('')}`;
   }).join('')}</svg><div class="chart-legend">${names.map((name,i)=>`<span style="color:${colors[i%colors.length]}">● ${esc(name)}</span>`).join('')}</div>`;
 }
+
+export function preferredDataset(versions) {
+  return ['small_v2','pilot_v2','pilot_v1','smoke_v2','smoke_v1']
+    .map(id=>versions.find(version=>version.id===id)).find(Boolean) || versions.at(-1);
+}

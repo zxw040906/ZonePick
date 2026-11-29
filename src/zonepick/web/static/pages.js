@@ -33,7 +33,7 @@ function datasetProgress(data) {
 }
 export async function dashboard(view) {
   const [data,list,sys]=await Promise.all([api('datasets'),archiveList(),api('system')]);
-  const comparison=newest(list).find(e=>e.category==='comparisons'&&e.status==='completed');
+  const comparison=newest(list).find(e=>e.category==='comparisons'&&e.status==='completed'&&e.mic_counts.includes('|'));
   const trainingEntry=newest(list).find(e=>e.evaluation_protocol.startsWith('neural-training'));
   const latestEvaluation=newest(list).find(e=>e.evaluation_protocol.startsWith('four-zone'));
   const [comparisonDetail,trainingDetail]=await Promise.all([archive(comparison?.experiment_id),archive(trainingEntry?.experiment_id)]);
