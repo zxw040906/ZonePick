@@ -80,15 +80,28 @@ def acoustic_diagnostics(dataset):
     rows = []
     cases = [("single_free", 1, "free_field", False), ("double_free", 2, "free_field", False),
              ("four_free", 4, "free_field", False), ("four_reverb", 4, "shoebox", False),
-             ("four_noisy", 4, "shoebox", True), ("boundary", 2, "free_field", False)]
+             ("four_noisy", 4, "shoebox", True), ("boundary", 2, "free_field", False),
+             ("rear_center_unassigned", 5, "free_field", False),
+             ("same_zone_multiple", 2, "free_field", False)]
     for name, size, backend, noisy in cases:
         points = positions[:size] if name != "boundary" else [(center - .005, 1., 1.), (center + .005, 1., 1.)]
+        if name == "rear_center_unassigned":
+            points = [*points, (center, 2.16, 1.12)]
+        elif name == "same_zone_multiple":
+            points = [positions[0], (.52, 1.20, 1.18)]
         points = [*points, (.38, .37, .95)] if noisy else points
         result = cabin_rir(geometry, points, RIRConfig(backend=backend))
         waves = [_convolve(data, rir) for data, rir in zip(source, result.responses)]
-        labels = [geometry.zones.zone_id(p) for p in points[:size]]
+        assigned = min(size, 4)
+        labels = [geometry.zones.zone_id(p) for p in points[:assigned]]
         noise = waves[-1] if noisy else np.zeros_like(waves[0])
-        mix, target = mix_sources(waves[:size], labels, noise)
+        mix, target = mix_sources(waves[:assigned], labels, noise, interference=waves[assigned:size])
+        if name == "rear_center_unassigned":
+            assert np.array_equal(mix, target.sum(axis=0) + waves[4])
+            stats["fifth_speaker_unassigned"] = True
+        elif name == "same_zone_multiple":
+            assert np.array_equal(target[0], waves[0] + waves[1]) and not target[1:].any()
+            stats["same_zone_additivity"] = True
         layout = geometry.layout(8)
         selected = layout.select(mix)
         changes = []
