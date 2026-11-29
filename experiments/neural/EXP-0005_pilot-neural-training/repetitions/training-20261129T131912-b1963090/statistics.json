@@ -1,0 +1,13 @@
+{
+  "start_step": 12,
+  "end_step": 16,
+  "elapsed_s": 0.5102455359883606,
+  "checkpoint_reloaded": true,
+  "best_val_loss": 0.10781229473650455,
+  "last_val_loss": 0.10781229473650455,
+  "train_steps": 4,
+  "parameters": 5860,
+  "device_memory_peak_bytes": 55987712,
+  "resume_checkpoint_id": "baseline-b56f25ae20f3455bb2fea1223ee177de.step-12.pt",
+  "resume_checkpoint_sha256": "b851737cd6557ca350424809305e91e0a0641e3266bed5b6185bcad55a5e6631"
+}

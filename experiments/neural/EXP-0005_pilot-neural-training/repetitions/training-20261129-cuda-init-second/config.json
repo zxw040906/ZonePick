@@ -1,0 +1,23 @@
+{
+  "dataset_version": "pilot_v1",
+  "seed": 42,
+  "sample_rate": 16000,
+  "samples": 96000,
+  "counts": {
+    "train": 800,
+    "val": 100,
+    "test": 100
+  },
+  "shard_size": 20,
+  "compression": "lzf",
+  "evaluation_protocol": "neural-training-validation-v1",
+  "domain": "simulated_shoebox",
+  "development_validation": true,
+  "split_hash": "8be803abc7ee6c69913ae9251cae829f43a7c2aa74785065eca2d5b04e08b825",
+  "code_commit": "ba73f1d854d7f74407a2be324ec19d5afe6507c9",
+  "train": {
+    "amp": true,
+    "batch_size": 2,
+    "requested_steps": 12
+  }
+}

@@ -48,3 +48,11 @@ ZIP 经全包 CRC、解压大小及逐字节对比。TAR.GZ/TGZ 经完整流读�
 Smoke 100 场景、Pilot 1,000 场景、Small 10,000 场景、Benchmark-v1 60,000 场景。正式候选划分为 Train 50,000、Val 5,000、Test 5,000，初始候选为 16 kHz、6 秒。Pilot 验证规模、时长和分片音频编码后再冻结。覆盖中文、英文及混语，抽样复杂噪声、混响、源位和语音重叠率。
 
 先按说话人、原始录音和必要的测量/噪声会话划分资源，再生成场景。相同事件派生的五种 MIC 布局共用同一 scene_id 与 split。用 Manifest 追踪源文件、裁剪和生成版本，用 RIR 缓存标记仿真及实测来源。只有具有明确物理对应关系的实测声学素材可以作为目标阵列的实测素材。各参考音频的约定见 [EVALUATION.md](EVALUATION.md)。
+
+## 四区开发数据
+
+`python -m zonepick index-resources` 读取语音和声学文件头，写入 Git 忽略的 `data/index/`，清单记录各表 SHA-256。CAVEMOVE 按车型、原始阵列、条件和 WAV 通道顺序索引。缺少独立会话标识的测量使用车型作为保守隔离组。McVAMPIRE 沿用其原始阵列。两者的物理通道没有与 ZonePick 自定义几何配准。
+
+`generate` 从开发资源池按集合选取语音及录音。LibriSpeech 官方 dev-clean 和 test-clean 全部保留在开发池之外，AISHELL-3 另留一个说话人隔离池。Smoke/Pilot 默认使用相同种子和相同划分，Smoke 是 Pilot 的嵌套验证子集，两者不能作为彼此独立的实验。场景存储 10 路主混合和 4 路 M0 参考，采用带原子发布的 HDF5 分片。当前开发版使用每集合固定位置和鞋盒仿真，噪声使用原录音单通道再渲染。正式资源与方案冻结后再批量生成正式 Benchmark。
+
+正式配置为 [benchmark_v1.json](../configs/benchmark/benchmark_v1.json)，数量为 50,000/5,000/5,000。先使用 `--dry-run` 估算容量。实际运行传入 `--frozen-split <manifest.json> --frozen-hash <摘要>`，摘要按 `zonepick.datasets.generate.digest` 计算。冻结清单需要绑定 `dataset_version`，并提供 `speakers`、`noise`、`room_instance` 三组映射。每套开发或正式语音/噪声分配均按原始身份核对互斥。正式清单与车厢泛化设计还待科研确认。

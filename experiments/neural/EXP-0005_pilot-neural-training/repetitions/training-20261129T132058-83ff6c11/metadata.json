@@ -1,0 +1,39 @@
+{
+  "run_id": "training-20261129T132058-83ff6c11",
+  "date": "2026-11-29",
+  "code_commit": "43a39d073223a7920287c8fa74fc8acc2e4747aa",
+  "dataset_version": "pilot_v1",
+  "split_hash": "8be803abc7ee6c69913ae9251cae829f43a7c2aa74785065eca2d5b04e08b825",
+  "evaluation_protocol": "neural-training-validation-v1",
+  "mic_counts": [
+    8
+  ],
+  "algorithms": {
+    "neural_baseline_v0": {}
+  },
+  "model": {
+    "name": "neural_baseline_v0",
+    "mic_count": 8,
+    "width": 16
+  },
+  "checkpoint": {
+    "id": "baseline-448231f90e524eb7a9959bfd853aef56.step-2.pt",
+    "sha256": "89360d99399d20f1c64ef59a5de6b4b4c1b409ed1dc232a51a00738e19a9bcec"
+  },
+  "seed": 42,
+  "environment": {
+    "python": "3.10.22",
+    "numpy": "2.2.6",
+    "torch": "2.11.0+cu128",
+    "device": "cpu",
+    "distributed_backend": "gloo"
+  },
+  "training_steps": 2,
+  "splits": {
+    "train": 800,
+    "val": 100,
+    "test": 100
+  },
+  "status": "completed",
+  "development_validation": true
+}

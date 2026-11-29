@@ -163,6 +163,7 @@ def _bundle(source):
             raise ValueError(f"Checksum mismatch: {name}")
         if name in TABLES:
             _table(data)
+            data = data.replace(b"\r\n", b"\n")
         else:
             _json(data)
         result[name] = data

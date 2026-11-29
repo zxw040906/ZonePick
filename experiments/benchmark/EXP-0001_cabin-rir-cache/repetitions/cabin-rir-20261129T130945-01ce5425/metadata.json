@@ -1,0 +1,32 @@
+{
+  "run_id": "cabin-rir-20261129T130945-01ce5425",
+  "date": "2026-11-29",
+  "code_commit": "496e31e198caa4022dd8211227f256d6b38585f5",
+  "dataset_version": "cabin_geometry_v0",
+  "split_hash": null,
+  "evaluation_protocol": "cabin-rir-check-v1",
+  "mic_counts": [
+    8,
+    6,
+    4,
+    3,
+    2
+  ],
+  "algorithms": {
+    "free_field": {},
+    "shoebox": {}
+  },
+  "model": {},
+  "checkpoint": null,
+  "seed": 0,
+  "environment": {
+    "python": "3.10.22",
+    "numpy": "2.2.6",
+    "pyroomacoustics": "0.10.1",
+    "device": "cpu"
+  },
+  "training_steps": null,
+  "splits": {},
+  "status": "completed",
+  "development_validation": true
+}

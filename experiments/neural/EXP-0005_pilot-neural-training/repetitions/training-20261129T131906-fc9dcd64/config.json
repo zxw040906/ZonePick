@@ -1,0 +1,37 @@
+{
+  "dataset_version": "pilot_v1",
+  "seed": 42,
+  "sample_rate": 16000,
+  "samples": 96000,
+  "counts": {
+    "train": 800,
+    "val": 100,
+    "test": 100
+  },
+  "shard_size": 20,
+  "compression": "lzf",
+  "evaluation_protocol": "neural-training-validation-v1",
+  "domain": "simulated_shoebox",
+  "development_validation": true,
+  "split_hash": "8be803abc7ee6c69913ae9251cae829f43a7c2aa74785065eca2d5b04e08b825",
+  "code_commit": "724daae560d37d17550b797175e5661456159fa4",
+  "dataset_code_commit": "31b9ced9556a0fbe06278e9678ad9c17bf92d521",
+  "reference": "physical-M0-reverberant-v1",
+  "train": {
+    "dataset_version": "pilot_v1",
+    "split_hash": "8be803abc7ee6c69913ae9251cae829f43a7c2aa74785065eca2d5b04e08b825",
+    "batch_size": 2,
+    "seed": 42,
+    "amp": true,
+    "lr": 0.001,
+    "loss": "l1"
+  },
+  "architecture": {
+    "mic_count": 8,
+    "width": 16
+  },
+  "start_step": 0,
+  "validation_batches": 4,
+  "workers": 0,
+  "requested_steps": 12
+}

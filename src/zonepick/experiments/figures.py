@@ -26,6 +26,10 @@ def render(directory):
             for extension in ("png", "svg"):
                 path = output / f"{name}.{extension}"
                 fig.savefig(path, dpi=300)
+                if extension == "svg":
+                    svg = path.read_text(encoding="utf-8")
+                    path.write_text("\n".join(line.rstrip() for line in svg.splitlines()) + "\n",
+                                    encoding="utf-8")
                 written.append(path)
         finally:
             plt.close(fig)

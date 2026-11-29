@@ -96,3 +96,18 @@ conda run -n zxw env PYTHONPATH=src python -m zonepick split \
 B01 提供暂定车厢几何、FL/FR/RL/RR 标签、五种阵列和 1–5 人场景构建接口。运行 `PYTHONPATH=src python -m zonepick geometry` 查看统一配置，或访问本地网页服务的 `/api/geometry/car`。运行 `PYTHONPATH=src python -m zonepick datasets` 抽查本地数据。
 
 `main.py` 默认保留独立运行目录，`--keep` 仍可使用。`--temporary` 在退出时只清理本次创建的临时目录。正式数据生成、训练和批量评测遵循 [路线图](docs/PRD.md)。
+
+## 四区开发基准
+
+在 `zxw` 环境下从项目根目录运行，使用 `PYTHONPATH=src`。先使用 `python -m zonepick index-resources` 建立本地索引，再生成开发数据并执行固定区域评测。
+
+```sh
+export PYTHONPATH=src
+python -m zonepick generate --version smoke_v1 --output data/scenes/smoke_v1 --counts 80 10 10
+python -m zonepick generate --version pilot_v1 --output data/scenes/pilot_v1 --counts 800 100 100
+python -m zonepick evaluate data/scenes/pilot_v1 --workers 4
+python -m zonepick train data/scenes/pilot_v1 --device cpu --steps 12
+python -m zonepick serve --host 127.0.0.1 --port 8000
+```
+
+网页服务的公开结果入口为 `/api/experiments`。验收结果与后续导出方法见 [实验档案](experiments/README.md)。

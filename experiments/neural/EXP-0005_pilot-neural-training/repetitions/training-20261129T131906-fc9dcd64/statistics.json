@@ -1,0 +1,11 @@
+{
+  "start_step": 0,
+  "end_step": 12,
+  "elapsed_s": 5.430123512982391,
+  "checkpoint_reloaded": true,
+  "best_val_loss": 0.12568812631070614,
+  "last_val_loss": 0.12568812631070614,
+  "train_steps": 12,
+  "parameters": 5860,
+  "device_memory_peak_bytes": 55987712
+}

@@ -106,3 +106,7 @@ conda run -n pytorch python -B -m pip check
 ```
 
 核对 `sys.executable` 是否指向 `pytorch`，再比较版本和设备输出。`pip check` 当前预期会显式报告上述 Triton 依赖缺项，记录新增异常供后续排查。
+
+本轮开发验证复用 `zxw` 中的 PyRoomAcoustics 0.10.1、Matplotlib 3.10.9 与 PyTorch 2.11.0+cu128。可选安装组为 `simulation`、`training` 和 `figures`。在已有依赖的环境使用 `PYTHONPATH=src` 即可运行。
+
+双进程 Gloo 与 NCCL 入口均使用 `python -m torch.distributed.run --standalone --nproc-per-node=2 --module zonepick train <dataset> --device <cpu|cuda> --steps 2`。训练用 DistributedSampler，验证集按样本切分并归并损失，主进程独立保存检查点及 TensorBoard。DDP 检查点可用于推理，续训验证使用单进程检查点。

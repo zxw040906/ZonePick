@@ -1,0 +1,21 @@
+{
+  "scenes": 2,
+  "failed_rows": 0,
+  "paired_scene_si_sdr_differences_db": {
+    "identity_8_vs_8MIC": {
+      "mean": 0.0,
+      "std": 0.0,
+      "count": 2
+    },
+    "das_8_vs_8MIC": {
+      "mean": 0.0,
+      "std": 0.0,
+      "count": 2
+    },
+    "mvdr_8_vs_8MIC": {
+      "mean": 0.0,
+      "std": 0.0,
+      "count": 2
+    }
+  }
+}

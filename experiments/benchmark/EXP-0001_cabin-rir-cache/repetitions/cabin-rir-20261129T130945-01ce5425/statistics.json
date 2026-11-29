@@ -1,0 +1,14 @@
+{
+  "free_field_max_peak_error_samples": 0.495546639252467,
+  "shoebox_max_peak_error_samples": 0.495546639252467,
+  "cold_seconds": 0.13360454695066437,
+  "warm_seconds": 0.0016102950321510434,
+  "corrupt_cache_rebuilt": true,
+  "convolution_max_absolute_error": 0.0,
+  "response_shape": [
+    4,
+    10,
+    641
+  ],
+  "cache_id": "c88c11ecd6f8e67b3e158c030ca6438f15591450195709adc4b046598257fe1a"
+}

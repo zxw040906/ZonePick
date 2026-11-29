@@ -1,0 +1,5 @@
+{
+  "failure": "Invalid_device_argument",
+  "stage": "reset_peak_memory_stats_before_CUDA_allocator_initialization",
+  "completed_steps": 0
+}

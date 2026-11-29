@@ -1,0 +1,108 @@
+{
+  "rir": [
+    {
+      "backend": "free_field",
+      "sample_rate": 16000,
+      "sound_speed": 343.0,
+      "absorption": 0.45,
+      "max_order": 0,
+      "seed": 0
+    },
+    {
+      "backend": "shoebox",
+      "sample_rate": 16000,
+      "sound_speed": 343.0,
+      "absorption": 0.45,
+      "max_order": 0,
+      "seed": 0
+    },
+    {
+      "backend": "shoebox",
+      "sample_rate": 16000,
+      "sound_speed": 343.0,
+      "absorption": 0.45,
+      "max_order": 4,
+      "seed": 0
+    }
+  ],
+  "source_coordinates": [
+    [
+      0.4,
+      1.05,
+      0.55
+    ],
+    [
+      1.2,
+      1.05,
+      0.55
+    ],
+    [
+      0.4,
+      2.15,
+      0.55
+    ],
+    [
+      1.2,
+      2.15,
+      0.55
+    ]
+  ],
+  "dimensions": [
+    1.6,
+    2.8,
+    1.4
+  ],
+  "microphones": [
+    [
+      0.62,
+      0.55,
+      0.98
+    ],
+    [
+      0.73,
+      0.55,
+      0.98
+    ],
+    [
+      0.87,
+      0.55,
+      0.98
+    ],
+    [
+      0.98,
+      0.55,
+      0.98
+    ],
+    [
+      0.62,
+      1.92,
+      1.29
+    ],
+    [
+      0.73,
+      1.92,
+      1.29
+    ],
+    [
+      0.87,
+      1.92,
+      1.29
+    ],
+    [
+      0.98,
+      1.92,
+      1.29
+    ],
+    [
+      0.8,
+      1.92,
+      1.29
+    ],
+    [
+      0.8,
+      0.55,
+      0.98
+    ]
+  ],
+  "cache_benchmark": "single-read-in-fresh-directory"
+}

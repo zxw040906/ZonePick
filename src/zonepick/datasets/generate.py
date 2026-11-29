@@ -315,7 +315,7 @@ def create_run(config, stage, algorithms, *, statistics=None, environment=None, 
         import csv
         if rows:
             with (output / name).open("w", newline="") as stream:
-                writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+                writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
                 writer.writeheader()
                 writer.writerows(rows)
             path = output / name

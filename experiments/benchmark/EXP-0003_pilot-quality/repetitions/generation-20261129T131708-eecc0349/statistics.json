@@ -1,0 +1,22 @@
+{
+  "scenes": 1000,
+  "newly_generated": 1000,
+  "elapsed_seconds": 113.04851823498029,
+  "new_scenes_per_second": 8.845759463396245,
+  "bytes": 5377706046,
+  "peak": 0.9900000000000001,
+  "max_snr_error_db": 3.552713678800501e-15,
+  "speaker_overlap": 0,
+  "speech_path_overlap": 0,
+  "noise_recording_overlap": 0,
+  "speakers": {
+    "train": 349,
+    "val": 44,
+    "test": 43
+  },
+  "languages": {
+    "zh": 387,
+    "en": 413,
+    "mixed": 200
+  }
+}

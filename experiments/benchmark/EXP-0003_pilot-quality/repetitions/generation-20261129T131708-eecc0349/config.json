@@ -1,0 +1,18 @@
+{
+  "dataset_version": "pilot_v1",
+  "seed": 42,
+  "sample_rate": 16000,
+  "samples": 96000,
+  "counts": {
+    "train": 800,
+    "val": 100,
+    "test": 100
+  },
+  "shard_size": 20,
+  "compression": "lzf",
+  "evaluation_protocol": "physical-M0-reverberant-v1",
+  "domain": "simulated_shoebox",
+  "development_validation": true,
+  "split_hash": "8be803abc7ee6c69913ae9251cae829f43a7c2aa74785065eca2d5b04e08b825",
+  "code_commit": "31b9ced9556a0fbe06278e9678ad9c17bf92d521"
+}

@@ -1,1 +1,7 @@
 experiment_id,date,category,name,algorithm,mic_counts,dataset_version,code_commit,evaluation_protocol,status,result_path
+EXP-0001,2026-11-29,benchmark,cabin-rir-cache,free_field|shoebox,8|6|4|3|2,cabin_geometry_v0,496e31e198caa4022dd8211227f256d6b38585f5,cabin-rir-check-v1,completed,benchmark/EXP-0001_cabin-rir-cache
+EXP-0002,2026-11-29,benchmark,smoke-quality,,8|6|4|3|2,smoke_v1,31b9ced9556a0fbe06278e9678ad9c17bf92d521,physical-M0-reverberant-v1,completed,benchmark/EXP-0002_smoke-quality
+EXP-0003,2026-11-29,benchmark,pilot-quality,,8|6|4|3|2,pilot_v1,31b9ced9556a0fbe06278e9678ad9c17bf92d521,physical-M0-reverberant-v1,completed,benchmark/EXP-0003_pilot-quality
+EXP-0004,2026-11-29,comparisons,pilot-classical-five-layouts,das|identity|mvdr,8|6|4|3|2,pilot_v1,5f19f6b8d887448b2c3f0c66a209dd104ca69799,four-zone-development-v1,completed,comparisons/EXP-0004_pilot-classical-five-layouts
+EXP-0005,2026-11-29,neural,pilot-neural-training,neural_baseline_v0,8,pilot_v1,5f19f6b8d887448b2c3f0c66a209dd104ca69799,neural-training-validation-v1,completed,neural/EXP-0005_pilot-neural-training
+EXP-0006,2026-11-29,neural,pilot-neural-inference,das|identity|mvdr|neural_baseline_v0,8,pilot_v1,724daae560d37d17550b797175e5661456159fa4,four-zone-development-v1,completed,neural/EXP-0006_pilot-neural-inference

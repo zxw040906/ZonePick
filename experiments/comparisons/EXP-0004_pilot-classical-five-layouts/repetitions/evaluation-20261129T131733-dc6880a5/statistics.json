@@ -1,0 +1,81 @@
+{
+  "scenes": 100,
+  "failed_rows": 0,
+  "paired_scene_si_sdr_differences_db": {
+    "identity_8_vs_8MIC": {
+      "mean": 0.0,
+      "std": 0.0,
+      "count": 100
+    },
+    "identity_6_vs_8MIC": {
+      "mean": 0.0,
+      "std": 0.0,
+      "count": 100
+    },
+    "identity_4_vs_8MIC": {
+      "mean": 0.0,
+      "std": 0.0,
+      "count": 100
+    },
+    "identity_3_vs_8MIC": {
+      "mean": 0.0,
+      "std": 0.0,
+      "count": 100
+    },
+    "identity_2_vs_8MIC": {
+      "mean": -3.2546204563257652,
+      "std": 0.8464107306964693,
+      "count": 100
+    },
+    "das_8_vs_8MIC": {
+      "mean": 0.0,
+      "std": 0.0,
+      "count": 100
+    },
+    "das_6_vs_8MIC": {
+      "mean": 1.6740855325209896,
+      "std": 0.5581508394350165,
+      "count": 100
+    },
+    "das_4_vs_8MIC": {
+      "mean": 0.08916795565060319,
+      "std": 0.2661129978913735,
+      "count": 100
+    },
+    "das_3_vs_8MIC": {
+      "mean": 1.695291581596791,
+      "std": 0.5689951666175925,
+      "count": 100
+    },
+    "das_2_vs_8MIC": {
+      "mean": -1.995299439322601,
+      "std": 1.2056528225029186,
+      "count": 100
+    },
+    "mvdr_8_vs_8MIC": {
+      "mean": 0.0,
+      "std": 0.0,
+      "count": 100
+    },
+    "mvdr_6_vs_8MIC": {
+      "mean": 1.8203568297409671,
+      "std": 0.6769737494911248,
+      "count": 100
+    },
+    "mvdr_4_vs_8MIC": {
+      "mean": 2.545684846712535,
+      "std": 1.094313177611435,
+      "count": 100
+    },
+    "mvdr_3_vs_8MIC": {
+      "mean": 6.097495538903882,
+      "std": 2.00642343080814,
+      "count": 100
+    },
+    "mvdr_2_vs_8MIC": {
+      "mean": 2.420384172475664,
+      "std": 2.6935528787201646,
+      "count": 100
+    }
+  }
+}

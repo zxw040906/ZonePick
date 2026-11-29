@@ -1,0 +1,35 @@
+{
+  "run_id": "training-20261129-cuda-init-first",
+  "date": "2026-11-29",
+  "code_commit": "5f19f6b8d887448b2c3f0c66a209dd104ca69799",
+  "dataset_version": "pilot_v1",
+  "split_hash": "8be803abc7ee6c69913ae9251cae829f43a7c2aa74785065eca2d5b04e08b825",
+  "evaluation_protocol": "neural-training-validation-v1",
+  "mic_counts": [
+    8
+  ],
+  "algorithms": {
+    "neural_baseline_v0": {}
+  },
+  "model": {
+    "name": "neural_baseline_v0",
+    "mic_count": 8,
+    "width": 16
+  },
+  "checkpoint": null,
+  "seed": 42,
+  "environment": {
+    "python": "3.10.22",
+    "torch": "2.11.0+cu128",
+    "device": "cuda-0",
+    "gpu": "NVIDIA_GeForce_RTX_3090"
+  },
+  "training_steps": 0,
+  "splits": {
+    "train": 800,
+    "val": 100,
+    "test": 100
+  },
+  "status": "failed",
+  "development_validation": true
+}

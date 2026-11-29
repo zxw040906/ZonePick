@@ -1,0 +1,13 @@
+{
+  "start_step": 0,
+  "end_step": 2,
+  "elapsed_s": 0.9413521210080944,
+  "checkpoint_reloaded": true,
+  "best_val_loss": 0.1648288629949093,
+  "last_val_loss": 0.1648288629949093,
+  "train_steps": 2,
+  "world_size": 2,
+  "ddp_parameters_identical": true,
+  "parameters": 5860,
+  "device_memory_peak_bytes": null
+}

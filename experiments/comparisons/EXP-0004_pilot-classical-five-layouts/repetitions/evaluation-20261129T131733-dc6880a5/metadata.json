@@ -1,0 +1,44 @@
+{
+  "run_id": "evaluation-20261129T131733-dc6880a5",
+  "date": "2026-11-29",
+  "code_commit": "5f19f6b8d887448b2c3f0c66a209dd104ca69799",
+  "dataset_version": "pilot_v1",
+  "split_hash": "8be803abc7ee6c69913ae9251cae829f43a7c2aa74785065eca2d5b04e08b825",
+  "evaluation_protocol": "four-zone-development-v1",
+  "mic_counts": [
+    8,
+    6,
+    4,
+    3,
+    2
+  ],
+  "algorithms": {
+    "identity": {},
+    "das": {
+      "n_fft": 512,
+      "sound_speed": 343.0
+    },
+    "mvdr": {
+      "n_fft": 512,
+      "sound_speed": 343.0,
+      "diagonal_load": 0.01,
+      "cov_estimate": "sample",
+      "noise_frame_quantile": 0.3
+    }
+  },
+  "model": {},
+  "checkpoint": null,
+  "seed": 42,
+  "environment": {
+    "python": "3.10.22",
+    "numpy": "2.2.6"
+  },
+  "training_steps": null,
+  "splits": {
+    "train": 800,
+    "val": 100,
+    "test": 100
+  },
+  "status": "completed",
+  "development_validation": true
+}

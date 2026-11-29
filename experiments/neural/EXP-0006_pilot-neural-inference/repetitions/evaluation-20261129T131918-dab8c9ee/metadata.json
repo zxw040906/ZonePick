@@ -1,0 +1,51 @@
+{
+  "run_id": "evaluation-20261129T131918-dab8c9ee",
+  "date": "2026-11-29",
+  "code_commit": "724daae560d37d17550b797175e5661456159fa4",
+  "dataset_version": "pilot_v1",
+  "split_hash": "8be803abc7ee6c69913ae9251cae829f43a7c2aa74785065eca2d5b04e08b825",
+  "evaluation_protocol": "four-zone-development-v1",
+  "mic_counts": [
+    8
+  ],
+  "algorithms": {
+    "identity": {},
+    "das": {
+      "n_fft": 512,
+      "sound_speed": 343.0
+    },
+    "mvdr": {
+      "n_fft": 512,
+      "sound_speed": 343.0,
+      "diagonal_load": 0.01,
+      "cov_estimate": "sample",
+      "noise_frame_quantile": 0.3
+    },
+    "neural_baseline_v0": {
+      "mic_count": 8,
+      "width": 16
+    }
+  },
+  "model": {
+    "mic_count": 8,
+    "width": 16
+  },
+  "checkpoint": {
+    "id": "baseline-9555b1aab7904eeb83e6fc3e71a5cbeb.step-16.pt",
+    "sha256": "9cd9f3ee7ba60053ef3a3ba4cff72dd15a69ffe03663d5ef950d16df0d305be9"
+  },
+  "seed": 42,
+  "environment": {
+    "python": "3.10.22",
+    "numpy": "2.2.6",
+    "torch": "2.11.0+cu128"
+  },
+  "training_steps": null,
+  "splits": {
+    "train": 800,
+    "val": 100,
+    "test": 100
+  },
+  "status": "completed",
+  "development_validation": true
+}
