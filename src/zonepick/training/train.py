@@ -1,5 +1,7 @@
 """Bounded, resumable fixed-zone baseline training."""
+from contextlib import nullcontext
 import hashlib
+import os
 from pathlib import Path
 import random
 import subprocess
@@ -8,7 +10,9 @@ from uuid import uuid4
 
 import numpy as np
 import torch
-from torch.utils.data import DataLoader
+from torch import distributed as dist
+from torch.nn.parallel import DistributedDataParallel
+from torch.utils.data import DataLoader, DistributedSampler
 from torch.utils.tensorboard import SummaryWriter
 
 from zonepick.datasets.generate import create_run
@@ -31,9 +35,29 @@ def load_model(checkpoint, device="cpu"):
 
 def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
           seed=42, device="cpu", amp=False, resume=None, loss_name="l1", validation_batches=4, lr=0.001):
+    world = int(os.environ.get("WORLD_SIZE", "1"))
+    device = torch.device(device)
+    if world > 1:
+        if device.type == "cuda":
+            device = torch.device("cuda", int(os.environ["LOCAL_RANK"]))
+            torch.cuda.set_device(device)
+        dist.init_process_group("nccl" if device.type == "cuda" else "gloo")
+    try:
+        return _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
+                      amp, resume, loss_name, validation_batches, lr)
+    finally:
+        if dist.is_initialized():
+            dist.destroy_process_group()
+
+
+def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
+           amp, resume, loss_name, validation_batches, lr):
+    world = dist.get_world_size() if dist.is_initialized() else 1
+    rank = dist.get_rank() if dist.is_initialized() else 0
+    if world > 1 and resume:
+        raise ValueError("DDP checkpoint resume is not yet supported")
     if min(steps, batch_size, width, validation_batches) < 1 or workers < 0 or lr <= 0:
         raise ValueError("Expected positive training options")
-    device = torch.device(device)
     if amp and device.type != "cuda":
         raise ValueError("AMP is available for CUDA validation")
     if loss_name not in {"l1", "mse"}:
@@ -50,6 +74,8 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
     model = NeuralBaseline(**train_config).to(device)
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
+    network = (DistributedDataParallel(model, device_ids=[device.index] if device.type == "cuda" else None)
+               if world > 1 else model)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
     scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=0.995)
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
@@ -71,9 +97,20 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
     start_step = step
     run_key = f"baseline-{uuid4().hex}"
     checkpoint_dir = Path("checkpoints") / run_key
-    checkpoint_dir.mkdir(parents=True)
+    if rank == 0:
+        checkpoint_dir.mkdir(parents=True)
     history = []
-    validation = DataLoader(val_set, batch_size=batch_size, num_workers=workers, shuffle=False)
+    validation_indices = range(min(len(val_set), validation_batches * batch_size))
+    validation = DataLoader(val_set, batch_size=batch_size, num_workers=workers,
+                            sampler=list(validation_indices)[rank::world])
+    training_sampler = DistributedSampler(train_set, num_replicas=world, rank=rank, seed=seed) if world > 1 else None
+
+    def totals(value, count):
+        if world > 1:
+            pair = torch.tensor([value, count], dtype=torch.float64, device=device)
+            dist.all_reduce(pair)
+            return pair.tolist()
+        return value, count
 
     def state_dict():
         return dict(model=model.state_dict(), optimizer=optimizer.state_dict(),
@@ -83,18 +120,23 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
                     cuda_rng=torch.cuda.get_rng_state(device) if device.type == "cuda" else None)
 
     started = perf_counter()
-    with SummaryWriter(str(Path("runs") / run_key / "tensorboard")) as writer:
+    logging = SummaryWriter(str(Path("runs") / run_key / "tensorboard")) if rank == 0 else nullcontext()
+    with logging as writer:
         while step < start_step + steps:
-            model.train()
+            network.train()
             generator = torch.Generator().manual_seed(seed + epoch)
-            order = torch.randperm(len(train_set), generator=generator).tolist()
+            if training_sampler:
+                training_sampler.set_epoch(epoch)
+                order = list(training_sampler)
+            else:
+                order = torch.randperm(len(train_set), generator=generator).tolist()
             loader = DataLoader(train_set, batch_size=batch_size, sampler=order[consumed:],
                                 num_workers=workers, generator=generator)
             for mixture, target in loader:
                 optimizer.zero_grad(set_to_none=True)
                 mixture, target = mixture.to(device), target.to(device)
                 with torch.autocast("cuda", enabled=amp):
-                    loss = _loss(model(mixture), target, loss_name)
+                    loss = _loss(network(mixture), target, loss_name)
                 if not torch.isfinite(loss):
                     raise RuntimeError("Nonfinite training loss")
                 scaler.scale(loss).backward()
@@ -105,24 +147,27 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
                 scheduler.step()
                 step += 1
                 consumed += len(mixture)
-                value = loss.item()
-                writer.add_scalar("loss/train", value, step)
-                history.append(dict(step=step, split="train", loss=value))
+                total, examples = totals(loss.item() * len(mixture), len(mixture))
+                if writer:
+                    writer.add_scalar("loss/train", total / examples, step)
+                    history.append(dict(step=step, split="train", loss=total / examples))
                 if step == start_step + steps:
                     break
-            if consumed == len(train_set):
+            if consumed == len(order):
                 epoch, consumed = epoch + 1, 0
             model.eval()
             total, examples = 0.0, 0
             with torch.inference_mode():
-                from itertools import islice
-                for mixture, target in islice(validation, validation_batches):
+                for mixture, target in validation:
                     loss = _loss(model(mixture.to(device)), target.to(device), loss_name)
                     total += loss.item() * len(mixture)
                     examples += len(mixture)
+            total, examples = totals(total, examples)
             value = total / examples
             if not np.isfinite(value):
                 raise RuntimeError("Nonfinite validation loss")
+            if not writer:
+                continue
             writer.add_scalar("loss/val", value, step)
             history.append(dict(step=step, split="val", loss=value))
             if value < best:
@@ -130,6 +175,15 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
                 torch.save(state_dict(), checkpoint_dir / f"best-{step}.pt")
             latest = checkpoint_dir / f"step-{step}.pt"
             torch.save(state_dict(), latest)
+    if world > 1:
+        # DDP synchronizes gradients; verify the trained parameters agree between ranks.
+        for parameter in model.parameters():
+            reference = parameter.detach().clone()
+            dist.broadcast(reference, src=0)
+            if not torch.equal(parameter, reference):
+                raise RuntimeError("DDP parameters differ across ranks")
+    if rank != 0:
+        return None
     loaded, state = load_model(latest, device)
     with torch.inference_mode():
         probe = torch.from_numpy(val_set[0][0][None]).to(device)
@@ -140,13 +194,16 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
                     code_commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                     evaluation_protocol="neural-training-validation-v1", reference=config["evaluation_protocol"],
                     train=compatibility, architecture=train_config, start_step=start_step,
-                    validation_batches=validation_batches, workers=workers, requested_steps=steps)
+                    validation_batches=validation_batches, workers=workers, requested_steps=steps, world_size=world)
     environment = {"torch": str(torch.__version__), "device": str(device).replace(":", "-")}
+    if world > 1:
+        environment["distributed_backend"] = dist.get_backend()
     if device.type == "cuda":
         environment.update(cuda=torch.version.cuda, gpu=torch.cuda.get_device_name(device).replace(" ", "_"))
     stats = dict(start_step=start_step, end_step=step, elapsed_s=perf_counter() - started,
                  checkpoint_reloaded=True, best_val_loss=best, last_val_loss=value,
-                 train_steps=steps, parameters=sum(parameter.numel() for parameter in model.parameters()),
+                 train_steps=steps, world_size=world, ddp_parameters_identical=world > 1,
+                 parameters=sum(parameter.numel() for parameter in model.parameters()),
                  device_memory_peak_bytes=torch.cuda.max_memory_allocated(device) if device.type == "cuda" else None)
     if resume:
         stats["resume_checkpoint_id"] = f"{Path(resume).parent.name}.{Path(resume).name}"

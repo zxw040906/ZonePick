@@ -100,6 +100,8 @@ def main():
             report = train(args.dataset, mic_count=args.mic_count, steps=args.steps,
                            batch_size=args.batch_size, workers=args.workers, device=args.device,
                            amp=args.amp, resume=args.resume)
+            if report is None:
+                return
         elif args.command == "evaluate":
             from zonepick.evaluation.benchmark import evaluate
             report = evaluate(args.dataset, split=args.split, workers=args.workers,
