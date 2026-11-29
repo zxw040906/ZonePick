@@ -47,9 +47,9 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
+    model = NeuralBaseline(**train_config).to(device)
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
-    model = NeuralBaseline(**train_config).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
     scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=0.995)
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
