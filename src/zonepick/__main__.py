@@ -59,6 +59,7 @@ def main():
     evaluation.add_argument("--mic-counts", type=int, nargs="+", choices=[8, 6, 4, 3, 2], default=[8, 6, 4, 3, 2])
     evaluation.add_argument("--limit", type=int)
     evaluation.add_argument("--checkpoint")
+    evaluation.add_argument("--perceptual", action="store_true")
     training = commands.add_parser("train", help="用开发数据验证四区神经网络训练")
     training.add_argument("dataset")
     training.add_argument("--steps", type=int, default=12)
@@ -99,7 +100,8 @@ def main():
         elif args.command == "evaluate":
             from zonepick.evaluation.benchmark import evaluate
             report = evaluate(args.dataset, split=args.split, workers=args.workers,
-                              mic_counts=args.mic_counts, limit=args.limit, checkpoint=args.checkpoint)
+                              mic_counts=args.mic_counts, limit=args.limit, checkpoint=args.checkpoint,
+                              perceptual=args.perceptual)
         elif args.command == "generate":
             from zonepick.datasets.generate import generate
             report = generate(dataset_paths(args.datasets), args.index, args.output, args.version,

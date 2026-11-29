@@ -11,6 +11,7 @@ import h5py
 import numpy as np
 
 from zonepick.algorithms import AlgorithmInput, Region, get_algorithm
+from zonepick.evaluation.metrics import aggregate as metric_distribution
 from zonepick.datasets.generate import create_run
 from zonepick.evaluation import si_sdr
 from zonepick.regions.car_zones import ZONE_ORDER
@@ -42,7 +43,7 @@ def classical_estimates(algorithm, mixture, geometry, layout, rate):
 
 
 def _records(task):
-    path, rate, algorithms, mic_counts, limit, checkpoint = task
+    path, rate, algorithms, mic_counts, limit, checkpoint, perceptual = task
     geometry = load_car_geometry()
     plugins = {name: get_algorithm(name, **params) for name, params in algorithms.items()}
     if any(plugin.kind == "oracle" for plugin in plugins.values()):
@@ -52,6 +53,9 @@ def _records(task):
         from zonepick.training.train import load_model
         torch.set_num_threads(1)
         model, _ = load_model(checkpoint)
+    if perceptual:
+        from pesq import pesq
+        from pystoi import stoi
     output = []
     with h5py.File(path) as store:
         for index in range(min(len(store["metadata"]), limit)):
@@ -84,6 +88,7 @@ def _records(task):
                     for k, zone in enumerate(ZONE_ORDER):
                         estimate = estimates[k]
                         score, gain, residual, coupling = None, None, None, [None] * 4
+                        wideband_pesq, intelligibility, multi_sir, perceptual_error = None, None, None, None
                         if estimate is not None:
                             score = si_sdr(estimate, target[k])
                             centered = estimate - estimate.mean()
@@ -91,20 +96,34 @@ def _records(task):
                             gain = float(coefficients[k])
                             residual = float(np.mean(estimate ** 2)) if not target[k].any() else None
                             coupling = (coefficients ** 2).tolist()
+                            desired = coefficients[k] * reference[k]
+                            interference = coefficients @ reference - desired
+                            target_power = np.dot(desired, desired)
+                            interference_power = np.dot(interference, interference)
+                            if min(target_power, interference_power) > 0:
+                                multi_sir = float(10 * np.log10(target_power / interference_power))
+                            if perceptual and target[k].any() and estimate.any():
+                                try:
+                                    intelligibility = float(stoi(target[k], estimate, rate))
+                                    wideband_pesq = float(pesq(rate, target[k], estimate, "wb"))
+                                except (ValueError, RuntimeError, ArithmeticError) as exc:
+                                    perceptual_error = type(exc).__name__
                         base = si_sdr(baseline[k], target[k])
                         output.append(dict(
                             scene_id=metadata["scene_id"], zone=zone, algorithm=name, mic_count=count,
                             snr_db=metadata["snr_db"], si_sdr_db=score,
                             si_sdri_db=score-base if score is not None and base is not None else None,
                             rtf=elapsed * rate / mix.shape[-1], target_gain=gain,
-                            empty_power=residual, failure=error,
+                            empty_power=residual, multi_sir_db=multi_sir, failure=error,
+                            **({"stoi": intelligibility, "pesq_wb": wideband_pesq,
+                                "perceptual_error": perceptual_error} if perceptual else {}),
                             **{f"coupling_{z}": val for z, val in zip(ZONE_ORDER, coupling)},
                         ))
     return output
 
 
 def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algorithms=None,
-             limit=None, checkpoint=None):
+             limit=None, checkpoint=None, perceptual=False):
     dataset = Path(dataset)
     info = json.loads((dataset / "dataset_info.json").read_text())
     config = info["config"]
@@ -135,7 +154,7 @@ def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algor
         if remaining <= 0:
             break
         count = min(remaining, config["shard_size"])
-        tasks.append((path, rate, overrides, mic_counts, count, checkpoint))
+        tasks.append((path, rate, overrides, mic_counts, count, checkpoint, perceptual))
         remaining -= count
     if remaining:
         raise ValueError("Dataset is missing expected shards")
@@ -148,19 +167,33 @@ def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algor
 
     def aggregate(group):
         result = dict(rows=len(group), failures=sum(row["failure"] is not None for row in group))
-        for field in ("si_sdr_db", "si_sdri_db", "rtf", "target_gain", "empty_power"):
+        fields = ("si_sdr_db", "si_sdri_db", "rtf", "target_gain", "empty_power", "multi_sir_db")
+        for field in (*fields, *(("stoi", "pesq_wb") if perceptual else ())):
             data = [row[field] for row in group if row[field] is not None]
             result[field] = float(np.mean(data)) if data else None
             if field in ("si_sdr_db", "si_sdri_db"):
                 result[f"{field}_median"] = float(np.median(data)) if data else None
                 result[f"{field}_count"] = len(data)
+                result[f"{field}_std"] = metric_distribution(data)["std"]
+                for quantile in (10, 90):
+                    result[f"{field}_p{quantile}"] = float(np.percentile(data, quantile)) if data else None
         return result
 
-    summary, zones, matrix = [], [], {}
+    summary, zones, matrix, paired = [], [], {}, {}
     for name in algorithms:
+        top = mic_counts[0]
+        baseline = {(row["scene_id"], row["zone"]): row["si_sdr_db"] for row in rows
+                    if row["algorithm"] == name and row["mic_count"] == top and row["si_sdr_db"] is not None}
         for count in mic_counts:
             selected = [row for row in rows if row["algorithm"] == name and row["mic_count"] == count]
             summary.append(dict(algorithm=name, mic_count=count, **aggregate(selected)))
+            differences = {}
+            for row in selected:
+                key = row["scene_id"], row["zone"]
+                if key in baseline and row["si_sdr_db"] is not None:
+                    differences.setdefault(key[0], []).append(row["si_sdr_db"] - baseline[key])
+            paired[f"{name}_{count}_vs_{top}MIC"] = metric_distribution(
+                [np.mean(values) for values in differences.values() if len(values) == len(ZONE_ORDER)])
             values = []
             for zone in ZONE_ORDER:
                 group = [row for row in selected if row["zone"] == zone]
@@ -174,8 +207,9 @@ def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algor
                   code_commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                   evaluation_protocol="four-zone-development-v1", reference=config["evaluation_protocol"],
                   evaluation_split=split, evaluation_limit=limit, workers=workers,
-                  alignment="representative_point_tdoa", resolved_algorithms=algorithms)
+                  alignment="representative_point_tdoa", resolved_algorithms=algorithms, perceptual=perceptual)
     stats = dict(scenes=len({row["scene_id"] for row in rows}), failed_rows=sum(bool(row["failure"]) for row in rows))
+    stats["paired_scene_si_sdr_differences_db"] = paired
     tables = {"summary.csv": summary, "per_zone_metrics.csv": zones, "per_scene_metrics.csv": rows}
     location = create_run(config, "evaluation", algorithms, statistics=stats, tables=tables,
                           mic_counts=mic_counts, crosstalk=matrix, model=model_info,

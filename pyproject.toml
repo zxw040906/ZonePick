@@ -15,6 +15,7 @@ where = ["src"]
 [project.optional-dependencies]
 test = ["pytest>=8,<9"]
 training = ["torch>=2.11,<2.12", "tensorboard>=2.21,<3"]
+evaluation = ["pesq>=0.0.4,<0.1", "pystoi>=0.4.1,<0.5"]
 simulation = ["pyroomacoustics>=0.10.1,<0.11"]
 figures = ["matplotlib>=3.6,<4"]
 

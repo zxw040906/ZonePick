@@ -164,6 +164,16 @@
     <div id="cmpScores"></div>
     <div id="cmpWaves"></div>
   </section>
+  <section class="card">
+    <h2>四区实验档案</h2>
+    <div class="row">
+      <label>实验 <select id="archiveExperiment"></select></label>
+      <label>运行 <select id="archiveRun"></select></label>
+      <label>MIC <select id="archiveMic"></select></label>
+    </div>
+    <p id="archiveStatus" aria-live="polite"></p>
+    <div id="archiveResults"></div>
+  </section>
 </main>
 
 <script>
@@ -824,6 +834,93 @@ function cmpStatus(text, isError = false) {
   el.textContent = text;
   el.className = "status" + (isError ? " error" : "");
 }
+
+let archivedRuns = [];
+
+function optionList(select, entries) {
+  select.replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
+}
+
+function archiveTable(parent, fields, rows) {
+  if (!rows.length) return;
+  const table = document.createElement("table");
+  const header = table.createTHead().insertRow();
+  for (const [, label] of fields) {
+    const cell = document.createElement("th");
+    cell.textContent = label;
+    header.append(cell);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const line = body.insertRow();
+    for (const [field] of fields) line.insertCell().textContent = row[field] ?? "—";
+  }
+  parent.append(table);
+}
+
+function renderArchive() {
+  const parent = $("archiveResults");
+  parent.replaceChildren();
+  const run = archivedRuns[Number($("archiveRun").value)];
+  if (!run) return;
+  const mic = $("archiveMic").value;
+  const fields = [["algorithm", "算法"], ["mic_count", "MIC"], ["si_sdr_db", "SI-SDR (dB)"],
+    ["si_sdri_db", "SI-SDRi (dB)"], ["rtf", "RTF"], ["failures", "失败行"]];
+  const filtered = (name) => (run[name] || []).filter((row) => !mic || row.mic_count === mic);
+  archiveTable(parent, fields, filtered("summary.csv"));
+  archiveTable(parent, [["zone", "区域"], ...fields], filtered("per_zone_metrics.csv"));
+  if (run["statistics.json"]) {
+    const detail = document.createElement("details");
+    const label = document.createElement("summary");
+    label.textContent = "运行统计";
+    const data = document.createElement("pre");
+    data.textContent = JSON.stringify(run["statistics.json"], null, 2);
+    detail.append(label, data);
+    parent.append(detail);
+  }
+}
+
+function updateArchiveLayout() {
+  const run = archivedRuns[Number($("archiveRun").value)];
+  optionList($("archiveMic"), [["", "全部"], ...(run?.metadata.mic_counts ?? []).map((item) => [item, item])]);
+  renderArchive();
+}
+
+async function loadArchivedRuns() {
+  const id = $("archiveExperiment").value;
+  if (!id) {
+    $("archiveStatus").textContent = "暂无实验记录";
+    return;
+  }
+  try {
+    const {experiment, runs} = await getJSON(`/api/experiments/${encodeURIComponent(id)}`);
+    archivedRuns = runs;
+    optionList($("archiveRun"), runs.map((run, index) => [index, run.metadata.run_id]));
+    $("archiveStatus").textContent = [experiment.dataset_version, experiment.evaluation_protocol,
+      experiment.status, runs.some((run) => run.metadata.development_validation) ? "开发验证" : ""]
+      .filter(Boolean).join(" · ");
+    updateArchiveLayout();
+  } catch (error) {
+    $("archiveResults").replaceChildren();
+    $("archiveStatus").textContent = error.message;
+  }
+}
+
+async function loadArchive() {
+  try {
+    const entries = await getJSON("/api/experiments");
+    optionList($("archiveExperiment"), entries.map((entry) => [entry.experiment_id,
+      `${entry.experiment_id} · ${entry.name}`]));
+    await loadArchivedRuns();
+  } catch (error) {
+    $("archiveStatus").textContent = error.message;
+  }
+}
+
+$("archiveExperiment").addEventListener("change", loadArchivedRuns);
+$("archiveRun").addEventListener("change", updateArchiveLayout);
+$("archiveMic").addEventListener("change", renderArchive);
+loadArchive();
 
 async function loadCompareRuns() {
   try {
