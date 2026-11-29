@@ -261,3 +261,7 @@ __marimo__/
 events.out.tfevents.*
 id_rsa
 id_ed25519
+
+# Experiment archive transaction files (public records remain trackable)
+/experiments/.archive.lock
+/experiments/**/.archive-*/

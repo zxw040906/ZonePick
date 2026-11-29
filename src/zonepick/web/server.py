@@ -323,6 +323,11 @@ def build_handler(output_root, datasets=None):
                     self._send(200, (STATIC_ROOT / name).read_bytes(),
                                "text/html; charset=utf-8")
                     return
+                if path == "/api/experiments" or path.startswith("/api/experiments/"):
+                    from zonepick.experiments import read_archive
+                    experiment_id = unquote(path[len("/api/experiments/"):]) or None
+                    self._send_json(200, read_archive(PROJECT_ROOT / "experiments", experiment_id))
+                    return
                 if path == "/api/geometry/car":
                     from zonepick.simulation.car_geometry import load_car_geometry
                     self._send_json(200, load_car_geometry().to_dict())

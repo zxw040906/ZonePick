@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from pathlib import Path
 
 from zonepick.application import run
 from zonepick.application.datasets import dataset_entries, dataset_paths, inspect_datasets, read_mapping
@@ -36,11 +37,68 @@ def main():
     split_cmd.add_argument("--strategy", default="group", choices=["group", "file"])
     split_cmd.add_argument("--corpus", choices=["librispeech", "aishell3"], default="librispeech")
     split_cmd.add_argument("--official", action="store_true", help="使用 LibriSpeech 官方 clean 划分")
+    resources = commands.add_parser("index-resources", help="索引本地 Benchmark 资源")
+    resources.add_argument("--datasets")
+    resources.add_argument("--output", default="data/index")
+    generation = commands.add_parser("generate", help="生成或续生成四区开发数据")
+    generation.add_argument("--datasets")
+    generation.add_argument("--index", default="data/index")
+    generation.add_argument("--output", required=True)
+    generation.add_argument("--version", required=True)
+    generation.add_argument("--counts", type=int, nargs=3, required=True, metavar=("TRAIN", "VAL", "TEST"))
+    generation.add_argument("--seed", type=int, default=42)
+    generation.add_argument("--seconds", type=float, default=6.)
+    generation.add_argument("--workers", type=int, default=2)
+    generation.add_argument("--shard-size", type=int, default=20)
+    generation.add_argument("--compression", choices=["lzf", "gzip"], default="lzf")
+    generation.add_argument("--dry-run", action="store_true")
     commands.add_parser("geometry", help="导出暂定四区车厢和阵列几何")
+    archive = commands.add_parser("experiment", help="校验并归档公开实验结果")
+    operations = archive.add_subparsers(dest="operation", required=True)
+    seal = operations.add_parser("seal")
+    seal.add_argument("run", type=Path)
+    publish = operations.add_parser("export")
+    publish.add_argument("run")
+    publish.add_argument("--root", default="experiments")
+    publish.add_argument("--category", required=True)
+    publish.add_argument("--slug", required=True)
+    publish.add_argument("--note")
+    publish.add_argument("--experiment-id")
+    publish.add_argument("--figures", action="store_true")
+    invalidation = operations.add_parser("invalidate")
+    invalidation.add_argument("experiment_id")
+    invalidation.add_argument("reason")
+    invalidation.add_argument("--root", default="experiments")
+    figures = operations.add_parser("figures")
+    figures.add_argument("directory")
     args = parser.parse_args()
     try:
         if args.command == "datasets":
             report = inspect_datasets(dataset_entries(args.datasets))
+        elif args.command == "generate":
+            from zonepick.datasets.generate import generate
+            report = generate(dataset_paths(args.datasets), args.index, args.output, args.version,
+                              args.counts, args.seed, args.seconds, args.workers, args.shard_size,
+                              args.compression, dry_run=args.dry_run)
+        elif args.command == "index-resources":
+            from zonepick.datasets.index import build_index
+            report = build_index(dataset_paths(args.datasets), args.output)
+        elif args.command == "experiment":
+            from zonepick.experiments import export_run, invalidate, seal_run
+
+            if args.operation == "seal":
+                seal_run(args.run)
+                report = {"sealed": str(args.run)}
+            elif args.operation == "export":
+                directory = export_run(args.run, args.root, args.category, args.slug,
+                                       args.note, args.experiment_id, figures=args.figures)
+                report = {"experiment_directory": str(directory)}
+            elif args.operation == "invalidate":
+                invalidate(args.root, args.experiment_id, args.reason)
+                report = {"invalidated": args.experiment_id}
+            else:
+                from zonepick.experiments.figures import render
+                report = {"figures": [str(path) for path in render(args.directory)]}
         elif args.command == "geometry":
             from zonepick.simulation.car_geometry import load_car_geometry
             report = load_car_geometry().to_dict()

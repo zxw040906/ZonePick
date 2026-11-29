@@ -1,0 +1,261 @@
+"""Deterministic, resumable development Benchmark shards."""
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
+from dataclasses import asdict
+from datetime import datetime
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import tempfile
+from time import perf_counter
+from uuid import uuid4
+
+import h5py
+import numpy as np
+import soundfile as sf
+from scipy.signal import resample_poly
+
+from zonepick.datasets.index import development_speech
+from zonepick.experiments import seal_run
+from zonepick.regions.car_zones import ZONE_ORDER
+from zonepick.simulation import convolve
+from zonepick.simulation.cabin_rir import RIRConfig, cabin_rir
+from zonepick.simulation.car_geometry import load_car_geometry
+
+
+SPLITS = ("train", "val", "test")
+RATE = 16000
+REFERENCE = "physical-M0-reverberant-v1"
+
+
+def dump(path, value):
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".json-") as stage:
+        temporary = Path(stage) / path.name
+        temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _speech(roots, speaker, files, rng, length):
+    corpus = speaker.split(":")[0]
+    pieces, provenance = [], []
+    remaining = length
+    for index in rng.permutation(len(files))[:24]:
+        path = files[index]
+        audio, rate = sf.read(roots[corpus] / path, dtype="float32")
+        if audio.ndim != 1:
+            raise ValueError("Expected mono speech")
+        if rate != RATE:
+            from math import gcd
+            common = gcd(rate, RATE)
+            audio = resample_poly(audio, RATE // common, rate // common)
+        active = np.flatnonzero(np.abs(audio) > 0.003)
+        if not len(active):
+            continue
+        begin, end = int(active[0]), int(active[-1]) + 1
+        if end - begin > remaining:
+            begin = int(rng.integers(begin, end - remaining + 1))
+            end = begin + remaining
+        pieces.append(audio[begin:end])
+        provenance.append([path, begin, end])
+        remaining -= end - begin
+        if remaining == 0:
+            return np.concatenate(pieces), provenance
+    raise ValueError("Insufficient usable speech for chosen speaker")
+
+
+def _noise_rows(index, seed):
+    with (Path(index) / "noise.jsonl").open() as stream:
+        rows = [row for line in stream if (row := json.loads(line))["corpus"] == "dns_noise"
+                and row["channel_id"] == "ch01"]
+    groups = sorted(rows, key=lambda row: row["noise_recording_id"])
+    rng = np.random.default_rng(seed)
+    permutation = rng.permutation(len(groups))
+    if len(groups) < 6:
+        raise ValueError("Development requires at least six independent noise recordings")
+    counts = [len(groups) - 6, 2, 2]
+    pools = {}
+    offset = 0
+    for split, count in zip(SPLITS, counts):
+        pools[split] = [groups[i] for i in permutation[offset:offset + count]]
+        offset += count
+    pools["reserved"] = [groups[i] for i in permutation[offset:]]
+    return pools
+
+
+def _shard(task):
+    path, split, start, end, config, roots, speakers, noises, cache = task
+    path = Path(path)
+    length = config["samples"]
+    signature = digest([config, split, start, end])
+    if path.exists():
+        with h5py.File(path) as stored:
+            if (stored.attrs.get("signature") != signature or stored["mixture"].shape != (end-start, 10, length)
+                    or stored["reference"].shape != (end-start, 4, length) or len(stored["metadata"]) != end-start):
+                raise ValueError(f"Existing shard differs: {path.name}")
+            return json.loads(stored.attrs["quality"])
+    geometry = load_car_geometry()
+    pools = {language: sorted(s for s in speakers if s.startswith(corpus + ":"))
+             for language, corpus in (("zh", "aishell3"), ("en", "librispeech"))}
+    # Source placements are disjoint by development split for every zone.
+    centers = np.asarray(geometry.seats)
+    centers[:, 1] += {"train": -0.06, "val": 0.0, "test": 0.06}[split]
+    responses = cabin_rir(geometry, centers, RIRConfig(), cache).responses
+    quality = {"scenes": end-start, "peak": 0.0, "max_snr_error_db": 0.0, "languages": {}}
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".shard-") as stage:
+        temporary = Path(stage) / path.name
+        with h5py.File(temporary, "w") as store:
+            kwargs = {"dtype": "f4", "compression": config["compression"]}
+            mixture = store.create_dataset("mixture", (end-start, 10, length), chunks=(1, 10, length), **kwargs)
+            reference = store.create_dataset("reference", (end-start, 4, length), chunks=(1, 4, length), **kwargs)
+            metadata = store.create_dataset("metadata", (end-start,), dtype=h5py.string_dtype())
+            for row, i in enumerate(range(start, end)):
+                rng = np.random.default_rng(np.random.SeedSequence([config["seed"], SPLITS.index(split), i]))
+                language = str(rng.choice(["zh", "en", "mixed"], p=[.4, .4, .2]))
+                languages = [language] * 4 if language != "mixed" else list(rng.permutation(["zh", "zh", "en", "en"]))
+                filtered = {key: list(rng.permutation(pool)[:4]) for key, pool in pools.items()}
+                source_ids = [str(filtered[key].pop()) for key in languages]
+                gains = 10 ** (rng.uniform(-6, 6, 4) / 20)
+                sources, event = [], []
+                for speaker, gain, rir, zone in zip(source_ids, gains, responses, ZONE_ORDER):
+                    speech, segments = _speech(roots, speaker, speakers[speaker], rng, length)
+                    sources.append(convolve(speech * gain, rir))
+                    event.append(dict(speaker=speaker, zone=zone, segments=segments, gain=float(gain)))
+                sources = np.stack(sources)
+                summed = sources.sum(axis=0)
+                snr = [None, -5, 0, 5, 10, 15, 20][int(rng.integers(7))]
+                noise_id, measured = None, None
+                if snr is not None:
+                    recording = noises[int(rng.integers(len(noises)))]
+                    noise_id = recording["noise_recording_id"]
+                    path_noise = roots["dns_noise"] / recording["path"]
+                    offset = int(rng.integers(0, max(1, recording["frames"] - length + 1)))
+                    noise, rate = sf.read(path_noise, start=offset, frames=length, dtype="float32")
+                    if rate != RATE or len(noise) != length:
+                        raise ValueError("Noise must cover the development scene at 16 kHz")
+                    noise = convolve(noise, responses[0])
+                    signal_power, noise_power = np.mean(summed[0] ** 2), np.mean(noise[0] ** 2)
+                    if min(signal_power, noise_power) <= 0:
+                        raise ValueError("Zero power during SNR calibration")
+                    noise *= np.sqrt(signal_power / noise_power / 10 ** (snr / 10))
+                    measured = float(10 * np.log10(signal_power / np.mean(noise[0] ** 2)))
+                    summed += noise
+                    quality["max_snr_error_db"] = max(quality["max_snr_error_db"], abs(snr - measured))
+                scale = min(1.0, 0.99 / np.max(np.abs(summed)))
+                mixture[row] = summed * scale
+                reference[row] = sources[:, 0] * scale
+                quality["peak"] = max(quality["peak"], float(np.max(np.abs(summed * scale))))
+                quality["languages"][language] = quality["languages"].get(language, 0) + 1
+                metadata[row] = json.dumps(dict(scene_id=f"{split}-{i:06d}", language=language,
+                                                snr_db=measured, sources=event, noise_id=noise_id,
+                                                reference=REFERENCE, scale=scale))
+            store.attrs["signature"] = signature
+            store.attrs["quality"] = json.dumps(quality)
+        os.link(temporary, path)
+    return quality
+
+
+def generate(roots, index, output, version, counts, seed, seconds, workers, shard_size, compression,
+             *, dry_run=False):
+    if (any(type(value) is not int or value <= 0 for value in (*counts, workers, shard_size))
+            or seconds <= 0 or seed < 0):
+        raise ValueError("Expected positive scene counts, seconds, workers and shard size")
+    samples = round(RATE * seconds)
+    config = dict(dataset_version=version, seed=seed, sample_rate=RATE, samples=samples,
+                  counts=dict(zip(SPLITS, counts)), shard_size=shard_size, compression=compression,
+                  evaluation_protocol=REFERENCE, domain="simulated_shoebox", development_validation=True)
+    estimate = sum(counts) * 14 * samples * 4
+    if dry_run:
+        return {"scenes": sum(counts), "uncompressed_waveform_bytes": estimate, "config": config}
+    if not version.startswith(("pilot", "smoke")):
+        raise ValueError("Generation currently uses the development resource pool")
+    started = perf_counter()
+    roots = {key: Path(value) for key, value in roots.items()}
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    with (output / ".generation.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        speakers, reserved = development_speech(index, seed=seed)
+        noise = _noise_rows(index, seed)
+        manifest = dict(speakers=speakers, reserved_speakers=reserved, noise=noise,
+                        room_instance={split: f"cabin-v0-{split}" for split in SPLITS})
+        config["split_hash"] = digest(manifest)
+        config["code_commit"] = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        config_path = output / "dataset_config.json"
+        if config_path.exists() and json.loads(config_path.read_text()) != config:
+            raise ValueError("Existing dataset configuration differs")
+        if not config_path.exists():
+            dump(config_path, config)
+            dump(output / "split_manifest.json", manifest)
+        tasks = []
+        total = 0
+        for split, count in zip(SPLITS, counts):
+            directory = output / split
+            directory.mkdir(exist_ok=True)
+            for start in range(0, count, shard_size):
+                path = directory / f"{start:06d}.h5"
+                if not path.exists():
+                    total += min(count, start + shard_size) - start
+                tasks.append((path, split, start, min(count, start + shard_size), config,
+                              roots, speakers[split], noise[split], "data/rir/simulated"))
+        executor = ProcessPoolExecutor(max_workers=workers) if workers > 1 else nullcontext()
+        with executor as pool:
+            reports = list(pool.map(_shard, tasks) if pool else map(_shard, tasks))
+        elapsed = perf_counter() - started
+        participants = [set(group) for group in speakers.values()] + [set().union(*reserved.values())]
+        recordings = [{rid for source in group.values() for rid in source}
+                      for group in speakers.values()]
+        noise_ids = [{record["noise_recording_id"] for record in group} for group in noise.values()]
+        quality = dict(scenes=sum(q["scenes"] for q in reports), newly_generated=total,
+                       elapsed_seconds=elapsed, new_scenes_per_second=total / elapsed,
+                       bytes=sum(task[0].stat().st_size for task in tasks),
+                       peak=max(q["peak"] for q in reports),
+                       max_snr_error_db=max(q["max_snr_error_db"] for q in reports),
+                       speaker_overlap=sum(map(len, participants)) - len(set.union(*participants)),
+                       speech_path_overlap=sum(map(len, recordings)) - len(set.union(*recordings)),
+                       noise_recording_overlap=sum(map(len, noise_ids)) - len(set.union(*noise_ids)),
+                       speakers={split: len(speakers[split]) for split in SPLITS},
+                       languages={key: sum(q["languages"].get(key, 0) for q in reports)
+                                  for key in ("zh", "en", "mixed")})
+        dump(output / "quality_report.json", quality)
+        dump(output / "dataset_info.json", {"config": config, "quality": quality})
+        import pyroomacoustics
+        publication = create_run(config, "generation", {}, statistics=quality,
+                                 environment={"h5py": h5py.__version__, "pyroomacoustics": pyroomacoustics.__version__})
+        return {"run": str(publication), "quality": quality}
+
+
+def create_run(config, stage, algorithms, *, statistics=None, environment=None, model=None,
+               checkpoint=None, steps=None, status="completed", tables=None, mic_counts=(8, 6, 4, 3, 2)):
+    now = datetime.now().astimezone()
+    run_id = f"{stage}-{now:%Y%m%dT%H%M%S}-{uuid4().hex[:8]}"
+    output = Path("runs") / run_id / "publication"
+    output.mkdir(parents=True)
+    metadata = dict(
+        run_id=run_id, date=now.date().isoformat(), code_commit=config["code_commit"],
+        dataset_version=config["dataset_version"], split_hash=config["split_hash"],
+        evaluation_protocol=config["evaluation_protocol"], mic_counts=list(mic_counts),
+        algorithms=algorithms, model=model or {}, checkpoint=checkpoint, seed=config["seed"],
+        environment={"python": platform.python_version(), "numpy": np.__version__, **(environment or {})},
+        training_steps=steps, splits=config["counts"], status=status,
+        development_validation=config["development_validation"],
+    )
+    for name, value in (("config", config), ("metadata", metadata), ("statistics", statistics)):
+        if value is not None:
+            dump(output / f"{name}.json", value)
+    for name, rows in (tables or {}).items():
+        import csv
+        if rows:
+            with (output / name).open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+                writer.writeheader()
+                writer.writerows(rows)
+    seal_run(output)
+    return output
