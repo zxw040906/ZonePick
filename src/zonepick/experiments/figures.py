@@ -2,6 +2,7 @@
 
 import csv
 from itertools import groupby
+from statistics import mean
 import json
 from pathlib import Path
 
@@ -36,7 +37,7 @@ def render(directory):
         with path.open(encoding="utf-8", newline="") as stream:
             return list(csv.DictReader(stream))
 
-    def plot(rows, x, metric, label):
+    def plot(rows, x, metric, label, suffix=""):
         points = [row for row in rows if row.get(x) and row.get(metric)]
         if not points:
             return
@@ -51,7 +52,7 @@ def render(directory):
             ax.plot(*zip(*values), marker="o", label=algorithm or metric)
         ax.set(xlabel=x, ylabel=metric)
         ax.legend()
-        save(fig, f"{metric}_by_{x}")
+        save(fig, f"{metric}_by_{x}{suffix}")
 
     summary = table("summary.csv")
     for x in ("mic_count", "snr_db", "condition"):
@@ -61,12 +62,19 @@ def render(directory):
     for metric in ("si_sdr_db", "si_sdri_db"):
         for mic, group in groupby(sorted(zones, key=lambda row: row.get("mic_count", "")),
                                   key=lambda row: row.get("mic_count", "")):
-            plot([dict(row, zone=f"{row['zone']}-{mic}MIC") for row in group if row.get("zone")],
-                 "zone", metric, "algorithm")
-            if written and written[-1].stem == f"{metric}_by_zone":
-                for index in (-2, -1):
-                    path = written[index]
-                    written[index] = path.rename(path.with_stem(f"{path.stem}_{mic}MIC"))
+            plot(list(group), "zone", metric, "algorithm", f"_{mic}MIC" if mic else "")
+    scenes = table("per_scene_metrics.csv")
+    if scenes:
+        for metric in ("si_sdr_db", "si_sdri_db"):
+            averages = {}
+            for row in scenes:
+                if row.get("snr_db") and row.get(metric):
+                    key = (row["mic_count"], row["algorithm"], round(float(row["snr_db"]), 3))
+                    averages.setdefault(key, []).append(float(row[metric]))
+            for mic in meta["mic_counts"]:
+                records = [dict(algorithm=algorithm, snr_db=snr, **{metric: mean(values)})
+                           for (count, algorithm, snr), values in averages.items() if str(mic) == count]
+                plot(records, "snr_db", metric, "algorithm", f"_{mic}MIC")
     history = table("training_history.csv")
     for metric in ("loss", "si_sdr_db", "si_sdri_db", "train_loss", "val_loss"):
         plot(history, "step", metric, "split")
