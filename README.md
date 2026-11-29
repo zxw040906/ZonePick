@@ -22,14 +22,24 @@ ZonePick 是车载区域拾音科研实验平台。项目建设统一数据集�
 
 v0.1-A 已提供 WSL2 CPU 命令行闭环，v0.1-B 已提供最小网页可视化。可以使用两段真实语音，生成自由场或固定测点 RIR 的多通道混合，按二维圆形区域执行频域 DAS，并保存 WAV、配置和 SI-SDR。支持 dEchorate 固定阵列与 McVAMPIRE 固定口部测点。网页可运行预设场景、修改区域圆心/半径/指向高度，查看二维位置图、波形、试听和 SI-SDR。CAVEMOVE 目前用于数据清点，场景适配留待后续。
 
-## 运行 v0.1-A
+## 启动科研工作台
 
-从仓库根目录执行。使用已有 Conda `zxw` 环境，通过 `PYTHONPATH=src` 运行，无需安装 ZonePick。配置查找及数据状态见[数据集](docs/DATASETS.md)。
+在 VS Code 选择 Conda `zxw` 解释器并运行 `main.py`，或直接执行：
+
+```bash
+python main.py
+```
+
+工作台默认地址为 `http://127.0.0.1:8000/`，TensorBoard 地址为 `http://127.0.0.1:6006/`。Remote-SSH 在端口面板转发 8000 和 6006。入口会定位项目根目录，可从任意工作目录调用，无需设置 `PYTHONPATH`。用 `--no-tensorboard` 只启动 Web，`--port` 和 `--tensorboard-port` 覆盖端口。配置覆盖文件位于 `configs/local/app.json`。Ctrl+C 关闭本次持有的服务。
+
+六页工作台包含总览、场景试听、实验评测、训练监控、数据集和系统。单场景输出由用户主动触发 CPU 推理，可复用试听缓存。旧版单区调试位于 `/legacy`。批量评测、数据生成和训练继续使用独立 CLI。
+
+### 独立命令行
+
+从仓库根目录执行。使用已有 Conda `zxw` 环境，通过 `PYTHONPATH=src` 运行。配置查找及数据状态见[数据集](docs/DATASETS.md)。
 
 ```bash
 conda run -n zxw env PYTHONPATH=src python -m zonepick datasets
-conda run -n zxw python main.py                 # 一键：公平对比 + 网页 + 默认保留产物
-conda run -n zxw python main.py --noise --keep  # 含噪场景，并保留产物
 conda run -n zxw env PYTHONPATH=src python -m zonepick serve
 conda run -n zxw env PYTHONPATH=src python -m zonepick run --config configs/scenarios/free_field.json
 conda run -n zxw env PYTHONPATH=src python -m zonepick run --config configs/scenarios/dechorate.json
@@ -39,8 +49,7 @@ conda run -n zxw env NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
 ```
 
 - 可复制 `configs/datasets.example.yaml` 到 Git 忽略的 `configs/local/datasets.yaml`，按需修改路径。示例指向项目内 `data/raw/`（本机已放好 LibriSpeech、AISHELL-3、DNS 噪声/RIRS），也可用 `--datasets` 指定配置。
-- `python main.py` 是推荐的一键入口：无需设置 `PYTHONPATH`，用预设场景准备一次（可选 `--noise` 多类型真实噪声），让 identity 与各 `--algorithms` 在同一份含噪输入上公平对比，随后在网页展示二维图、波形、多算法指标表与聆听对照；按 **Ctrl+C** 结束会删除本次产物与字节码缓存，加 `--keep` 可保留。可用 `--scenario` / `--port` 调整。
-- `python -m zonepick serve` 默认在 `http://127.0.0.1:8000/` 启动网页，仅用标准库 `http.server`，可用 `--host` / `--port` / `--output-root` 调整。网页直接调用应用层 `run()`，与命令行结果共用同一套配置与产物结构；首版只提供预设场景和区域参数调整，不含频谱与完整场景编辑器。
+- `python -m zonepick serve` 可独立启动同一 Web 服务，可用 `--host`、`--port`、`--output-root` 调整。
 - 场景使用 16 kHz，将声源水平投影到闭合圆。带参考模式目前要求恰好一个区内声源。`region.center` 和 `steering_height` 构成 DAS 指向，`channels` 同步选择波形与几何，`reference_channel` 指所选通道内的索引。固定配置使用明确的文件与裁剪位置，种子随配置保存，当前流程无需抽样。
 - 输出位于 `runs/<run_id>/`，包含混合、未增强参考通道、增强音频和独立目标及干扰 WAV，以及 `scenario.json` 与 `metrics.json`。运行记录包含解析后的配置、依赖版本和本地源码版本状态。SI-SDR 以参考麦克风处的独立混响目标为参考，去均值后在同一时间轴比较。自由场采用直接传播与距离衰减，实测 RIR 只用于对应测点。
 - 对已有多通道录音，可在 JSON 中设置 `"backend": "recording"`，并提供 `input_wav`、`sample_rate`、按 WAV 通道排列的 `microphones` 和同样的区域参数。无需数据集或逐源参考，SI-SDR 输出为 `null`。
@@ -68,7 +77,7 @@ conda run -n zxw env NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
 
 工作台把"造输入、隔离真值、统一评分、多算法对比"固定下来，便于只改算法就做公平比较：
 
-- **插件接口**：`zonepick.algorithms` 提供类式 `Algorithm.load()/enhance()` 接口。算法只能看到 `AlgorithmInput`（多通道混合、采样率、公开阵列几何、用户区域），看不到真实声源位置、干净目标、干扰或理想掩码，结构测试守护白名单。已注册 `das`（频域几何 DAS）、`mvdr`（几何导向矢量 MVDR：区域指向 + 从混合估计噪声协方差求权，可配 n_fft/diagonal_load/cov_estimate=sample 或 speech_absence；python main.py 默认对比 das 与 mvdr）和 `identity`（未处理基线）；纯神经网络可用同一接口预留 `load()` 加载权重、`enhance()` 推理。Oracle 诊断插件需显式导入并打 `kind="oracle"`，不参与正常排名。
+- **插件接口**：`zonepick.algorithms` 提供类式 `Algorithm.load()/enhance()` 接口。算法只能看到 `AlgorithmInput`（多通道混合、采样率、公开阵列几何、用户区域），看不到真实声源位置、干净目标、干扰或理想掩码，结构测试守护白名单。已注册 `das`（频域几何 DAS）、`mvdr`（几何导向矢量 MVDR：区域指向 + 从混合估计噪声协方差求权，可配 n_fft/diagonal_load/cov_estimate=sample 或 speech_absence；显式指定旧版对照时默认选用 das 与 mvdr）和 `identity`（未处理基线）；纯神经网络可用同一接口预留 `load()` 加载权重、`enhance()` 推理。Oracle 诊断插件需显式导入并打 `kind="oracle"`，不参与正常排名。
 - **丰富指标**：每次对比输出 SI-SDR、相对未处理基线的 ΔSI-SDR、BSS 风格 SDR/SIR/SAR、实时因子 RTF，以及可选 STOI/PESQ 接口（需另装依赖）。指标函数有独立单元测试锁定口径。
 - **真实复杂噪声**：`NoiseConfig` 支持本地 17 组环境录音、McVAMPIRE 行驶噪声和显式配置的 UrbanSound8K。多源叠加后按参考通道统一标定总 SNR。实测模式校验通道映射，扩散模式记录仿真来源。
 - **参数化数据划分**：`python -m zonepick split --root <数据根> --output <manifest.json> --train-ratio ... --val-ratio ... --test-ratio ... --seed ...` 生成按说话人/会话分组隔离的 train/val/test 冻结 manifest，比例与种子都是参数，测试条目不进入训练命名空间。

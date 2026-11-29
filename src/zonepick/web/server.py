@@ -7,10 +7,12 @@
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import mimetypes
+import hashlib
 import os
 from pathlib import Path
 import re
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from zonepick.application import resolve_geometry, run
 from zonepick.application.datasets import dataset_paths, read_mapping
@@ -22,7 +24,8 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = ("index.html",)
+STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js"}
+PAGES = {"/", "/scene", "/experiments", "/training", "/datasets", "/system"}
 
 
 def list_scenarios():
@@ -282,7 +285,7 @@ def load_compare_run(root, run_id):
     }
 
 
-def build_handler(output_root, datasets=None):
+def build_handler(output_root, datasets=None, *, workbench=None, identity=None, request_logging=True):
     """构造请求处理器；datasets 显式传入时优先使用（便于测试）。"""
     root = Path(output_root)
 
@@ -292,8 +295,16 @@ def build_handler(output_root, datasets=None):
         local = PROJECT_ROOT / "configs" / "local" / "datasets.yaml"
         return dataset_paths(str(local) if local.is_file() else None)
 
+    from zonepick.web.workbench import Workbench
+    workbench = workbench or Workbench(PROJECT_ROOT, root, resolve_datasets)
+    identity = identity or hashlib.sha256(str(PROJECT_ROOT).encode()).hexdigest()[:16]
+
     class ZonePickHandler(BaseHTTPRequestHandler):
-        server_version = "ZonePickWeb/0.1"
+        server_version = "ZonePickWeb/2.0"
+
+        def log_message(self, format, *args):
+            if request_logging:
+                super().log_message(format, *args)
 
         def _send(self, status, body, content_type):
             self.send_response(status)
@@ -310,23 +321,80 @@ def build_handler(output_root, datasets=None):
         def _send_error(self, status, message):
             self._send_json(status, {"error": str(message)})
 
+        def _audio(self, body):
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+            size = len(body)
+            start, end, response = 0, size - 1, 200
+            if match and any(match.groups()):
+                if match[1]:
+                    start = int(match[1])
+                    end = min(int(match[2]), end) if match[2] else end
+                else:
+                    start = max(0, size - int(match[2]))
+                response = 206 if start <= end else 416
+            self.send_response(response)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "private, max-age=3600")
+            if response == 416:
+                self.send_header("Content-Range", f"bytes */{size}")
+                body = b""
+            elif response == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                body = body[start:end + 1]
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _v2(self, route, params):
+            names = ("dataset", "split", "scene", "mic", "algorithm", "checkpoint")
+            scene_args = lambda: [int(params[k]) if k == "mic" else params.get(k, "") for k in names]
+            if route == "health":
+                self._send_json(200, {"service": "ZonePick", "identity": identity, "version": 2})
+            elif route == "scene":
+                self._send_json(200, workbench.scene(*scene_args()))
+            elif route == "audio":
+                self._audio(workbench.audio(*scene_args(), params["kind"], params["channel"]))
+            elif route == "datasets":
+                self._send_json(200, workbench.datasets())
+            elif route == "system":
+                self._send_json(200, workbench.system())
+            elif route == "experiment":
+                self._send_json(200, workbench.experiment(params["id"]))
+            elif route == "scene-metrics":
+                self._send_json(200, workbench.scene_metrics(params["id"], params["run"],
+                                                            int(params.get("page", 1)), params.get("algorithm")))
+            elif route == "export":
+                file = workbench.export(params["id"], params["run"], params["file"])
+                self._send(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or "application/octet-stream")
+            else:
+                self._send_error(404, "接口不存在")
+
         def do_GET(self):
-            path = urlsplit(self.path).path
+            url = urlsplit(self.path)
+            path = url.path
             try:
-                if path == "/":
+                if path in PAGES:
+                    path = "/static/app.html"
+                elif path == "/legacy":
                     path = "/static/index.html"
+                if path.startswith("/api/v2/"):
+                    self._v2(path[len("/api/v2/"):],
+                             {key: values[0] for key, values in parse_qs(url.query).items()})
+                    return
                 if path.startswith("/static/"):
                     name = unquote(path[len("/static/"):])
                     if name not in STATIC_FILES:
                         self._send_error(404, "页面不存在")
                         return
                     self._send(200, (STATIC_ROOT / name).read_bytes(),
-                               "text/html; charset=utf-8")
+                               mimetypes.guess_type(name)[0] or "application/octet-stream")
                     return
                 if path == "/api/experiments" or path.startswith("/api/experiments/"):
                     from zonepick.experiments import read_archive
                     experiment_id = unquote(path[len("/api/experiments/"):]) or None
-                    self._send_json(200, read_archive(PROJECT_ROOT / "experiments", experiment_id))
+                    self._send_json(200, read_archive(workbench.archive, experiment_id)
+                                    if experiment_id or (workbench.archive / "INDEX.csv").is_file() else [])
                     return
                 if path == "/api/geometry/car":
                     from zonepick.simulation.car_geometry import load_car_geometry
@@ -376,13 +444,13 @@ def build_handler(output_root, datasets=None):
                     audio = None
                     for parent in _compare_dirs(root):
                         candidate = parent / parts[0] / parts[1]
-                        if candidate.is_file():
+                        if candidate.is_file() and candidate.resolve().is_relative_to(parent.resolve()):
                             audio = candidate
                             break
                     if audio is None:
                         self._send_error(404, "音频不存在")
                         return
-                    self._send(200, audio.read_bytes(), "audio/wav")
+                    self._audio(audio.read_bytes())
                     return
                 self._send_error(404, "接口不存在")
             except FileNotFoundError as error:
@@ -411,6 +479,20 @@ def build_handler(output_root, datasets=None):
                     self._send_error(400, error)
                 except Exception:
                     self._send_error(500, "服务内部错误")
+                return
+            if path == "/api/v2/scene":
+                try:
+                    if self.headers.get_content_type() != "application/json":
+                        raise ValueError("请求需要 application/json")
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 4096:
+                        raise ValueError("无效请求体")
+                    data = json.loads(self.rfile.read(length))
+                    self._send_json(200, workbench.scene(
+                        data["dataset"], data["split"], data["scene"], int(data["mic"]),
+                        data["algorithm"], data.get("checkpoint", ""), render=True))
+                except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+                    self._send_error(400, error)
                 return
             if path != "/api/runs":
                 self._send_error(404, "接口不存在")

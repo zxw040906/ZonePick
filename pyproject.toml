@@ -21,3 +21,6 @@ figures = ["matplotlib>=3.6,<4"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+"zonepick.web" = ["static/*.html", "static/*.css", "static/*.js"]

@@ -110,3 +110,5 @@ conda run -n pytorch python -B -m pip check
 本轮开发验证复用 `zxw` 中的 PyRoomAcoustics 0.10.1、Matplotlib 3.10.9 与 PyTorch 2.11.0+cu128。可选安装组为 `simulation`、`training` 和 `figures`。在已有依赖的环境使用 `PYTHONPATH=src` 即可运行。
 
 双进程 Gloo 与 NCCL 入口均使用 `python -m torch.distributed.run --standalone --nproc-per-node=2 --module zonepick train <dataset> --device <cpu|cuda> --steps 2`。训练用 DistributedSampler，验证集按样本切分并归并损失，主进程独立保存检查点及 TensorBoard。DDP 检查点可用于推理，续训验证使用单进程检查点。
+
+Web V2.0 由 Python 服务直接加载本地 ES Modules。VS Code Remote-SSH 用户选择 `zxw` 解释器并运行仓库的 `main.py`，将 Web 8000 和 TensorBoard 6006 转发至本机。远程无图形会话时自动打开浏览器保持关闭。浏览器回归脚本 `tests/web_v2.cjs` 使用带 Chromium 的 Playwright 环境，截图写入 Git 忽略的 `runs/web-v2-acceptance/screenshots/`。

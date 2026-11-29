@@ -1,0 +1,245 @@
+import { $, api, esc, hero, note, num, options, panel, table, uri } from './ui.js';
+
+const names = {FL:'主驾驶', FR:'副驾驶', RL:'后排左', RR:'后排右'};
+const algorithms = [['identity','Identity'], ['das','DAS'], ['mvdr','MVDR'], ['neural_baseline_v0','CNN · neural_baseline_v0']];
+const counts = [2,3,4,6,8];
+const splits = ['train','val','test'];
+
+function cabin(detail, perspective) {
+  const {geometry, channels, speakers} = detail;
+  const [width,length] = geometry.dimensions;
+  const project = ([x,y,z=0]) => perspective ? [78+x*81+y*20, 100+y*79-x*11-z*30] : [56+x/width*212, 31+y/length*295];
+  const polygon = coords => coords.map(x=>project(x).join(',')).join(' ');
+  const ground = polygon([[0,0],[width,0],[width,length],[0,length]]);
+  return `<svg class="cabin" viewBox="0 0 325 357" role="img" aria-label="车厢与实际麦克风坐标">
+  <defs><linearGradient id="cab"><stop stop-color="#edf5ff"/><stop offset="1" stop-color="#c3d3ed"/></linearGradient></defs>
+  ${perspective ? `<polygon points="${ground}" fill="url(#cab)" stroke="#95aacf" stroke-width="3"/>` : '<rect x="42" y="20" width="241" height="319" rx="61" fill="url(#cab)" stroke="#a7bad9" stroke-width="3"/><path d="M71 94Q159 49 253 94M64 278Q160 319 260 278M161 62v235" fill="none" stroke="#a2b6d4" stroke-width="5" opacity=".55"/>'}
+  <text x="159" y="17" text-anchor="middle" fill="#50698c" font-size="12">↑ 车辆前方</text>
+  ${Object.entries(geometry.zones).map(([zone, info])=>{
+    const [x,y]=project(info.seat), color=`var(--${zone.toLowerCase()})`;
+    return `<g><rect x="${x-34}" y="${y-32}" width="68" height="65" rx="13" fill="${color}" opacity=".21"/><rect x="${x-26}" y="${y-39}" width="52" height="25" rx="8" fill="${color}" opacity=".23"/><text x="${x}" y="${y+10}" text-anchor="middle" fill="${color}" font-size="17" font-weight="700">${zone}</text></g>`;
+  }).join('')}
+  ${Object.entries(geometry.microphones).map(([id, position])=>{
+    const [x,y]=project(position), active=channels.includes(id);
+    return `<g data-microphone="${id}" data-position="${position.join(',')}"><circle cx="${x}" cy="${y}" r="${active?5.5:3}" fill="${active?'#205bf5':'#a6b4cd'}" stroke="white" stroke-width="1.7"/><title>${id} · ${position.join(', ')} m</title></g>`;
+  }).join('')}
+  ${speakers.filter(item=>item.position).map(({position,zone})=>{
+    const [x,y]=project(position);
+    return `<circle cx="${x}" cy="${y-14}" r="8" fill="var(--${zone.toLowerCase()})" stroke="white" stroke-width="2"><title>${zone} 声源 · ${position.join(', ')} m</title></circle>`;
+  }).join('')}</svg><small>蓝点：所选 MIC · 彩点：仿真声源 · 坐标单位 m</small>`;
+}
+
+let context;
+const audioData = new Map();
+async function decode(url) {
+  if (!audioData.has(url)) {
+    if (audioData.size >= 14) audioData.delete(audioData.keys().next().value);
+    audioData.set(url, (async ()=>{
+      const response=await fetch(url);
+      if (!response.ok) throw Error(`音频读取失败 HTTP ${response.status}`);
+      context ||= new AudioContext();
+      return context.decodeAudioData(await response.arrayBuffer());
+    })());
+  }
+  try { return await audioData.get(url); }
+  catch (error) { audioData.delete(url); throw error; }
+}
+async function waveform(canvas, url) {
+  try {
+    const signal=(await decode(url)).getChannelData(0);
+    const draw=canvas.getContext('2d'), {width,height}=canvas;
+    draw.clearRect(0,0,width,height);
+    draw.strokeStyle='#326bef';
+    draw.beginPath();
+    for (let x=0;x<width;x++) {
+      let lo=0, hi=0;
+      for (let k=Math.floor(x*signal.length/width);k<Math.floor((x+1)*signal.length/width);k++) {
+        lo=Math.min(lo,signal[k]);hi=Math.max(hi,signal[k]);
+      }
+      draw.moveTo(x,height/2*(1-hi*3));draw.lineTo(x,height/2*(1-lo*3));
+    }
+    draw.stroke();
+    canvas.dataset.ready='true';
+  } catch (error) { canvas.replaceWith(document.createTextNode(error.message)); }
+}
+function spectrum(canvas, buffer) {
+  const samples=buffer.getChannelData(0), {width,height}=canvas, draw=canvas.getContext('2d');
+  const n=256;
+  const image=draw.createImageData(width,height), window=Array.from({length:n},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/(n-1)));
+  const bins=Array.from({length:height},(_,y)=>{
+    const k=Math.round((height-y-1)/(height-1)*Math.min(n/2,8000*n/buffer.sampleRate));
+    return window.map((w,i)=>[Math.cos(2*Math.PI*k*i/n)*w,Math.sin(2*Math.PI*k*i/n)*w]);
+  });
+  for(let x=0;x<width;x++){
+    const offset=Math.floor(x*(samples.length-n)/Math.max(width-1,1));
+    for(let y=0;y<height;y++){
+      let real=0,imag=0;
+      for(let i=0;i<n;i++){const sample=samples[offset+i] || 0;real+=sample*bins[y][i][0];imag+=sample*bins[y][i][1];}
+      const db=20*Math.log10(Math.max(1e-9,Math.hypot(real,imag)/(n/4)/.25));
+      const intensity=Math.max(0,Math.min(1,(db+85)/65));
+      const pixel=(y*width+x)*4;
+      image.data.set([18+235*intensity**2,24+204*intensity,67+144*intensity*(1-intensity),255],pixel);
+    }
+  }
+  draw.putImageData(image,0,0);
+  canvas.dataset.ready='true';
+}
+function player(id, url, wave=true) {
+  return `<audio id="${id}" controls preload="metadata" src="${esc(url)}"></audio>${wave?`<canvas class="wave" width="560" height="58" data-wave="${id}" aria-label="真实波形"></canvas>`:''}<small class="audio-error" aria-live="polite"></small>`;
+}
+function replaceAudio(audio, url) {
+  const time=audio.currentTime, playing=!audio.paused;
+  audio.src=url;
+  audio.addEventListener('loadedmetadata',()=>{
+    audio.currentTime=Math.min(time,Math.max(0,audio.duration-.01));
+    if (playing) audio.play().catch(()=>{});
+  },{once:true});
+}
+
+export async function scene(view, query) {
+  const data = await api('datasets');
+  const available = data.versions;
+  view.innerHTML = hero('场景试听','Scene Explorer','按同一声学事件探索阵列、四区信号及算法输出。');
+  if (!available.length) { view.innerHTML += note('当前没有可读取的场景数据集。'); return; }
+  const stored = JSON.parse(sessionStorage.getItem('zonepick.scene') || '{}');
+  if (query.has("split") && !query.has("scene")) delete stored.scene;
+  const state = {dataset:available.find(v=>v.id==='pilot_v1')?.id || available[0].id,split:'test',mic:8,algorithm:'identity',checkpoint:'',...stored,...Object.fromEntries(query)};
+  if (!available.some(v=>v.id===state.dataset)) state.dataset=available[0].id;
+  if (!splits.includes(state.split)) state.split='test';
+  if (!counts.includes(Number(state.mic))) state.mic=8;
+  if (!algorithms.some(([id])=>state.algorithm===id)) state.algorithm='identity';
+  state.scene ||= `${state.split}-000000`;
+  let detail, token=0, perspective=false, channel, abKind='mixture', abZone='FL', comparison;
+  view.innerHTML += `<div class="panel toolbar">
+  <label>数据集 <select id="dataset">${options(available.map(v=>v.id),state.dataset)}</select></label>
+  <label>数据划分 <select id="split">${options(splits,state.split)}</select></label>
+  <label>Scene ID <input id="scene-id" list="scene-list" value="${esc(state.scene)}" size="15"><datalist id="scene-list"></datalist></label>
+  <button id="scene-find">查找</button><button id="scene-random">随机场景</button>
+  <div class="field">MIC 布局 <span class="segments" id="mic-buttons"></span></div>
+  <label>算法 / 模型 <select id="algorithm">${options(algorithms,state.algorithm)}</select></label>
+  <label id="checkpoint-label" hidden>检查点 <select id="checkpoint"></select></label>
+  </div><div id="scene-content"></div>`;
+  const el=selector=>$(selector,view);
+  const results=el('#scene-content');
+  const url=(kind,id,extra={})=>uri('/api/v2/audio',{...state,...extra,kind,channel:id});
+  function listScenes() {
+    const size=available.find(v=>v.id===state.dataset).config.counts[state.split];
+    el('#scene-list').innerHTML=options(Array.from({length:size},(_,i)=>`${state.split}-${String(i).padStart(6,'0')}`));
+    return size;
+  }
+  function audioEvents(root=results) {
+    root.querySelectorAll('audio').forEach(audio=>{
+      audio.addEventListener('error',()=>{audio.parentElement.querySelector('.audio-error').textContent='音频无法解码或读取，请重试。';});
+      const canvas=root.querySelector(`[data-wave="${audio.id}"]`);
+      if (canvas) waveform(canvas,audio.src);
+    });
+  }
+  function display() {
+    const ref=detail.reference_channel;
+    channel=detail.channels.includes(channel) ? channel : ref;
+    const rows=detail.zones;
+    const selectedOutput=detail.estimate_available;
+    const choose=state.algorithm==='neural_baseline_v0';
+    el('#checkpoint-label').hidden=!choose;
+    el('#checkpoint').innerHTML=options([['','选择检查点'],...detail.checkpoints.filter(c=>c.exists).map(c=>[c.id,c.id])],state.checkpoint);
+    const items=[
+      ['语种',detail.language],['说话人数',detail.speakers.length],['SNR',detail.snr_db==null?'无加噪':`${num(detail.snr_db)} dB`],
+      ['噪声来源',detail.noise || '无'],['仿真域',detail.config.domain],['评价参考',detail.config.evaluation_protocol]
+    ].map(([name,value])=>({name,value}));
+    const list=rows.map(r=>`<article class="zone" style="--zone:var(--${r.id.toLowerCase()})"><div class="row between"><h3>${r.id} · ${names[r.id]}</h3><span class="badge ${r.active?'good':''}">${r.active?'有信号':'空区'}</span></div>
+      <div class="metrics"><small>SI-SDR <b>${num(r.si_sdr_db)}</b> dB</small><small>SI-SDRi <b>${num(r.si_sdri_db)}</b> dB</small></div>
+      <div><strong>目标参考 Reference</strong>${player(`reference-${r.id}`,url('reference',r.id))}</div>
+      ${selectedOutput ? `<div><strong>算法输出 Estimate</strong>${player(`estimate-${r.id}`,url('estimate',r.id))}</div>` : '<p class="notice">Estimate 未运行</p>'}
+    </article>`).join('');
+    results.innerHTML = `<div class="grid scene-grid"><div class="stack">
+      ${panel('car','车厢布局','Cabin Layout',`<div class="row"><button id="geometry-mode">${perspective?'俯视':'三维视角'}</button><span class="chip">${detail.channels.length} MIC</span></div><div id="cabin-picture">${cabin(detail,perspective)}</div>`)}
+      ${panel('target','场景诊断','Diagnostics',table(items,[['name','条件'],['value','记录']]))}
+      ${panel('cpu','高级调试','Legacy Debug','<a href="/legacy">打开原有单区调试工具 →</a>')}
+      </div><div class="stack">
+      ${panel('wave','原始混合与四区输出','Listening',`<div class="row between"><strong>Mixture · ${esc(detail.config.domain)}</strong><label>试听通道 <select id="mixture-channel">${options(detail.channels,channel)}</select></label><small>${detail.config.sample_rate} Hz · ${num(detail.config.samples/detail.config.sample_rate,1)} s · PCM 统一增益 ×${detail.audio_gain}</small></div>
+      <div>${player('mixture',url('mixture',channel))}</div>
+      <div class="row between"><small>${esc(detail.scene_id)} · 参考麦 ${esc(ref)}</small><button class="primary" id="run-inference" ${choose&&!state.checkpoint?'disabled':''}>${selectedOutput?'复用已生成输出':'运行单场景推理（CPU）'}</button></div>
+      <p id="inference-message"></p><div class="grid zones">${list}</div>`)}
+      ${panel('wave','同步试听','A/B Listening',`<div class="toolbar"><label>目标区域 <select id="ab-zone">${options(Object.keys(names),abZone)}</select></label>
+      <label>信号 <select id="ab-kind">${options([['mixture','Mixture'],['reference','Reference'],...(selectedOutput?[['estimate','Estimate']]:[])],abKind)}</select></label>
+      <label>对照算法 <select id="ab-algorithm">${options(algorithms,comparison?.algorithm || 'das')}</select></label><button id="ab-compare">加载对照输出</button></div>
+      <div>${player('ab-player',url(abKind==='estimate'&&!selectedOutput?'mixture':abKind,abKind==='mixture'||!selectedOutput&&abKind==='estimate'?channel:abZone),false)}</div><p id="comparison-message"></p>
+      <details id="spectral"><summary>查看当前信号频谱</summary><canvas class="spectrum" width="360" height="96" aria-label="频谱 0 至 8 千赫"></canvas><small>纵轴 8 kHz（上）→ 0 kHz（下） · 横轴 0 → ${num(detail.config.samples/detail.config.sample_rate,1)} s · 蓝 → 黄 −85 至 −20 dBFS</small></details>`)}
+      </div></div>`;
+    audioEvents();
+    el('#geometry-mode').onclick=()=>{perspective=!perspective;el('#cabin-picture').innerHTML=cabin(detail,perspective);el('#geometry-mode').textContent=perspective?'俯视':'三维视角';};
+    el('#mixture-channel').onchange=event=>{
+      channel=event.target.value;
+      replaceAudio(el('#mixture'),url('mixture',channel));
+      waveform(el('[data-wave="mixture"]'),url('mixture',channel));
+      if (abKind==='mixture') changeAB();
+    };
+    el('#run-inference').onclick=()=>load(true);
+    function showSpectrum() {
+      const details=el('#spectral');
+      if (!details.open) return;
+      const source=el('#ab-player').src;
+      decode(source).then(buffer=>{if(el('#ab-player')?.src===source) spectrum($('canvas',details),buffer);}).catch(error=>{details.querySelector('small').textContent=error.message;});
+    }
+    const changeAB=()=>{
+      abKind=el('#ab-kind').value;abZone=el('#ab-zone').value;
+      replaceAudio(el('#ab-player'),url(abKind,abKind==='mixture'?channel:abZone));
+      showSpectrum();
+    };
+    el('#ab-zone').onchange=changeAB;
+    el('#ab-kind').onchange=changeAB;
+    el('#spectral').ontoggle=showSpectrum;
+    el('#ab-compare').onclick=async event=>{
+      const button=event.target, message=el('#comparison-message');
+      const algorithm=el('#ab-algorithm').value;
+      const compare={...state,algorithm,checkpoint:algorithm===state.algorithm?state.checkpoint:''};
+      button.disabled=true;
+      try {
+        let result=await api('scene',compare);
+        if (algorithm==='neural_baseline_v0'&&!compare.checkpoint) {
+          const checkpoint=result.checkpoints.filter(c=>c.exists).at(-1);
+          if(!checkpoint) throw Error('当前数据集与布局没有可用 CNN 检查点');
+          compare.checkpoint=checkpoint.id;
+        }
+        if(!result.estimate_available) result=await api('scene',null,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(compare)});
+        comparison=compare;
+        replaceAudio(el('#ab-player'),url('estimate',abZone,compare));
+        message.textContent=`对照播放 · ${algorithm} · ${abZone}`;
+        showSpectrum();
+      } catch(error) { message.textContent=error.message; }
+      finally { button.disabled=false; }
+    };
+  }
+  async function load(render=false) {
+    const current=++token;
+    sessionStorage.setItem('zonepick.scene',JSON.stringify(state));
+    history.replaceState({},'',uri('/scene',state));
+    el('#mic-buttons').innerHTML=counts.map(count=>`<button aria-pressed="${count===Number(state.mic)}" data-mic="${count}">${count} 通道</button>`).join('');
+    el('#mic-buttons').querySelectorAll('button').forEach(button=>button.onclick=()=>{state.mic=Number(button.dataset.mic);state.checkpoint='';load();});
+    const message=el('#inference-message');
+    if(render && message){message.textContent='正在执行 CPU 推理…';el('#run-inference').disabled=true;}
+    else results.innerHTML=note('正在读取场景…');
+    try {
+      const next=await api('scene',render?null:state,render?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(state)}:undefined);
+      if(current!==token)return;
+      detail=next;
+      if (!detail.estimate_available && abKind==='estimate') abKind='mixture';
+      display();
+    } catch(error) {
+      if(current!==token)return;
+      if(render&&message){message.textContent=error.message;el('#run-inference').disabled=false;}
+      else {results.innerHTML=note(error.message,true)+'<button id="scene-retry">重试</button>';el('#scene-retry').onclick=()=>load();}
+    }
+  }
+  function selectScene(id){state.scene=id;channel=undefined;el('#scene-id').value=id;load();}
+  el('#dataset').onchange=e=>{state.dataset=e.target.value;state.checkpoint='';listScenes();selectScene(`${state.split}-000000`);};
+  el('#split').onchange=e=>{state.split=e.target.value;listScenes();selectScene(`${state.split}-000000`);};
+  el('#algorithm').onchange=e=>{state.algorithm=e.target.value;state.checkpoint='';load();};
+  el('#checkpoint').onchange=e=>{state.checkpoint=e.target.value;load();};
+  el('#scene-find').onclick=()=>selectScene(el('#scene-id').value.trim());
+  el('#scene-id').onkeydown=e=>{if(e.key==='Enter')el('#scene-find').click();};
+  el('#scene-random').onclick=()=>selectScene(`${state.split}-${String(Math.floor(Math.random()*listScenes())).padStart(6,'0')}`);
+  listScenes();
+  await load();
+  return ()=>{token++;};
+}

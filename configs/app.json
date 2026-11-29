@@ -1,0 +1,7 @@
+{
+  "web": {"host": "127.0.0.1", "port": 8000, "fallback_port": null},
+  "tensorboard": {"enabled": true, "host": "127.0.0.1", "port": 6006, "logdir": "runs"},
+  "paths": {"runs": "runs", "archive": "experiments", "scenes": "data/scenes", "datasets": null},
+  "open_browser": false,
+  "request_logging": false
+}

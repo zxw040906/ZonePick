@@ -1,0 +1,304 @@
+"""Read local research artifacts and render explicitly requested listening samples."""
+
+from functools import lru_cache
+import hashlib
+import io
+import json
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from importlib.metadata import PackageNotFoundError, version
+
+import h5py
+import numpy as np
+import soundfile as sf
+
+from zonepick.algorithms import get_algorithm
+from zonepick.evaluation import si_sdr
+from zonepick.evaluation.benchmark import classical_estimates
+from zonepick.experiments import read_archive
+from zonepick.regions.car_zones import ZONE_ORDER
+from zonepick.simulation.car_geometry import load_car_geometry
+
+
+SPLITS = ("train", "val", "test")
+CLASSICAL = ("identity", "das", "mvdr")
+SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+AUDIO_GAIN = 0.25
+
+
+def child(root, *parts):
+    if not all(SAFE.fullmatch(part) for part in parts):
+        raise FileNotFoundError("无效资源标识")
+    base = root.resolve()
+    path = root.joinpath(*parts).resolve()
+    if not path.is_relative_to(base):
+        raise FileNotFoundError("资源不存在")
+    return path
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+class Workbench:
+    def __init__(self, project, runs, dataset_paths, *, archive=None, scenes=None):
+        self.project = project
+        self.archive = archive or project / "experiments"
+        self.scenes = scenes or project / "data/scenes"
+        self.runs = runs
+        self.cache = runs / "web-v2-preview"
+        self.dataset_paths = dataset_paths
+
+    def system(self):
+        from zonepick.training.progress import process_started
+
+        current = []
+        for path in self.runs.glob("baseline-*/progress.json"):
+            try:
+                if path.is_symlink() or not path.resolve().is_relative_to(self.runs.resolve()):
+                    continue
+                data = read_json(path)
+                if (data["status"] == "running" and data["process_started"] is not None
+                        and process_started(data["pid"]) == data["process_started"]):
+                    current.append({key: value for key, value in data.items()
+                                    if key not in {"pid", "process_started"}})
+            except (OSError, KeyError, ValueError):
+                continue
+        return dict(status(self.project), training=max(current, key=lambda item: item["updated"], default=None),
+                    checkpoints=self.checkpoints())
+
+    def datasets(self):
+        items = []
+        for directory in sorted(self.scenes.iterdir()) if self.scenes.is_dir() else []:
+            file = directory / "dataset_info.json"
+            if file.is_file() and directory.resolve().is_relative_to(self.scenes.resolve()):
+                info = read_json(file)
+                items.append(dict(id=directory.name, **info))
+        resources = [{"id": key, "available": bool(path and path.is_dir())}
+                     for key, path in self.dataset_paths().items()]
+        plan = read_json(self.project / "configs/benchmark/benchmark_v1.json")
+        return dict(versions=items, resources=resources, plan=plan)
+
+    def _scene(self, dataset, split, scene):
+        if split not in SPLITS or not re.fullmatch(rf"{split}-[0-9]{{6,}}", scene):
+            raise ValueError("场景 ID 与划分不匹配")
+        root = child(self.scenes, dataset)
+        manifest = child(root, "dataset_info.json")
+        if not manifest.is_file():
+            raise FileNotFoundError("数据集版本不存在")
+        config = read_json(manifest)["config"]
+        number = int(scene.split("-")[-1])
+        if number >= config["counts"][split]:
+            raise FileNotFoundError("场景不存在")
+        size = config["shard_size"]
+        file = child(root, split, f"{number // size * size:06d}.h5")
+        if not file.is_file():
+            raise FileNotFoundError("场景分片不存在")
+        return config, file, number % size
+
+    def checkpoints(self, dataset=None, mic=None):
+        if not (self.archive / "INDEX.csv").is_file():
+            return []
+        root = self.project / "checkpoints"
+        output = {}
+        for exp in read_archive(self.archive):
+            if exp["category"] != "neural":
+                continue
+            for run in read_archive(self.archive, exp["experiment_id"])["runs"]:
+                meta = run["metadata"]
+                check = meta.get("checkpoint")
+                if not check or dataset and meta["dataset_version"] != dataset:
+                    continue
+                if mic is not None and meta["mic_counts"] != [mic]:
+                    continue
+                directory, separator, filename = check["id"].partition(".")
+                if not separator:
+                    continue
+                path = child(root, directory, filename)
+                output[check["id"]] = dict(check, exists=path.is_file(), run_id=meta["run_id"],
+                                           step=meta.get("training_steps"), date=meta["date"])
+        return list(output.values())
+
+    def _estimate_path(self, config, scene, mic, algorithm, checkpoint, shard):
+        key = json.dumps([2, config, scene, mic, algorithm, checkpoint,
+                          shard.stat().st_mtime_ns], sort_keys=True)
+        return child(self.cache, hashlib.sha256(key.encode()).hexdigest() + ".npy")
+
+    def scene(self, dataset, split, scene, mic, algorithm, checkpoint="", *, render=False):
+        if algorithm not in (*CLASSICAL, "neural_baseline_v0"):
+            raise ValueError("算法不可用")
+        config, file, row = self._scene(dataset, split, scene)
+        geometry = load_car_geometry()
+        layout = geometry.layout(mic)
+        checks = self.checkpoints(dataset, mic) if algorithm == "neural_baseline_v0" else []
+        chosen = next((check for check in checks if check["id"] == checkpoint and check["exists"]), None)
+        if checkpoint and not chosen:
+            raise ValueError("检查点与数据集或 MIC 布局不匹配")
+        cache = self._estimate_path(config, scene, mic, algorithm, chosen, file)
+        with h5py.File(file, "r") as store:
+            metadata = json.loads(store["metadata"][row])
+            mixture = store["mixture"][row]
+            reference = store["reference"][row]
+        selected = layout.select(mixture)
+        rate = config["sample_rate"]
+        if render and not cache.is_file():
+            if algorithm == "neural_baseline_v0":
+                if not chosen:
+                    raise ValueError("请选择可用的检查点")
+                import torch
+                from zonepick.training.train import load_model
+
+                directory, _, filename = checkpoint.partition(".")
+                model_path = child(self.project / "checkpoints", directory, filename)
+                if hashlib.sha256(model_path.read_bytes()).hexdigest() != chosen["sha256"]:
+                    raise ValueError("检查点校验失败")
+                model, state = load_model(model_path)
+                if state["compatibility"]["split_hash"] != config["split_hash"]:
+                    raise ValueError("检查点对应不同的数据划分")
+                with torch.inference_mode():
+                    estimates = model(torch.from_numpy(selected[None]))[0].numpy()
+            else:
+                estimates = classical_estimates(get_algorithm(algorithm), selected, geometry, layout, rate)
+            if estimates.shape != reference.shape or not np.isfinite(estimates).all():
+                raise ValueError("输出维度或数值无效")
+            self.cache.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=self.cache) as staging:
+                staged = Path(staging) / cache.name
+                np.save(staged, estimates)
+                staged.replace(cache)
+        estimate = np.load(cache, allow_pickle=False) if cache.is_file() else None
+        baseline = classical_estimates(get_algorithm("identity"), selected, geometry, layout, rate) if estimate is not None else None
+        zones = []
+        for index, zone in enumerate(ZONE_ORDER):
+            active = bool(np.any(reference[index]))
+            score = si_sdr(estimate[index], reference[index]) if active and estimate is not None else None
+            base = si_sdr(baseline[index], reference[index]) if score is not None else None
+            zones.append(dict(id=zone, active=active, si_sdr_db=score,
+                              si_sdri_db=score - base if base is not None else None,
+                              residual_power=float(np.mean(estimate[index] ** 2)) if not active and estimate is not None else None))
+        # Historic development shards follow the generator's split-specific seat offset.
+        positions = []
+        for source in metadata["sources"]:
+            index = ZONE_ORDER.index(source["zone"])
+            x, y, z = geometry.seats[index]
+            position = source.get("position")
+            if position is None and config["dataset_version"].startswith(("pilot", "smoke")):
+                position = [x, y + {"train": -.06, "val": 0, "test": .06}[split], z]
+            positions.append(dict(zone=source["zone"], position=position))
+        return dict(config=config, scene_id=metadata["scene_id"], language=metadata["language"],
+                    snr_db=metadata.get("snr_db"), noise=metadata.get("noise_id"),
+                    speakers=positions, zones=zones, geometry=geometry.to_dict(),
+                    channels=layout.channel_ids, reference_channel=layout.channel_ids[layout.reference_channel],
+                    estimate_available=estimate is not None, checkpoints=checks, audio_gain=AUDIO_GAIN)
+
+    def audio(self, dataset, split, scene, mic, algorithm, checkpoint, kind, channel):
+        config, file, row = self._scene(dataset, split, scene)
+        layout = load_car_geometry().layout(mic)
+        with h5py.File(file, "r") as store:
+            if kind == "mixture" and channel in layout.channel_ids:
+                signal = store["mixture"][row, int(channel[1:])]
+            elif kind == "reference" and channel in ZONE_ORDER:
+                signal = store["reference"][row, ZONE_ORDER.index(channel)]
+            elif kind == "estimate" and channel in ZONE_ORDER:
+                chosen = next((c for c in self.checkpoints(dataset, mic) if c["id"] == checkpoint), None) if checkpoint else None
+                if algorithm not in (*CLASSICAL, "neural_baseline_v0") or (checkpoint and not chosen):
+                    raise FileNotFoundError("输出不存在")
+                path = self._estimate_path(config, scene, mic, algorithm, chosen, file)
+                if not path.is_file():
+                    raise FileNotFoundError("算法输出尚未生成")
+                signal = np.load(path, allow_pickle=False)[ZONE_ORDER.index(channel)]
+            else:
+                raise FileNotFoundError("试听通道不存在")
+        output = io.BytesIO()
+        sf.write(output, signal * AUDIO_GAIN, config["sample_rate"], format="WAV", subtype="PCM_16")
+        return output.getvalue()
+
+    def scene_metrics(self, identifier, run, page, algorithm):
+        import csv
+
+        if page < 1:
+            raise ValueError("页码必须为正整数")
+        path = self.export(identifier, run, "per_scene_metrics.csv")
+        with path.open(encoding="utf-8", newline="") as stream:
+            rows = [row for row in csv.DictReader(stream)
+                    if not algorithm or row.get("algorithm") == algorithm]
+        size = 30
+        return {"rows": rows[(page - 1) * size:page * size], "total": len(rows), "page_size": size}
+
+    def experiment(self, identifier):
+        result = read_archive(self.archive, identifier)
+        root = self.archive / result["experiment"]["result_path"]
+        result["description"] = (root / "README.md").read_text(encoding="utf-8")
+        for run in result["runs"]:
+            directory = child(root, "repetitions", run["metadata"]["run_id"])
+            run["config"] = read_json(directory / "config.json")
+            run["files"] = [item.name for item in sorted(directory.iterdir())
+                            if item.is_file() and item.suffix in {".csv", ".json"}]
+            run["figures"] = [item.name for item in sorted((directory / "figures").glob("*"))
+                              if item.suffix in {".png", ".svg"}]
+            history = directory / "training_history.csv"
+            if history.is_file():
+                import csv
+                with history.open(encoding="utf-8") as stream:
+                    run["history"] = list(csv.DictReader(stream))
+        return result
+
+    def export(self, identifier, run, name):
+        entry = next((entry for entry in read_archive(self.archive) if entry["experiment_id"] == identifier), None)
+        if entry is None:
+            raise FileNotFoundError("实验不存在")
+        root = self.archive / entry["result_path"]
+        extension = Path(name).suffix
+        if extension in {".png", ".svg"}:
+            path = child(root, "repetitions", run, "figures", name)
+        elif extension in {".csv", ".json"}:
+            path = child(root, "repetitions", run, name)
+        else:
+            raise FileNotFoundError("文件类型不支持")
+        if not path.is_file() or path.stat().st_size > 8 * 1024 * 1024:
+            raise FileNotFoundError("文件不可用")
+        return path
+
+
+@lru_cache(maxsize=4)
+def system_status(project, time_slot):
+    def command(*args):
+        try:
+            return subprocess.check_output(args, cwd=project, text=True, timeout=3,
+                                           stderr=subprocess.DEVNULL).strip()
+        except (subprocess.SubprocessError, OSError):
+            return ""
+
+    gpu = command("nvidia-smi", "--query-gpu=index,name,memory.used,memory.total,utilization.gpu",
+                  "--format=csv,noheader,nounits")
+    devices = [dict(zip(("index", "name", "used", "total", "utilization"), map(str.strip, row.split(","))))
+               for row in gpu.splitlines()]
+    packages = {}
+    for name in ("torch", "pyroomacoustics", "tensorboard", "h5py"):
+        try:
+            packages[name] = version(name)
+        except PackageNotFoundError:
+            packages[name] = None
+    cuda = re.search(r"\+cu(\d{2})(\d)$", packages.get("torch") or "")
+    packages["CUDA (PyTorch build)"] = ".".join(cuda.groups()) if cuda else None
+    memory = Path("/proc/meminfo")
+    cpu = Path("/proc/cpuinfo")
+    model = next((line.split(":", 1)[1].strip() for line in cpu.read_text().splitlines()
+                  if line.startswith("model name")), platform.machine()) if cpu.is_file() else platform.machine()
+    ram = {key: int(value.split()[0]) * 1024 for key, value in
+           (line.split(":", 1) for line in memory.read_text().splitlines())
+           if key in {"MemTotal", "MemAvailable"}} if memory.is_file() else {}
+    return dict(git=command("git", "rev-parse", "--short", "HEAD"),
+                branch=command("git", "branch", "--show-current"),
+                upstream=command("git", "rev-parse", "--short", "@{upstream}"),
+                python=platform.python_version(), packages=packages, gpu=devices,
+                cpu=model, memory=ram, disk=shutil.disk_usage(project)._asdict())
+
+
+def status(project):
+    return system_status(project, int(time.monotonic() // 10))

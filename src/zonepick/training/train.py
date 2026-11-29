@@ -18,6 +18,7 @@ from torch.utils.tensorboard import SummaryWriter
 from zonepick.datasets.generate import create_run
 from zonepick.training.dataset import FourZoneDataset
 from zonepick.training.model import NeuralBaseline
+from zonepick.training.progress import Progress
 
 
 def _loss(estimate, reference, name):
@@ -120,6 +121,8 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                     cuda_rng=torch.cuda.get_rng_state(device) if device.type == "cuda" else None)
 
     started = perf_counter()
+    progress = Progress(run_key, dataset=config["dataset_version"], device=device, mic_count=mic_count,
+                        initial=start_step, total=start_step + steps) if rank == 0 else None
     logging = SummaryWriter(str(Path("runs") / run_key / "tensorboard")) if rank == 0 else nullcontext()
     with logging as writer:
         while step < start_step + steps:
@@ -141,7 +144,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                     raise RuntimeError("Nonfinite training loss")
                 scaler.scale(loss).backward()
                 scaler.unscale_(optimizer)
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0, error_if_nonfinite=True)
+                gradient_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0, error_if_nonfinite=True)
                 scaler.step(optimizer)
                 scaler.update()
                 scheduler.step()
@@ -151,6 +154,11 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                 if writer:
                     writer.add_scalar("loss/train", total / examples, step)
                     history.append(dict(step=step, split="train", loss=total / examples))
+                    writer.add_scalar("train/lr", scheduler.get_last_lr()[0], step)
+                    writer.add_scalar("train/gradient_norm", gradient_norm.item(), step)
+                    progress.update(step=step, epoch=epoch, batch=consumed,
+                                    loss=total / examples, lr=scheduler.get_last_lr()[0],
+                                    gradient_norm=gradient_norm.item())
                 if step == start_step + steps:
                     break
             if consumed == len(order):
@@ -175,6 +183,8 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                 torch.save(state_dict(), checkpoint_dir / f"best-{step}.pt")
             latest = checkpoint_dir / f"step-{step}.pt"
             torch.save(state_dict(), latest)
+            progress.update(force=True, validation_loss=value, best_val_loss=best,
+                            latest_checkpoint=latest.name, step=step, epoch=epoch)
     if world > 1:
         # DDP synchronizes gradients; verify the trained parameters agree between ranks.
         for parameter in model.parameters():
@@ -213,4 +223,5 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                              environment=environment, model={"name": "neural_baseline_v0", **train_config},
                              checkpoint=checkpoint, steps=step, tables={"training_history.csv": history},
                              mic_counts=(mic_count,))
+    progress.update(force=True, status="completed", publication_run=publication.parent.name)
     return {"run": str(publication), "checkpoint": str(latest), **stats}
