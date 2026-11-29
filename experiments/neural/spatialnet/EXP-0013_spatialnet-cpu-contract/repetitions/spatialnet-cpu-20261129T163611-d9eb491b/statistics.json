@@ -1,0 +1,16 @@
+{
+  "parameters": 1589688,
+  "roundtrip_max_abs": 5.21540641784668e-08,
+  "checkpoint_max_abs": 0.0,
+  "finite_gradients": true,
+  "cpu_forward_backward_s": 8.252723083016463,
+  "diagnostic_loss": 18.337072372436523,
+  "output_shape": [
+    1,
+    4,
+    2048
+  ],
+  "active_frames": 7,
+  "untrained": true,
+  "empty_unit_energy_loss": 1.100000023841858
+}

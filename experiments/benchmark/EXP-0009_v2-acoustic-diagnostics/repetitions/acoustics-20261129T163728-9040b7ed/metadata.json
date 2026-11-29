@@ -1,0 +1,28 @@
+{
+  "run_id": "acoustics-20261129T163728-9040b7ed",
+  "date": "2026-11-29",
+  "code_commit": "6dc128fab8e3f89d2183fac32e9709149248a1d5",
+  "dataset_version": "pilot_v2",
+  "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+  "evaluation_protocol": "v2-controlled-acoustics-v1",
+  "mic_counts": [
+    8,
+    2
+  ],
+  "algorithms": {},
+  "model": {},
+  "checkpoint": null,
+  "seed": 42,
+  "environment": {
+    "python": "3.10.22",
+    "numpy": "2.2.6"
+  },
+  "training_steps": null,
+  "splits": {
+    "train": 800,
+    "val": 100,
+    "test": 100
+  },
+  "status": "completed",
+  "development_validation": true
+}

@@ -1,0 +1,36 @@
+{
+  "scenes": 12,
+  "failed_rows": 0,
+  "paired_scene_si_sdr_differences_db": {
+    "identity_8_vs_8MIC": {
+      "mean": 0.0,
+      "std": 0.0,
+      "count": 12
+    },
+    "identity_2_vs_8MIC": {
+      "mean": -16.074998031878334,
+      "std": 40.084091536978455,
+      "count": 12
+    },
+    "das_8_vs_8MIC": {
+      "mean": 0.0,
+      "std": 0.0,
+      "count": 12
+    },
+    "das_2_vs_8MIC": {
+      "mean": -3.7862972453588046,
+      "std": 2.4581697540598446,
+      "count": 12
+    },
+    "mvdr_8_vs_8MIC": {
+      "mean": 0.0,
+      "std": 0.0,
+      "count": 12
+    },
+    "mvdr_2_vs_8MIC": {
+      "mean": -0.5361963132408175,
+      "std": 1.991912876847999,
+      "count": 12
+    }
+  }
+}

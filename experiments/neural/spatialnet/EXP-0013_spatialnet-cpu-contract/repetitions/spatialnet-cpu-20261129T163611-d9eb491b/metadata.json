@@ -1,0 +1,37 @@
+{
+  "run_id": "spatialnet-cpu-20261129T163611-d9eb491b",
+  "date": "2026-11-29",
+  "code_commit": "2ada45716f486d450084732cf655f242eba38cf4",
+  "dataset_version": "pilot_v2",
+  "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+  "evaluation_protocol": "spatialnet-cpu-contract-v1",
+  "mic_counts": [
+    8
+  ],
+  "algorithms": {
+    "spatialnet_small": {}
+  },
+  "model": {
+    "name": "spatialnet_small",
+    "mic_count": 8
+  },
+  "checkpoint": {
+    "id": "spatialnet-cpu-check-3e0f647874.untrained.pt",
+    "sha256": "8b728ea5fbdb2cf676dbfb58d331a27f3b80f58007ffa377bb11f98e57fc6e6f"
+  },
+  "seed": 42,
+  "environment": {
+    "python": "3.10.22",
+    "numpy": "2.2.6",
+    "torch": "2.11.0+cu128",
+    "device": "cpu"
+  },
+  "training_steps": 0,
+  "splits": {
+    "train": 800,
+    "val": 100,
+    "test": 100
+  },
+  "status": "completed",
+  "development_validation": true
+}

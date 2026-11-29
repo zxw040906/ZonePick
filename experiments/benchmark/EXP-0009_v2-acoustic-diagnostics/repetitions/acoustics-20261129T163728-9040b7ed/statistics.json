@@ -1,0 +1,17 @@
+{
+  "cache_cold_seconds": 0.3396212439984083,
+  "cache_warm_seconds": 0.0019450000254437327,
+  "cache_bytes": 210060,
+  "mirror_2mic_max_abs": 0.0,
+  "jittered_2mic_max_abs": 0.4995179161634462,
+  "oracle_rows": [
+    {
+      "condition": "four_noisy",
+      "algorithm": "oracle_known_noise",
+      "mic_count": 8,
+      "si_sdr_db": -5.593424475825716,
+      "scored_zones": 4
+    }
+  ],
+  "direct_path_fixture": "seed42-independent-broadband-v1"
+}

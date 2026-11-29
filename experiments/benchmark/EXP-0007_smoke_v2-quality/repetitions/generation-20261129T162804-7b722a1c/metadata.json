@@ -1,0 +1,33 @@
+{
+  "run_id": "generation-20261129T162804-7b722a1c",
+  "date": "2026-11-29",
+  "code_commit": "71bdcfa34417426703f5a4f68d5a949966557359",
+  "dataset_version": "smoke_v2",
+  "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+  "evaluation_protocol": "physical-M0-reverberant-v1",
+  "mic_counts": [
+    8,
+    6,
+    4,
+    3,
+    2
+  ],
+  "algorithms": {},
+  "model": {},
+  "checkpoint": null,
+  "seed": 42,
+  "environment": {
+    "python": "3.10.22",
+    "numpy": "2.2.6",
+    "h5py": "3.16.0",
+    "pyroomacoustics": "0.10.1"
+  },
+  "training_steps": null,
+  "splits": {
+    "train": 80,
+    "val": 10,
+    "test": 10
+  },
+  "status": "completed",
+  "development_validation": true
+}

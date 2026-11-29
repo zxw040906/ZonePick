@@ -1,0 +1,93 @@
+{
+  "dataset_version": "pilot_v2",
+  "seed": 42,
+  "sample_rate": 16000,
+  "samples": 96000,
+  "counts": {
+    "train": 800,
+    "val": 100,
+    "test": 100
+  },
+  "shard_size": 20,
+  "compression": "lzf",
+  "evaluation_protocol": "four-zone-native-M9-v1",
+  "domain": "simulated_shoebox",
+  "development_validation": true,
+  "acoustics": {
+    "id": "development-acoustics-v2",
+    "speaker_probabilities": [
+      0.125,
+      0.1875,
+      0.1875,
+      0.5
+    ],
+    "mouth_half_width_m": [
+      0.13,
+      0.14,
+      0.1
+    ],
+    "mic_jitter_m": 0.008,
+    "room_scales": [
+      [
+        1.0,
+        1.0,
+        1.0
+      ],
+      [
+        1.04,
+        1.05,
+        1.03
+      ]
+    ],
+    "absorption_by_split": {
+      "train": [
+        0.35,
+        0.55
+      ],
+      "val": [
+        0.42,
+        0.62
+      ],
+      "test": [
+        0.48,
+        0.68
+      ]
+    },
+    "reflection_order": 4,
+    "snr_db": [
+      null,
+      -5,
+      0,
+      5,
+      10,
+      15,
+      20
+    ],
+    "activity_frame_samples": 320,
+    "activity_relative_db": -35
+  },
+  "store_m9": true,
+  "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+  "code_commit": "4a03acb9e5580067b06f53ad999c05baed8a3b33",
+  "dataset_code_commit": "71bdcfa34417426703f5a4f68d5a949966557359",
+  "reference": "physical-M9-reverberant-v1",
+  "evaluation_split": "val",
+  "evaluation_limit": 12,
+  "workers": 2,
+  "alignment": "native",
+  "resolved_algorithms": {
+    "identity": {},
+    "das": {
+      "n_fft": 512,
+      "sound_speed": 343.0
+    },
+    "mvdr": {
+      "n_fft": 512,
+      "sound_speed": 343.0,
+      "diagonal_load": 0.01,
+      "cov_estimate": "sample",
+      "noise_frame_quantile": 0.3
+    }
+  },
+  "perceptual": false
+}

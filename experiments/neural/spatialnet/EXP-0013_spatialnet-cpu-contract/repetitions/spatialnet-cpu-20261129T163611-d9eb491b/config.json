@@ -1,0 +1,107 @@
+{
+  "dataset_version": "pilot_v2",
+  "seed": 42,
+  "sample_rate": 16000,
+  "samples": 96000,
+  "counts": {
+    "train": 800,
+    "val": 100,
+    "test": 100
+  },
+  "shard_size": 20,
+  "compression": "lzf",
+  "evaluation_protocol": "spatialnet-cpu-contract-v1",
+  "domain": "simulated_shoebox",
+  "development_validation": true,
+  "acoustics": {
+    "id": "development-acoustics-v2",
+    "speaker_probabilities": [
+      0.125,
+      0.1875,
+      0.1875,
+      0.5
+    ],
+    "mouth_half_width_m": [
+      0.13,
+      0.14,
+      0.1
+    ],
+    "mic_jitter_m": 0.008,
+    "room_scales": [
+      [
+        1.0,
+        1.0,
+        1.0
+      ],
+      [
+        1.04,
+        1.05,
+        1.03
+      ]
+    ],
+    "absorption_by_split": {
+      "train": [
+        0.35,
+        0.55
+      ],
+      "val": [
+        0.42,
+        0.62
+      ],
+      "test": [
+        0.48,
+        0.68
+      ]
+    },
+    "reflection_order": 4,
+    "snr_db": [
+      null,
+      -5,
+      0,
+      5,
+      10,
+      15,
+      20
+    ],
+    "activity_frame_samples": 320,
+    "activity_relative_db": -35
+  },
+  "store_m9": true,
+  "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+  "code_commit": "2ada45716f486d450084732cf655f242eba38cf4",
+  "architecture": {
+    "dim_input": 16,
+    "dim_output": 8,
+    "num_layers": 8,
+    "dim_hidden": 96,
+    "dim_ffn": 192,
+    "num_heads": 4,
+    "dim_squeeze": 8,
+    "encoder_kernel_size": 5,
+    "num_freqs": 257,
+    "kernel_size": [
+      5,
+      3
+    ],
+    "conv_groups": [
+      8,
+      8
+    ],
+    "full_share": 0,
+    "dropout": [
+      0,
+      0,
+      0
+    ],
+    "norms": [
+      "LN",
+      "LN",
+      "GN",
+      "LN",
+      "LN",
+      "LN"
+    ]
+  },
+  "upstream": "cc42fc8ad2e6642c09b8f4169a85b4766dc22b7e",
+  "cpu_samples": 2048
+}

@@ -5,3 +5,10 @@ EXP-0003,2026-11-29,benchmark,pilot-quality,,8|6|4|3|2,pilot_v1,31b9ced9556a0fbe
 EXP-0004,2026-11-29,comparisons,pilot-classical-five-layouts,das|identity|mvdr,8|6|4|3|2,pilot_v1,5f19f6b8d887448b2c3f0c66a209dd104ca69799,four-zone-development-v1,completed,comparisons/EXP-0004_pilot-classical-five-layouts
 EXP-0005,2026-11-29,neural,pilot-neural-training,neural_baseline_v0,8,pilot_v1,5f19f6b8d887448b2c3f0c66a209dd104ca69799,neural-training-validation-v1,completed,neural/EXP-0005_pilot-neural-training
 EXP-0006,2026-11-29,neural,pilot-neural-inference,das|identity|mvdr|neural_baseline_v0,8,pilot_v1,724daae560d37d17550b797175e5661456159fa4,four-zone-development-v1,completed,neural/EXP-0006_pilot-neural-inference
+EXP-0007,2026-11-29,benchmark,smoke_v2-quality,,8|6|4|3|2,smoke_v2,71bdcfa34417426703f5a4f68d5a949966557359,physical-M0-reverberant-v1,completed,benchmark/EXP-0007_smoke_v2-quality
+EXP-0008,2026-11-29,benchmark,pilot_v2-quality,,8|6|4|3|2,pilot_v2,71bdcfa34417426703f5a4f68d5a949966557359,physical-M0-reverberant-v1,completed,benchmark/EXP-0008_pilot_v2-quality
+EXP-0009,2026-11-29,benchmark,v2-acoustic-diagnostics,,8|2,pilot_v2,6dc128fab8e3f89d2183fac32e9709149248a1d5,v2-controlled-acoustics-v1,completed,benchmark/EXP-0009_v2-acoustic-diagnostics
+EXP-0010,2026-11-29,comparisons,pilot_v1-evaluation,das|identity|mvdr,8|2,pilot_v1,4a03acb9e5580067b06f53ad999c05baed8a3b33,four-zone-development-v1,completed,comparisons/EXP-0010_pilot_v1-evaluation
+EXP-0011,2026-11-29,comparisons,pilot_v2-evaluation,das|identity|mvdr,8|2,pilot_v2,4a03acb9e5580067b06f53ad999c05baed8a3b33,four-zone-development-v1,completed,comparisons/EXP-0011_pilot_v2-evaluation
+EXP-0012,2026-11-29,comparisons,pilot-v2-native,das|identity|mvdr,2,pilot_v2,4a03acb9e5580067b06f53ad999c05baed8a3b33,four-zone-native-M9-v1,completed,comparisons/EXP-0012_pilot-v2-native
+EXP-0013,2026-11-29,neural/spatialnet,spatialnet-cpu-contract,spatialnet_small,8,pilot_v2,2ada45716f486d450084732cf655f242eba38cf4,spatialnet-cpu-contract-v1,completed,neural/spatialnet/EXP-0013_spatialnet-cpu-contract
