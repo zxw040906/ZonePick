@@ -1,5 +1,6 @@
 """Produce reproducible, CPU-only V2 quality, acoustics and model evidence."""
 from argparse import ArgumentParser
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -33,17 +34,26 @@ def revision():
 def quality(dataset):
     info = config_for(dataset)
     rows = []
+    stats = dict(info["quality"])
+    corpora = Counter()
+    overlaps = []
     for split in ("train", "val", "test"):
-        for path in sorted((dataset / split).glob("*.h5"))[:3]:
+        for shard_index, path in enumerate(sorted((dataset / split).glob("*.h5"))):
             with h5py.File(path) as shard:
-                for data in shard["metadata"][::4]:
+                for i, data in enumerate(shard["metadata"]):
                     meta = json.loads(data)
-                    for source in meta["sources"]:
-                        x, y, z = source["position"]
-                        rows.append(dict(split=split, scene_id=meta["scene_id"], zone=source["zone"],
-                                         x_m=x, y_m=y, z_m=z))
+                    corpora.update(noise["corpus"] for noise in meta["noise"])
+                    overlaps.append(meta["overlap"])
+                    if shard_index < 3 and i % 4 == 0:
+                        for source in meta["sources"]:
+                            x, y, z = source["position"]
+                            rows.append(dict(split=split, scene_id=meta["scene_id"], zone=source["zone"],
+                                             x_m=x, y_m=y, z_m=z))
+    assert len(overlaps) == stats["scenes"]
+    assert abs(np.mean(overlaps)-stats["overlap_mean"]) < 1e-8
+    stats["noise_source_corpora"] = dict(corpora)
     return create_run(dict(info["config"], code_commit=revision()), "quality", {},
-                      statistics=info["quality"], tables={"per_scene_metrics.csv": rows})
+                      statistics=stats, tables={"per_scene_metrics.csv": rows})
 
 
 def acoustic_diagnostics(dataset):
