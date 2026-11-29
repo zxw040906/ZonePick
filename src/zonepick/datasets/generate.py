@@ -20,7 +20,7 @@ import soundfile as sf
 from scipy.signal import resample_poly
 
 from zonepick.datasets.index import development_speech
-from zonepick.experiments import seal_run
+from zonepick.experiments import MAX_FILE, seal_run
 from zonepick.regions.car_zones import ZONE_ORDER
 from zonepick.simulation import convolve
 from zonepick.simulation.cabin_rir import RIRConfig, cabin_rir
@@ -164,10 +164,12 @@ def _shard(task):
 
 def generate(roots, index, output, version, counts, seed, seconds, workers, shard_size, compression,
              *, dry_run=False):
-    if (any(type(value) is not int or value <= 0 for value in (*counts, workers, shard_size))
+    if (len(counts) != len(SPLITS) or any(type(value) is not int or value <= 0 for value in (*counts, workers, shard_size))
             or seconds <= 0 or seed < 0):
         raise ValueError("Expected positive scene counts, seconds, workers and shard size")
     samples = round(RATE * seconds)
+    if samples < 1:
+        raise ValueError("Duration rounds to zero samples")
     config = dict(dataset_version=version, seed=seed, sample_rate=RATE, samples=samples,
                   counts=dict(zip(SPLITS, counts)), shard_size=shard_size, compression=compression,
                   evaluation_protocol=REFERENCE, domain="simulated_shoebox", development_validation=True)
@@ -189,11 +191,18 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
         config["split_hash"] = digest(manifest)
         config["code_commit"] = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         config_path = output / "dataset_config.json"
-        if config_path.exists() and json.loads(config_path.read_text()) != config:
-            raise ValueError("Existing dataset configuration differs")
-        if not config_path.exists():
-            dump(config_path, config)
+        if config_path.exists():
+            original = json.loads(config_path.read_text())
+            # A docs-only or archive commit does not invalidate an existing dataset.
+            for field in set(original) | set(config):
+                if field != "code_commit" and original.get(field) != config.get(field):
+                    raise ValueError(f"Existing dataset configuration differs: {field}")
+            if digest(json.loads((output / "split_manifest.json").read_text())) != config["split_hash"]:
+                raise ValueError("Stored split manifest differs")
+            config = original
+        else:
             dump(output / "split_manifest.json", manifest)
+            dump(config_path, config)
         tasks = []
         total = 0
         for split, count in zip(SPLITS, counts):
@@ -224,8 +233,11 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
                        speakers={split: len(speakers[split]) for split in SPLITS},
                        languages={key: sum(q["languages"].get(key, 0) for q in reports)
                                   for key in ("zh", "en", "mixed")})
-        dump(output / "quality_report.json", quality)
-        dump(output / "dataset_info.json", {"config": config, "quality": quality})
+        if any(quality[field] for field in ("speaker_overlap", "speech_path_overlap", "noise_recording_overlap")):
+            raise ValueError("Cross-set resource overlap")
+        if total or not (output / "dataset_info.json").exists():
+            dump(output / "quality_report.json", quality)
+            dump(output / "dataset_info.json", {"config": config, "quality": quality})
         import pyroomacoustics
         publication = create_run(config, "generation", {}, statistics=quality,
                                  environment={"h5py": h5py.__version__, "pyroomacoustics": pyroomacoustics.__version__})
@@ -247,7 +259,7 @@ def create_run(config, stage, algorithms, *, statistics=None, environment=None, 
         training_steps=steps, splits=config["counts"], status=status,
         development_validation=config["development_validation"],
     )
-    for name, value in (("config", config), ("metadata", metadata), ("statistics", statistics),
+    for name, value in (("config", config), ("metadata", metadata),
                         ("crosstalk_matrix", crosstalk)):
         if value is not None:
             dump(output / f"{name}.json", value)
@@ -258,5 +270,13 @@ def create_run(config, stage, algorithms, *, statistics=None, environment=None, 
                 writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
                 writer.writeheader()
                 writer.writerows(rows)
+            path = output / name
+            if name == "per_scene_metrics.csv" and path.stat().st_size > MAX_FILE:
+                size = path.stat().st_size
+                path.replace(output.parent / name)
+                statistics = dict(statistics or {}, per_scene_publication="aggregated_only_file_limit",
+                                  per_scene_row_count=len(rows), per_scene_local_bytes=size)
+    if statistics is not None:
+        dump(output / "statistics.json", statistics)
     seal_run(output)
     return output
