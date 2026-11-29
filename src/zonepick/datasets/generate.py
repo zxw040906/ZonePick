@@ -21,6 +21,7 @@ import soundfile as sf
 from scipy.signal import resample_poly
 
 from zonepick.datasets.index import development_speech
+from zonepick.datasets import development_v2 as v2
 from zonepick.experiments import MAX_FILE, seal_run
 from zonepick.regions.car_zones import ZONE_ORDER
 from zonepick.simulation import convolve
@@ -103,6 +104,15 @@ def _shard(task):
                     or stored["reference"].shape != (end-start, 4, length) or len(stored["metadata"]) != end-start):
                 raise ValueError(f"Existing shard differs: {path.name}")
             return json.loads(stored.attrs["quality"])
+    if "acoustics" in config:
+        with tempfile.TemporaryDirectory(dir=path.parent, prefix=".shard-") as stage:
+            temporary = Path(stage) / path.name
+            with h5py.File(temporary, "w") as store:
+                quality = v2.write_shard(store, task, _speech)
+                store.attrs["signature"] = signature
+                store.attrs["quality"] = json.dumps(quality)
+            os.link(temporary, path)
+        return quality
     geometry = load_car_geometry()
     pools = {language: sorted(s for s in speakers if s.startswith(corpus + ":"))
              for language, corpus in (("zh", "aishell3"), ("en", "librispeech"))}
@@ -198,18 +208,26 @@ def _check_pools(manifest):
 
 
 def generate(roots, index, output, version, counts, seed, seconds, workers, shard_size, compression,
-             *, dry_run=False, frozen_split=None, frozen_hash=None):
+             *, dry_run=False, frozen_split=None, frozen_hash=None, acoustics=None, store_m9=False):
     if (len(counts) != len(SPLITS) or any(type(value) is not int or value <= 0 for value in (*counts, workers, shard_size))
             or seconds <= 0 or seed < 0):
         raise ValueError("Expected positive scene counts, seconds, workers and shard size")
     samples = round(RATE * seconds)
     if samples < 1:
         raise ValueError("Duration rounds to zero samples")
-    development = version.startswith(("pilot", "smoke"))
+    randomized = version in v2.VERSIONS
+    development = randomized or version.startswith(("pilot", "smoke"))
+    if (acoustics is not None or store_m9) and not randomized:
+        raise ValueError("V2 settings require smoke_v2, pilot_v2 or small_v2")
     config = dict(dataset_version=version, seed=seed, sample_rate=RATE, samples=samples,
                   counts=dict(zip(SPLITS, counts)), shard_size=shard_size, compression=compression,
                   evaluation_protocol=REFERENCE, domain="simulated_shoebox", development_validation=development)
-    estimate = sum(counts) * 14 * samples * 4
+    waveform_channels = 18 if store_m9 else 14
+    if randomized:
+        config.update(acoustics={**v2.PROTOCOL, **(acoustics or {})}, store_m9=store_m9)
+        if samples < 2 * v2.FRAME or workers > 8:
+            raise ValueError("V2 requires at least 40 ms and at most eight workers")
+    estimate = sum(counts) * waveform_channels * samples * 4
     if dry_run:
         return {"scenes": sum(counts), "uncompressed_waveform_bytes": estimate, "config": config}
     if not development and (not frozen_split or not frozen_hash):
@@ -225,6 +243,8 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
         if development:
             speakers, reserved = development_speech(index, seed=seed)
             noise = _noise_rows(index, seed)
+            if randomized:
+                noise = v2.noise_pools(index, seed, samples, noise)
             manifest = dict(speakers=speakers, reserved_speakers=reserved, noise=noise,
                             room_instance={split: f"cabin-v0-{split}" for split in SPLITS})
         else:
@@ -260,11 +280,25 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
                     total += min(count, start + shard_size) - start
                 tasks.append((path, split, start, min(count, start + shard_size), config,
                               roots, speakers[split], noise[split], "data/rir/simulated"))
-        if shutil.disk_usage(output).free < total * 14 * samples * 4:
+        if shutil.disk_usage(output).free < total * waveform_channels * samples * 4:
             raise OSError("Free space is below the remaining uncompressed waveform estimate")
         executor = ProcessPoolExecutor(max_workers=workers) if workers > 1 else nullcontext()
         with executor as pool:
-            reports = list(pool.map(_shard, tasks) if pool else map(_shard, tasks))
+            reports = []
+            written = completed = 0
+            last_notice = started
+            for task, report in zip(tasks, pool.map(_shard, tasks) if pool else map(_shard, tasks)):
+                reports.append(report)
+                completed += report["scenes"]
+                written += task[0].stat().st_size
+                now = perf_counter()
+                if randomized and (now - last_notice >= 10 or completed == sum(counts)):
+                    import sys
+                    speed = completed / (now - started)
+                    eta = (sum(counts)-completed)/speed
+                    print(f"{version} {completed}/{sum(counts)} {speed:.2f} scenes/s "
+                          f"{written / 1e9:.2f} GB ETA {eta:.0f}s", file=sys.stderr, flush=True)
+                    last_notice = now
         elapsed = perf_counter() - started
         participants = [set(group) for group in speakers.values()] + [set().union(*reserved.values())]
         recordings = [{rid for source in group.values() for rid in source}
@@ -283,6 +317,8 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
                                   for key in ("zh", "en", "mixed")})
         if any(quality[field] for field in ("speaker_overlap", "speech_path_overlap", "noise_recording_overlap")):
             raise ValueError("Cross-set resource overlap")
+        if randomized:
+            quality.update(v2.aggregate(reports, tasks))
         if total or not (output / "dataset_info.json").exists():
             dump(output / "quality_report.json", quality)
             dump(output / "dataset_info.json", {"config": config, "quality": quality})

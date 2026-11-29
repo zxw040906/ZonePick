@@ -1,0 +1,1 @@
+{"version":"pilot_v2","counts":[800,100,100],"seconds":6,"seed":42,"workers":4,"shard_size":20,"compression":"lzf","store_m9":true}

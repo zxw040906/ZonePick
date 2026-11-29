@@ -1,0 +1,1 @@
+{"version":"small_v2","counts":[8000,1000,1000],"seconds":6,"seed":42,"workers":4,"shard_size":20,"compression":"lzf","store_m9":false}
