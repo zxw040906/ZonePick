@@ -233,6 +233,20 @@ class Workbench:
         sf.write(output, signal * AUDIO_GAIN, config["sample_rate"], format="WAV", subtype="PCM_16")
         return output.getvalue()
 
+    def diagnostic_audio(self, identifier, run_id, name):
+        if name not in {"mixture", *ZONE_ORDER, *(f"{zone}-reference" for zone in ZONE_ORDER)}:
+            raise FileNotFoundError("诊断试听信号不存在")
+        experiment = read_archive(self.archive, identifier)
+        run = next((item for item in experiment["runs"] if item["metadata"]["run_id"] == run_id), None)
+        if (run is None or run["metadata"].get("training_steps") != 0
+                or run["metadata"].get("model", {}).get("name") != "spatialnet_small"
+                or (run.get("statistics.json") or {}).get("untrained") is not True):
+            raise FileNotFoundError("没有对应的未训练诊断试听")
+        path = child(self.runs, run_id, "untrained-diagnostic-audio", f"{name}.wav")
+        if not path.is_file() or path.stat().st_size > 1024 * 1024:
+            raise FileNotFoundError("本地诊断试听不存在")
+        return path.read_bytes()
+
     def scene_metrics(self, identifier, run, page, algorithm):
         import csv
 
@@ -254,6 +268,9 @@ class Workbench:
             run["config"] = read_json(directory / "config.json")
             run["files"] = [item.name for item in sorted(directory.iterdir())
                             if item.is_file() and item.suffix in {".csv", ".json"}]
+            run["diagnostic_listening"] = (
+                (run.get("statistics.json") or {}).get("untrained") is True
+                and (self.runs / run["metadata"]["run_id"] / "untrained-diagnostic-audio" / "mixture.wav").is_file())
             run["figures"] = [item.name for item in sorted((directory / "figures").glob("*"))
                               if item.suffix in {".png", ".svg"}]
             history = directory / "training_history.csv"

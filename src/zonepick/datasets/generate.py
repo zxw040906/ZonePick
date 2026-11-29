@@ -216,7 +216,13 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
     if samples < 1:
         raise ValueError("Duration rounds to zero samples")
     randomized = version in v2.VERSIONS
-    development = randomized or version.startswith(("pilot", "smoke"))
+    budgets = {"smoke_v1": 100, "pilot_v1": 1000, "smoke_v2": 100,
+               "pilot_v2": 1000, "small_v2": 10000}
+    development = version in budgets
+    if development and sum(counts) > budgets[version]:
+        raise ValueError("Scene count exceeds the declared development version budget")
+    if development and Path(output).resolve().parent == Path("data/scenes").resolve() and Path(output).name != version:
+        raise ValueError("Development version must match its dataset directory")
     if (acoustics is not None or store_m9) and not randomized:
         raise ValueError("V2 settings require smoke_v2, pilot_v2 or small_v2")
     config = dict(dataset_version=version, seed=seed, sample_rate=RATE, samples=samples,
@@ -225,6 +231,7 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
     waveform_channels = 18 if store_m9 else 14
     if randomized:
         config.update(acoustics={**v2.PROTOCOL, **(acoustics or {})}, store_m9=store_m9)
+        v2.validate_protocol(config["acoustics"])
         if samples < 2 * v2.FRAME or workers > 8:
             raise ValueError("V2 requires at least 40 ms and at most eight workers")
     estimate = sum(counts) * waveform_channels * samples * 4

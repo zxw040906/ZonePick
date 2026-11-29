@@ -5,6 +5,7 @@ from math import gcd
 from pathlib import Path
 import time
 
+import h5py
 import numpy as np
 import soundfile as sf
 from scipy.signal import oaconvolve, resample_poly
@@ -30,6 +31,29 @@ PROTOCOL = {
     "activity_frame_samples": FRAME,
     "activity_relative_db": -35,
 }
+
+
+def validate_protocol(protocol):
+    if protocol["id"] != PROTOCOL["id"] or protocol["activity_frame_samples"] != FRAME:
+        raise ValueError("The V2 protocol ID and activity frame size are fixed")
+    probabilities = np.asarray(protocol["speaker_probabilities"])
+    if (probabilities.shape != (4,) or not np.isfinite(probabilities).all()
+            or np.any(probabilities < 0) or not np.isclose(probabilities.sum(), 1)):
+        raise ValueError("Expected four normalized speaker probabilities")
+    half_width = np.asarray(protocol["mouth_half_width_m"])
+    scales = np.asarray(protocol["room_scales"])
+    if (half_width.shape != (3,) or not np.all((half_width >= 0) & (half_width <= [.2,.2,.2]))
+            or scales.ndim != 2 or scales.shape[1] != 3 or not len(scales)
+            or not np.all((scales >= .95) & (scales <= 1.2))
+            or not 0 <= protocol["mic_jitter_m"] <= .02):
+        raise ValueError("Cabin geometry parameters exceed supported bounds")
+    if not np.isfinite(protocol["activity_relative_db"]) or protocol["activity_relative_db"] >= 0:
+        raise ValueError("Activity threshold must be negative dB")
+    conditions = protocol["absorption_by_split"]
+    if (set(conditions) != set(SPLITS) or any(not values for values in conditions.values())
+            or any(not 0 <= value <= 1 for values in conditions.values() for value in values)
+            or sum(map(len, map(set, conditions.values()))) != len(set().union(*conditions.values()))):
+        raise ValueError("Expected valid, disjoint absorption conditions for each split")
 
 
 def noise_pools(index, seed, samples, dns):
@@ -101,11 +125,11 @@ def _render_noise(row, roots, duration, rng):
     return signal[:duration], channel, offset
 
 
-def _activity(signal):
+def _activity(signal, threshold=-35):
     padded = np.pad(signal, (0, (-len(signal)) % FRAME))
     powers = np.mean(padded.reshape(-1, FRAME) ** 2, axis=1)
     peak = powers.max()
-    return (powers >= peak * 10 ** (-35 / 10)) if peak else np.zeros(len(powers), dtype=bool)
+    return (powers >= peak * 10 ** (threshold / 10)) if peak else np.zeros(len(powers), dtype=bool)
 
 
 def _intervals(mask, length):
@@ -133,6 +157,7 @@ def event(split, number, config, roots, speakers, noises, speech):
     rng = np.random.default_rng(np.random.SeedSequence([config["seed"], SPLITS.index(split), number, 2]))
     protocol = config["acoustics"]
     length = config["samples"]
+    threshold = protocol["activity_relative_db"]
     geometry = sample_geometry(rng, protocol)
     size = int(rng.choice([1, 2, 3, 4], p=protocol["speaker_probabilities"]))
     zone_indices = rng.choice(4, size=size, replace=False)
@@ -170,7 +195,7 @@ def event(split, number, config, roots, speakers, noises, speech):
             clips.append(dict(start=start, end=end, segments=paths))
         sequences.append(signal)
         sources.append(dict(speaker=chosen, zone=zone, position=point, gain_db=gain_db,
-                            clips=clips, activity_intervals=_intervals(_activity(signal), length)))
+                            clips=clips, activity_intervals=_intervals(_activity(signal, threshold), length)))
     snr = protocol["snr_db"][int(rng.integers(len(protocol["snr_db"])))]
     noise_records = []
     if snr is not None:
@@ -207,8 +232,8 @@ def event(split, number, config, roots, speakers, noises, speech):
     mixture *= gain
     zones *= gain
     main = zones[:,0]
-    activity = np.stack([_activity(row) for row in main])
-    emission = np.stack([_activity(s) for s in sequences[:size]])
+    activity = np.stack([_activity(row, threshold) for row in main])
+    emission = np.stack([_activity(s, threshold) for s in sequences[:size]])
     speech_peak = float(np.max(np.abs(mixture)))
     additive = float(np.max(np.abs(mixture - (clean.sum(axis=0)+noise)*gain)))
     snr_actual = (10*np.log10(_power(main.sum(axis=0)) / _power(noise[0]*gain))) if noise_records else None
@@ -233,7 +258,6 @@ def event(split, number, config, roots, speakers, noises, speech):
 
 
 def write_shard(store, task, speech):
-    import h5py
     from collections import Counter
 
     _, split, start, end, config, roots, speakers, noises, _ = task
@@ -321,7 +345,7 @@ def aggregate(reports, tasks):
     fields = ("rir_ids", "identities", "locations", "noise_groups")
     splits = {split: {field: set() for field in fields} for split in SPLITS}
     for task in tasks:
-        with __import__("h5py").File(task[0]) as shard:
+        with h5py.File(task[0]) as shard:
             evidence = json.loads(shard.attrs["evidence"])
         for key, values in evidence.items():
             splits[task[1]][key].update(values)

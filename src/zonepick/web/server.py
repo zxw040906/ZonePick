@@ -355,6 +355,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 self._send_json(200, workbench.scene(*scene_args()))
             elif route == "audio":
                 self._audio(workbench.audio(*scene_args(), params["kind"], params["channel"]))
+            elif route == "diagnostic-audio":
+                self._audio(workbench.diagnostic_audio(params["id"], params["run"], params["name"]))
             elif route == "datasets":
                 self._send_json(200, workbench.datasets())
             elif route == "system":
