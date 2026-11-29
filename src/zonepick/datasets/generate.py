@@ -233,7 +233,7 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
 
 
 def create_run(config, stage, algorithms, *, statistics=None, environment=None, model=None,
-               checkpoint=None, steps=None, status="completed", tables=None, mic_counts=(8, 6, 4, 3, 2)):
+               checkpoint=None, steps=None, status="completed", tables=None, crosstalk=None, mic_counts=(8, 6, 4, 3, 2)):
     now = datetime.now().astimezone()
     run_id = f"{stage}-{now:%Y%m%dT%H%M%S}-{uuid4().hex[:8]}"
     output = Path("runs") / run_id / "publication"
@@ -247,7 +247,8 @@ def create_run(config, stage, algorithms, *, statistics=None, environment=None, 
         training_steps=steps, splits=config["counts"], status=status,
         development_validation=config["development_validation"],
     )
-    for name, value in (("config", config), ("metadata", metadata), ("statistics", statistics)):
+    for name, value in (("config", config), ("metadata", metadata), ("statistics", statistics),
+                        ("crosstalk_matrix", crosstalk)):
         if value is not None:
             dump(output / f"{name}.json", value)
     for name, rows in (tables or {}).items():

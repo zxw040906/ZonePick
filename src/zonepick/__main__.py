@@ -52,6 +52,22 @@ def main():
     generation.add_argument("--shard-size", type=int, default=20)
     generation.add_argument("--compression", choices=["lzf", "gzip"], default="lzf")
     generation.add_argument("--dry-run", action="store_true")
+    evaluation = commands.add_parser("evaluate", help="按固定四区参考批量测评")
+    evaluation.add_argument("dataset")
+    evaluation.add_argument("--split", choices=["train", "val", "test"], default="test")
+    evaluation.add_argument("--workers", type=int, default=1)
+    evaluation.add_argument("--mic-counts", type=int, nargs="+", choices=[8, 6, 4, 3, 2], default=[8, 6, 4, 3, 2])
+    evaluation.add_argument("--limit", type=int)
+    evaluation.add_argument("--checkpoint")
+    training = commands.add_parser("train", help="用开发数据验证四区神经网络训练")
+    training.add_argument("dataset")
+    training.add_argument("--steps", type=int, default=12)
+    training.add_argument("--mic-count", type=int, choices=[8, 6, 4, 3, 2], default=8)
+    training.add_argument("--batch-size", type=int, default=2)
+    training.add_argument("--workers", type=int, default=0)
+    training.add_argument("--device", default="cpu")
+    training.add_argument("--amp", action="store_true")
+    training.add_argument("--resume")
     commands.add_parser("geometry", help="导出暂定四区车厢和阵列几何")
     archive = commands.add_parser("experiment", help="校验并归档公开实验结果")
     operations = archive.add_subparsers(dest="operation", required=True)
@@ -75,6 +91,15 @@ def main():
     try:
         if args.command == "datasets":
             report = inspect_datasets(dataset_entries(args.datasets))
+        elif args.command == "train":
+            from zonepick.training.train import train
+            report = train(args.dataset, mic_count=args.mic_count, steps=args.steps,
+                           batch_size=args.batch_size, workers=args.workers, device=args.device,
+                           amp=args.amp, resume=args.resume)
+        elif args.command == "evaluate":
+            from zonepick.evaluation.benchmark import evaluate
+            report = evaluate(args.dataset, split=args.split, workers=args.workers,
+                              mic_counts=args.mic_counts, limit=args.limit, checkpoint=args.checkpoint)
         elif args.command == "generate":
             from zonepick.datasets.generate import generate
             report = generate(dataset_paths(args.datasets), args.index, args.output, args.version,
