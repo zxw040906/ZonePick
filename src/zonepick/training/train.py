@@ -33,7 +33,8 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
           seed=42, device="cpu", amp=False, resume=None, loss_name="l1", validation_batches=4, lr=0.001):
     if min(steps, batch_size, width, validation_batches) < 1 or workers < 0 or lr <= 0:
         raise ValueError("Expected positive training options")
-    if amp and not device.startswith("cuda"):
+    device = torch.device(device)
+    if amp and device.type != "cuda":
         raise ValueError("AMP is available for CUDA validation")
     if loss_name not in {"l1", "mse"}:
         raise ValueError("Unsupported reconstruction loss")
@@ -46,7 +47,7 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
-    if device.startswith("cuda"):
+    if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
     model = NeuralBaseline(**train_config).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
@@ -65,7 +66,7 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
         torch.set_rng_state(state["torch_rng"])
         np.random.set_state(state["numpy_rng"])
         random.setstate(state["python_rng"])
-        if device.startswith("cuda") and state["cuda_rng"] is not None:
+        if device.type == "cuda" and state["cuda_rng"] is not None:
             torch.cuda.set_rng_state(state["cuda_rng"], device)
     start_step = step
     run_key = f"baseline-{uuid4().hex}"
@@ -79,7 +80,7 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
                     scheduler=scheduler.state_dict(), scaler=scaler.state_dict(), step=step, epoch=epoch,
                     consumed=consumed, best=best, model_config=train_config, compatibility=compatibility,
                     torch_rng=torch.get_rng_state(), numpy_rng=np.random.get_state(), python_rng=random.getstate(),
-                    cuda_rng=torch.cuda.get_rng_state(device) if device.startswith("cuda") else None)
+                    cuda_rng=torch.cuda.get_rng_state(device) if device.type == "cuda" else None)
 
     started = perf_counter()
     with SummaryWriter(str(Path("runs") / run_key / "tensorboard")) as writer:
@@ -140,13 +141,13 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
                     evaluation_protocol="neural-training-validation-v1", reference=config["evaluation_protocol"],
                     train=compatibility, architecture=train_config, start_step=start_step,
                     validation_batches=validation_batches, workers=workers, requested_steps=steps)
-    environment = {"torch": torch.__version__, "device": device.replace(":", "-")}
-    if device.startswith("cuda"):
+    environment = {"torch": str(torch.__version__), "device": str(device).replace(":", "-")}
+    if device.type == "cuda":
         environment.update(cuda=torch.version.cuda, gpu=torch.cuda.get_device_name(device).replace(" ", "_"))
     stats = dict(start_step=start_step, end_step=step, elapsed_s=perf_counter() - started,
                  checkpoint_reloaded=True, best_val_loss=best, last_val_loss=value,
                  train_steps=steps, parameters=sum(parameter.numel() for parameter in model.parameters()),
-                 device_memory_peak_bytes=torch.cuda.max_memory_allocated(device) if device.startswith("cuda") else None)
+                 device_memory_peak_bytes=torch.cuda.max_memory_allocated(device) if device.type == "cuda" else None)
     if resume:
         stats["resume_checkpoint_id"] = f"{Path(resume).parent.name}.{Path(resume).name}"
         stats["resume_checkpoint_sha256"] = hashlib.sha256(Path(resume).read_bytes()).hexdigest()
