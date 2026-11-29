@@ -120,3 +120,15 @@ python -m zonepick serve --host 127.0.0.1 --port 8000
 ```
 
 网页服务的公开结果入口为 `/api/experiments`。验收结果与后续导出方法见 [实验档案](experiments/README.md)。
+
+### 高质量开发数据 V2
+
+在现有资源索引和 `zxw` 环境下可按版本生成，例如：
+
+```bash
+CUDA_VISIBLE_DEVICES="" PYTHONPATH=src OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  python -m zonepick generate --config configs/benchmark/pilot_v2.json \
+  --output data/scenes/pilot_v2
+```
+
+V2 接入官方 SpatialNet-small 的 8 MIC 固定四区适配，可用 `zonepick train --model spatialnet_small` 选用。模型在 CPU 上进行通路验证，当前无正式训练权重。等获得单卡使用权限后，使用明确分配给本项目的物理 GPU，进程侧映射为 `cuda:0`。 [架构与上游版本](docs/ARCHITECTURE.md) · [V2 数据协议](docs/DATASETS.md)

@@ -277,6 +277,7 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
             dump(output / "split_manifest.json", manifest)
             dump(config_path, config)
         tasks = []
+        pending = set()
         total = 0
         for split, count in zip(SPLITS, counts):
             directory = output / split
@@ -284,6 +285,7 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
             for start in range(0, count, shard_size):
                 path = directory / f"{start:06d}.h5"
                 if not path.exists():
+                    pending.add(path)
                     total += min(count, start + shard_size) - start
                 tasks.append((path, split, start, min(count, start + shard_size), config,
                               roots, speakers[split], noise[split], "data/rir/simulated"))
@@ -292,19 +294,22 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
         executor = ProcessPoolExecutor(max_workers=workers) if workers > 1 else nullcontext()
         with executor as pool:
             reports = []
-            written = completed = 0
+            written = completed = new_completed = 0
             last_notice = started
             for task, report in zip(tasks, pool.map(_shard, tasks) if pool else map(_shard, tasks)):
                 reports.append(report)
                 completed += report["scenes"]
+                if task[0] in pending:
+                    new_completed += report["scenes"]
                 written += task[0].stat().st_size
                 now = perf_counter()
                 if randomized and (now - last_notice >= 10 or completed == sum(counts)):
                     import sys
-                    speed = completed / (now - started)
-                    eta = (sum(counts)-completed)/speed
+                    speed = new_completed / (now - started)
+                    eta = (sum(counts)-completed)/speed if speed else None
                     print(f"{version} {completed}/{sum(counts)} {speed:.2f} scenes/s "
-                          f"{written / 1e9:.2f} GB ETA {eta:.0f}s", file=sys.stderr, flush=True)
+                          f"{written / 1e9:.2f} GB ETA {round(eta) if eta is not None else 'unknown'}s",
+                          file=sys.stderr, flush=True)
                     last_notice = now
         elapsed = perf_counter() - started
         participants = [set(group) for group in speakers.values()] + [set().union(*reserved.values())]
