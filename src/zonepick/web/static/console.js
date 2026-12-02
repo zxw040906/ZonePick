@@ -30,7 +30,7 @@ function progress(job) {
                [['metric','指标'],['value','实测 / 进度']]);
 }
 
-export async function trainingConsole(container) {
+export async function trainingConsole(container, onSaved) {
   const settings = await api('training-settings');
   if (!settings.datasets.length) {
     container.innerHTML = note('缺少可用的训练和验证分片。');
@@ -141,12 +141,16 @@ export async function trainingConsole(container) {
   async function saveDialog(job) {
     const dialog=el('#save-dialog');
     const baseline=await post('training-save-preview',{id:job.run_id,options:[]});
+    const series=baseline.series;
     dialog.innerHTML=`<form id="save-form"><h2>保存正式实验</h2>
       <label>标题 <input name="title" required maxlength="100" value="${esc(job.run_id)}"></label>
       <label>实验目的 <textarea name="purpose"></textarea></label>
       <label>算法类别 <select name="category">${options(['neural','neural/spatialnet','comparisons','benchmark','ablation','efficiency'],job.kind==='evaluate'?'comparisons':job.config.model_name==='spatialnet_small'?'neural/spatialnet':'neural')}</select></label>
       <label>备注 <textarea name="note"></textarea></label>
+      <label>档案范围 <select name="visibility">${options([['research','正式科研'],['development','开发验证']],series?.visibility||'research')}</select></label>
       ${baseline.available.audio!=null?'<label>试听场景 <input name="scene" value="val-000000"></label>':''}
+      ${series?.parent_experiment?`<label><input type="checkbox" name="join_series" checked> 将 Stage ${series.stage} 加入 ${esc(series.id)} · ${esc(series.parent_experiment)}</label>`:''}
+      ${series?.parent_run&&!series.parent_experiment?'<p>上一阶段待归档，可先保存上一阶段再追加此阶段。</p>':''}
       <p>始终保存实际指标、训练配置及代码和数据版本。</p>
       <div class="grid train-fields">${Object.entries(baseline.available).map(([key,bytes])=>`<label><input type="checkbox" name="artifact" value="${key}" ${key==='best'?'checked':''}> ${attachments[key]} · ${bytes==null?'生成后确定':units(bytes)}</label>`).join('')}</div>
       <p id="save-size"></p><p id="save-message" role="status"></p>
@@ -166,10 +170,12 @@ export async function trainingConsole(container) {
       try {
         const fields=Object.fromEntries(new FormData(entry));
         delete fields.artifact;
+        fields.join_series=entry.elements.join_series?.checked ?? false;
         const saved=await post('training-save',{id:job.run_id,...fields,options:chosen()});
         dialog.close();
         message('#job-message',`已保存 ${saved.experiment_id}`);
         await refresh();
+        await onSaved?.();
       }catch(error){$('#save-message',dialog).textContent=error.message;}
       finally{button.disabled=false;}
     };
@@ -257,7 +263,9 @@ export function storageConsole(container) {
     const bytes=v=>`${Number(v).toLocaleString()} B`;
     el('#inventory-results').innerHTML=table(Object.entries(data.areas).map(([area,bytes])=>({area,bytes})),[['area','类别'],['bytes','分配占用',bytes]])+
       table(data.runs,[['run_id','运行'],['state','状态',v=>labels[v]],['dataset','数据集'],['model','模型'],['date','日期'],['bytes','占用',bytes],['saved','归档']])+
-      `<details><summary>历史检查点与引用</summary>${table(data.checkpoints,[['id','检查点'],['bytes','大小',bytes],['protected','受保护',x=>x?'是':'否'],['source','来源']])}
+      `<details><summary>全部可重建试听缓存 · ${data.cache.candidates.length} 个文件 · ${bytes(data.cache.bytes)}</summary>
+      ${table(data.cache.candidates,[['name','文件'],['reason','用途与引用'],['bytes','预计释放',bytes]])}</details>
+      <details><summary>历史检查点与引用</summary>${table(data.checkpoints,[['id','检查点'],['bytes','大小',bytes],['protected','受保护',x=>x?'是':'否'],['references','引用方',x=>x.join('、')||'无'],['reclaimable_bytes','预计释放',bytes]])}
        ${data.checkpoints.filter(x=>x.eligible).map(x=>`<label><input class="check-clean" type="checkbox" value="${esc(x.id)}"> ${esc(x.id)} · ${bytes(x.bytes)}</label>`).join('')}
        <button id="checkpoint-clean">清理勾选的无引用权重…</button></details>
        <details><summary>内容相同的图表与音频（只读）</summary>${data.duplicates.map(group=>table(group,[['name','文件'],['bytes','大小',bytes],['source','来源'],['rebuildable','可从指标重绘',v=>v?'是':'—']])).join('')||'暂无'}</details>`;

@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from zonepick.experiments import INDEX, export_run, invalidate, seal_run
+from zonepick.experiments import INDEX, LEGACY_INDEX, export_run, invalidate, read_archive, seal_run
 
 
 class ExperimentTests(unittest.TestCase):
@@ -50,6 +50,18 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["status"], "invalidated")
         self.assertTrue((directory / "repetitions/first/summary.csv").is_file())
+
+    def test_development_visibility_keeps_identifiers_and_legacy_index(self):
+        (self.archive / "INDEX.csv").write_text(",".join(LEGACY_INDEX) + "\n")
+        old = self.publish(self.bundle("legacy"))
+        new = export_run(self.bundle("dev"), self.archive, "benchmark", "dev", self.note,
+                         visibility="development")
+        self.assertEqual(old.name.split("_")[0], "EXP-0001")
+        self.assertEqual(new.name.split("_")[0], "EXP-0002")
+        self.assertEqual([row["visibility"] for row in read_archive(self.archive)], ["research", "development"])
+        export_run(self.bundle("second-dev"), self.archive, "benchmark", "dev", self.note,
+                   "EXP-0002")
+        self.assertEqual(read_archive(self.archive, "EXP-0002")["experiment"]["visibility"], "development")
 
     def test_rejects_modified_files_private_config_and_mixed_protocols(self):
         first = self.bundle("first")

@@ -361,6 +361,9 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 self._audio(workbench.diagnostic_audio(params["id"], params["run"], params["name"]))
             elif route == "training-settings":
                 self._send_json(200, workbench.jobs.settings())
+            elif route == "training-series":
+                from zonepick.workbench.series import training_series
+                self._send_json(200, training_series(workbench.jobs))
             elif route == "training-runs":
                 self._send_json(200, workbench.jobs.list())
             elif route == "training-log":

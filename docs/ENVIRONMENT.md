@@ -196,3 +196,9 @@ PYTHONPATH=src python -m zonepick train-config settings.json
 ```
 
 旧 `python -m zonepick train` 入口仍可直接运行。可用 `--lr`、`--lr-decay`、`--seed`、`--epochs`、`--keep-recent` 和 `--keep-every`。单进程 CUDA CLI 与网页共享设备互斥和 UUID 核对。SpatialNet 在完整 epoch 后调整学习率，CNN 保留按更新步衰减的行为。
+
+### B12 查看与保存连续训练
+
+打开「模型训练」，在「连续训练系列」选择 `2026-12-02_SpatialNet-small_8MIC_PilotV2`。展开 Stage 01（0–100 步）和 Stage 02（100–400 步），核对累计指标、父检查点、最佳与最新权重。历史选择器随「训练用途」在科研训练和开发测试之间切换。400 步当前仍待处理。在「本地运行」选中它，使用「验证场景试听」「运行 CPU 评测」或「载入续训配置」。载入续训配置后会从 latest 读取累计步数，实际启动仍由用户操作。
+
+要归档 400 步，打开「保存正式实验」，核对对话框中将阶段加入 EXP-0016 的选项，再选择保留最佳、最新或两份权重并保存。归档为 EXP-0016 下的新阶段。已保存的 100 步运行有独立的配置和记录。

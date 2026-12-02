@@ -55,24 +55,50 @@ class Results:
     def checkpoint_dir(self, run_id):
         return local_child(self.wb.project / "checkpoints", run_id)
 
-    def references(self):
-        refs = set()
+    def reference_details(self):
+        refs = {}
+
+        def add(identifier, source):
+            if identifier:
+                refs.setdefault(identifier, set()).add(source)
+
+        def publication(meta, stats, source):
+            add((meta.get("checkpoint") or {}).get("id"), source)
+            for key in ("resume_checkpoint_id", "best_checkpoint_id", "latest_checkpoint_id"):
+                add(stats.get(key), source)
+
         if (self.wb.archive / "INDEX.csv").is_file():
             for entry in read_archive(self.wb.archive):
                 for run in read_archive(self.wb.archive, entry["experiment_id"])["runs"]:
                     meta = run["metadata"]
-                    stats = run.get("statistics.json") or {}
-                    for ident in ((meta.get("checkpoint") or {}).get("id"), stats.get("resume_checkpoint_id"),
-                                  stats.get("best_checkpoint_id"), stats.get("latest_checkpoint_id")):
-                        if ident:
-                            refs.add(ident)
+                    publication(meta, run.get("statistics.json") or {},
+                                f'{entry["experiment_id"]}/{meta["run_id"]}')
         for job in self.jobs.list():
             if job["status"] != "discarded":
-                if job["config"].get("resume"):
-                    refs.add(job["config"]["resume"])
+                add(job["config"].get("resume"), job["run_id"])
                 if job.get("source_run"):
-                    refs.add(job["source_run"] + ".best.pt")
+                    add(job["source_run"] + ".best.pt", job["run_id"])
+        # 旧 CLI 运行也可能保存权重引用。只读直接运行目录下的正式导出包。
+        for path in self.jobs.root.glob("*/publication/metadata.json"):
+            if path.resolve() != path.absolute():
+                continue
+            stats = path.with_name("statistics.json")
+            publication(read(path), read(stats) if stats.is_file() and not stats.is_symlink() else {},
+                        path.parents[1].name)
         return refs
+
+    def series_stage(self, run_id):
+        from zonepick.workbench.series import training_series
+
+        for series in training_series(self.jobs, history=False):
+            for index, stage in enumerate(series["stages"]):
+                if stage["run_id"] == run_id:
+                    parent = series["stages"][index - 1] if stage["continuous"] else None
+                    return {"id": series["id"], "stage": stage["number"],
+                            "parent_experiment": parent["experiment_id"] if parent else None,
+                            "parent_run": parent["run_id"] if parent else None,
+                            "visibility": series["visibility"]}
+        return None
 
     def preview(self, run_id, options):
         if not isinstance(options, list) or any(option not in OPTIONAL for option in options):
@@ -106,9 +132,14 @@ class Results:
             if metadata.get("checkpoint"):
                 retained["evaluation_checkpoint"] = self.jobs.checkpoint(metadata["checkpoint"]["id"]).stat().st_size
         return dict(parts=retained, total_known_bytes=sum(value or 0 for value in retained.values()),
-                    available=available)
+                    available=available, series=self.series_stage(run_id) if job["kind"] == "train" else None)
 
-    def save(self, run_id, *, title, purpose="", note="", category, options, scene="val-000000"):
+    def save(self, run_id, *, title, purpose="", note="", category, options, scene="val-000000",
+             join_series=False, visibility=None):
+        if visibility not in (None, "research", "development"):
+            raise ValueError("无效的档案范围")
+        if type(join_series) is not bool:
+            raise ValueError("无效的训练系列选择")
         if category not in CATEGORIES or (self.wb.archive / category).resolve() != (self.wb.archive / category).absolute():
             raise ValueError("无效的正式实验分类")
         if not isinstance(scene, str) or not re.fullmatch(r"val-[0-9]{6,}", scene):
@@ -122,11 +153,21 @@ class Results:
             job = read(directory / "job.json")
             if job["status"] == "archived":
                 return dict(experiment_id=job["experiment_id"])
-            self.preview(run_id, options)
+            preview = self.preview(run_id, options)
             cfg = job["config"]
             dataset_slug = re.sub(r"[^a-z0-9]+", "-", cfg["dataset"].lower()).strip("-")[:40]
             model_slug = cfg["model_name"].replace("_", "-")
             slug = f'{job["date"][:10]}-{model_slug}-{cfg["mic_count"]}mic-{dataset_slug}-{run_id[-8:]}'
+            series = preview["series"]
+            experiment_id = None
+            if join_series:
+                if not series or not series["parent_experiment"]:
+                    raise ValueError("请先归档连续训练的上一阶段")
+                experiment_id = series["parent_experiment"]
+                existing = read_archive(self.wb.archive, experiment_id)
+                if existing["experiment"]["status"] == "invalidated":
+                    raise ValueError("上一阶段的正式实验已失效")
+                category, slug, visibility = (existing["experiment"][key] for key in ("category", "name", "visibility"))
             stable = f"archived-{run_id}"
             artifacts = local_child(self.wb.project / "checkpoints", stable)
             attachments = local_child(self.jobs.root, f"artifacts-{run_id}")
@@ -140,6 +181,9 @@ class Results:
                         shutil.copyfile(path, staged / path.name)
                 meta = read(staged / "metadata.json")
                 stats = read(staged / "statistics.json")
+                if series:
+                    stats.update(training_series_id=series["id"], training_series_stage=series["stage"],
+                                 ending_checkpoint_sha256=stats.get("latest_checkpoint_sha256"))
                 if job["kind"] == "train":
                     meta["checkpoint"] = None
                     for key in ("best_checkpoint_id", "latest_checkpoint_id", "latest_checkpoint_sha256"):
@@ -195,8 +239,10 @@ class Results:
                 review = Path(tmp) / "review.md"
                 review.write_text(f"# {title.strip()}\n\n## 实验目的\n\n{purpose}\n\n## 备注\n\n{note}\n",
                                   encoding="utf-8")
-                output = export_run(staged, self.wb.archive, category, slug, review, figures="figures" in options)
-            job.update(status="archived", experiment_id=output.name.split("_", 1)[0], saved=options)
+                output = export_run(staged, self.wb.archive, category, slug, review,
+                                    experiment_id=experiment_id, figures="figures" in options, visibility=visibility,
+                                    stage_review=series is not None)
+            job.update(status="archived", experiment_id=output.name.split("_", 1)[0], saved=options, archive_note=note)
             dump(directory / "job.json", job)
             return dict(experiment_id=job["experiment_id"])
 
@@ -238,9 +284,10 @@ class Results:
             job = self.jobs.get(run_id)
             if job["status"] not in ("pending", "failed"):
                 raise ValueError("只能丢弃已结束的未归档运行")
-            refs = self.references()
+            refs = self.reference_details()
             checks = self.checkpoint_dir(run_id)
-            if any(ident.startswith(run_id + ".") for ident in refs):
+            if any(ident.startswith(run_id + ".") and owners - {run_id}
+                   for ident, owners in refs.items()):
                 raise ValueError("运行仍被续训、评测或正式档案引用")
             directory = self.jobs.directory(run_id)
             targets = [local_child(directory, name) for name in ("tensorboard", "publication", "training_history.csv",
@@ -262,7 +309,7 @@ class Results:
     def historical_checkpoints(self, expected=None):
         with lock(self.jobs.root / ".jobs.lock"):
             managed = {job["run_id"]: job["status"] for job in self.jobs.list()}
-            ref = self.references()
+            ref = self.reference_details()
             active = "running" in managed.values()
             for progress, _ in files(self.jobs.root):
                 if progress.name == "progress.json":
@@ -281,10 +328,13 @@ class Results:
                              or managed.get(run_id) not in (None, "discarded"))
                 # 保守保护整个被旧归档或续训引用的目录，包含检查点内部旧 best 路径。
                 protected |= any(check.startswith(run_id + ".") for check in ref)
+                sources = sorted({source for key, owners in ref.items() if key.startswith(run_id + ".")
+                                  for source in owners})
                 eligible = not (active or protected) and info.st_nlink == 1
                 rows.append(dict(id=ident, bytes=info.st_blocks * 512, stamp=str(info.st_mtime_ns),
                                  inode=str(info.st_ino), protected=protected, eligible=eligible,
-                                 source="历史权重，删除后须重新训练"))
+                                 source="历史权重，删除后须重新训练", references=sources,
+                                 reclaimable_bytes=info.st_blocks * 512 if eligible else 0))
             rows.sort(key=lambda row: row["id"])
             if expected is None:
                 return rows
@@ -346,5 +396,6 @@ class Results:
                                                                   rebuildable=path.parent.name == "figures" and
                                                                   any((path.parent.parent / filename).is_file() for filename in
                                                                       ("summary.csv", "training_history.csv"))))
-        return dict(areas=areas, runs=runs, checkpoints=self.historical_checkpoints(),
+        cache = self.cleanup(days=0)
+        return dict(areas=areas, runs=runs, checkpoints=self.historical_checkpoints(), cache=cache,
                     duplicates=[group for group in duplicates.values() if len(group) > 1])

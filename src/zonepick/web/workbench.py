@@ -111,7 +111,7 @@ class Workbench:
             raise FileNotFoundError("场景分片不存在")
         return config, file, number % size
 
-    def checkpoints(self, dataset=None, mic=None, algorithm=None):
+    def checkpoints(self, dataset=None, mic=None, algorithm=None, *, include_id=None):
         root = self.project / "checkpoints"
         output = {}
         entries = read_archive(self.archive) if (self.archive / "INDEX.csv").is_file() else []
@@ -120,35 +120,42 @@ class Workbench:
                 continue
             for run in read_archive(self.archive, exp["experiment_id"])["runs"]:
                 meta = run["metadata"]
-                check = meta.get("checkpoint")
+                stats = run.get("statistics.json") or {}
                 model = meta.get("model", {}).get("name", "neural_baseline_v0")
-                if (algorithm and model != algorithm) or meta.get("training_steps") == 0:
+                if ((algorithm and model != algorithm) or meta.get("training_steps") == 0
+                        or (dataset and meta["dataset_version"] != dataset)
+                        or (mic is not None and meta["mic_counts"] != [mic])):
                     continue
-                if not check or dataset and meta["dataset_version"] != dataset:
-                    continue
-                if mic is not None and meta["mic_counts"] != [mic]:
-                    continue
-                directory, separator, filename = check["id"].partition(".")
-                if not separator:
-                    continue
-                path = child(root, directory, filename)
-                output[check["id"]] = dict(check, exists=path.is_file(), run_id=meta["run_id"],
-                                           step=meta.get("training_steps"), date=meta["date"])
+                latest = dict(id=stats.get("latest_checkpoint_id"), sha256=stats.get("latest_checkpoint_sha256"))
+                for check, role in ((meta.get("checkpoint"), "best"), (latest, "latest")):
+                    if not check or not check["id"] or not check["sha256"]:
+                        continue
+                    if exp["visibility"] == "development" and check["id"] != include_id:
+                        continue
+                    directory, separator, filename = check["id"].partition(".")
+                    if not separator:
+                        continue
+                    path = child(root, directory, filename)
+                    output[check["id"]] = dict(check, exists=path.is_file(), run_id=meta["run_id"],
+                                               step=meta.get("training_steps"), date=meta["date"], role=role)
         for job in self.jobs.list():
             cfg = job["config"]
             result = job.get("result") or {}
-            identifier = result.get("best_checkpoint_id")
-            if (job["kind"] != "train" or job["status"] not in ("pending", "archived") or not identifier
+            if (job["kind"] != "train" or job["status"] not in ("pending", "archived")
                     or dataset and cfg["dataset"] != dataset or mic and cfg["mic_count"] != mic
                     or algorithm and cfg["model_name"] != algorithm):
                 continue
-            try:
-                path = self.jobs.checkpoint(identifier)
-            except (OSError, ValueError):
-                continue
-            output[identifier] = dict(id=identifier, sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
-                                      exists=True, run_id=job["run_id"], step=result.get("end_step"),
-                                      date=job["date"], status=job["status"])
+            for role in ("latest", "best"):
+                identifier = result.get(f"{role}_checkpoint_id")
+                if not identifier:
+                    continue
+                try:
+                    path = self.jobs.checkpoint(identifier)
+                except (OSError, ValueError):
+                    continue
+                output[identifier] = dict(id=identifier, sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                                          exists=True, run_id=job["run_id"], step=result.get("end_step"),
+                                          date=job["date"], status=job["status"], role=role)
         return list(output.values())
 
     @lru_cache(maxsize=4)
@@ -176,7 +183,7 @@ class Workbench:
         if algorithm not in (*CLASSICAL, *NEURAL):
             raise ValueError("算法不可用")
         config, file, row = self._scene(dataset, split, scene)
-        checks = self.checkpoints(dataset, mic, algorithm) if algorithm in NEURAL else []
+        checks = self.checkpoints(dataset, mic, algorithm, include_id=checkpoint) if algorithm in NEURAL else []
         chosen = next((check for check in checks if check["id"] == checkpoint and check["exists"]), None)
         if checkpoint and not chosen:
             raise ValueError("检查点与数据集或 MIC 布局不匹配")
@@ -259,7 +266,7 @@ class Workbench:
             elif kind == "reference" and channel in ZONE_ORDER:
                 signal = store["reference"][row, ZONE_ORDER.index(channel)]
             elif kind == "estimate" and channel in ZONE_ORDER:
-                chosen = next((c for c in self.checkpoints(dataset, mic, algorithm) if c["id"] == checkpoint), None) if checkpoint else None
+                chosen = next((c for c in self.checkpoints(dataset, mic, algorithm, include_id=checkpoint) if c["id"] == checkpoint), None) if checkpoint else None
                 if algorithm not in (*CLASSICAL, *NEURAL) or (checkpoint and not chosen):
                     raise FileNotFoundError("输出不存在")
                 path = self._estimate_path(config, scene, mic, algorithm, chosen, file)
@@ -305,6 +312,9 @@ class Workbench:
         for run in result["runs"]:
             directory = child(root, "repetitions", run["metadata"]["run_id"])
             run["config"] = read_json(directory / "config.json")
+            review = directory / "stage_review.md"
+            if review.is_file() and not review.is_symlink():
+                run["stage_review"] = review.read_text(encoding="utf-8")
             run["files"] = [item.name for item in sorted(directory.iterdir())
                             if item.is_file() and item.suffix in {".csv", ".json"}]
             run["diagnostic_listening"] = (

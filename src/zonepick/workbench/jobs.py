@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -219,7 +220,9 @@ class Jobs:
                     direct_command=shlex.join([*env, "python", "-m", "zonepick", *TrainingConfig(**cli_config).argv()]),
                     samples=samples, train_scenes=scene_count, dataset_bytes=info.get("quality", {}).get("bytes"),
                     steps_per_epoch=per_epoch, planned_steps=steps, initial_step=resumed,
-                    budget_seconds=config.time_budget, timezone=TIMEZONE)
+                    budget_seconds=config.time_budget, timezone=TIMEZONE,
+                    resume_sha256=hashlib.sha256(resume_path.read_bytes()).hexdigest()
+                    if resume_path and check_resume else None)
 
     def _historical_resumes(self, existing):
         from zonepick.experiments import read_archive
@@ -227,7 +230,7 @@ class Jobs:
             return []
         resumes = []
         for entry in read_archive(self.archive):
-            if entry["status"] == "invalidated" or not entry["evaluation_protocol"].startswith("neural-training"):
+            if entry["visibility"] == "development" or entry["status"] == "invalidated" or not entry["evaluation_protocol"].startswith("neural-training"):
                 continue
             for run in read_archive(self.archive, entry["experiment_id"])["runs"]:
                 meta = run["metadata"]

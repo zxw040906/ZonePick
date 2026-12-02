@@ -33,3 +33,9 @@ python -m zonepick experiment invalidate EXP-0001 runs/<run-id>/invalidation.md
 图表由归档指标生成。汇总表使用 `algorithm, mic_count, snr_db, condition, si_sdr_db, si_sdri_db, rtf, parameters, macs` 中适用的列，逐区表使用 `zone` 及对应指标，训练历史用 `step, split, loss` 或 `train_loss, val_loss`。串扰 JSON 用公开条件名索引，每个条件填写 `metric` 和按 FL、FR、RL、RR 排列的四行四列 `values`。使用 `python -m zonepick experiment figures <归档的运行目录>` 重绘 PNG 和 SVG。
 
 原始数据、音频、权重、TensorBoard 事件、RIR、私有配置和凭据均留在本地。GitHub 同步范围仅含受审阅的公开档案、代码和文档。
+
+## 档案范围与连续训练
+
+实验索引的 `visibility` 字段区分正式科研档案（`research`）与[开发验证](DEVELOPMENT.md)（`development`）。工作台首次打开实验页时展示正式科研档案。旧开发实验仍可按原编号打开及下载指标。历史编号继续占用原编号序列。
+
+续训以真实累计步数与父检查点 SHA-256 建立阶段关系。训练系列在本地运行完成后即可预览。保存时可将续训阶段追加到上一已归档阶段的实验编号，每阶段仍有独立的 `run_id`、配置、指标、选存权重与阶段说明。若上一阶段尚待归档，先保存上一阶段再确认追加。

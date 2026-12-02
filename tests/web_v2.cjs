@@ -76,6 +76,9 @@ async function main() {
       await page.selectOption('#algorithm',algorithm);
       await page.locator('#run-inference').waitFor();
       if(algorithm==='neural_baseline_v0') {
+        const development=await (await page.request.get(base+'/api/v2/experiment?id=EXP-0005')).json();
+        const checkpoint=development.runs.findLast(run=>run.metadata.training_steps===16).metadata.checkpoint.id;
+        await page.goto(base+`/scene?dataset=pilot_v1&split=test&scene=test-000000&mic=8&algorithm=neural_baseline_v0&checkpoint=${encodeURIComponent(checkpoint)}`);
         await page.waitForFunction(()=>document.querySelector('#checkpoint')?.options.length>1);
         const ids=await page.locator('#checkpoint option').evaluateAll(options=>options.slice(1).map(option=>option.value));
         await page.selectOption('#checkpoint',ids.at(-1));

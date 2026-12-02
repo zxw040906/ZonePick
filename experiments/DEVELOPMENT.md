@@ -1,0 +1,16 @@
+# 开发验证记录
+
+以下编号保留在 [实验索引](INDEX.csv) 中，档案范围为 `development`。工作台「实验评测」切换到「开发验证」即可查看原始配置、指标与失败记录。每个编号仍对应原档案，验证用途的结果单独展示。
+
+| 编号 | 关键配置与结果 |
+| --- | --- |
+| [EXP-0002](benchmark/EXP-0002_smoke-quality/README.md) | Smoke V1，80/10/10 场景、16 kHz、6 秒、四人、物理 M0。实际写入 100 场景、537,781,968 B，4 worker 用时 17.80 秒。说话人、录音路径和噪声录音跨集合交集均为零。续跑未重写场景。 |
+| [EXP-0003](benchmark/EXP-0003_pilot-quality/README.md) | Pilot V1，800/100/100 场景，暂定四阶鞋盒。中/英/混合 387/413/200，跨集合身份及录音交集为零。实测 5,377,706,046 B，8 worker 用时 113.05 秒。Smoke 嵌套于 Pilot。 |
+| [EXP-0005](neural/EXP-0005_pilot-neural-training/README.md) | Pilot V1 8 MIC，5,860 参数四区 CNN，AdamW/L1。两次在首个优化步前失败，原因是 CUDA 峰值采集早于分配器初始化。修复后用 AMP 运行 12 步并恢复至 16 步，验证 L1 从 0.12569 降至 0.10781，重载探针逐值一致。两进程 CPU/Gloo 完成 2 步，验证 L1 0.16483，最终参数逐值一致。 |
+| [EXP-0006](neural/EXP-0006_pilot-neural-inference/README.md) | 使用上述 16 步权重，Pilot V1 验证前 8 个场景，8 MIC 公共 M0。四算法 128 个区域评分行，失败 0。CNN SI-SDR −25.43 dB、SI-SDRi −15.90 dB。保留短训练的负向证据。 |
+| [EXP-0007](benchmark/EXP-0007_smoke_v2-quality/README.md) | Smoke V2，100 场景、559,974,198 B，生成用时 24.62 秒。逐场景公开阵列、口部位置和活动标签。全量回读及续跑校验通过，续跑新写 0。与 Pilot V2 共用开发资源和事件序列。 |
+| [EXP-0010](comparisons/EXP-0010_pilot_v1-evaluation/README.md) | Pilot V1 验证前 12 事件，公共 M0，8/2 MIC。Identity/DAS/MVDR 的平均 SI-SDR 在 8 MIC 为 −10.47/−16.07/−19.14 dB，在 2 MIC 为 −14.57/−19.07/−17.49 dB。V1 与 V2 事件内容不同，保留为描述性对照。 |
+| [EXP-0013](neural/spatialnet/EXP-0013_spatialnet-cpu-contract/README.md) | 8 MIC SpatialNet-small，NBSS 固定版本，随机模型用真实 2048 点片段检查四区输出、损失、梯度、STFT 和重载。1,589,688 参数，往返最大误差 5.22e−8，重载差为零。独立一次 CPU 优化步只验证接口。 |
+| [EXP-0015](neural/spatialnet/EXP-0015_spatialnet-gpu-smoke/README.md) | Pilot V2 8 MIC，4 秒裁剪、BF16、batch 2。首次因无噪声 SNR 空值退出，修复后完成 8 步，原始导出亦曾因本地路径字段被拒。固定 8 个验证场景 SI-SDR −30.00 → −15.76 dB，SI-SDRi −21.68 → −7.44 dB。独立 30 步单样本诊断中，活跃区 SI-SDR −25.43 → +10.08 dB，最后两路仍有极性反转。 |
+
+已精简的派生图表可用各运行保留的 CSV/JSON 重新生成。原始运行、参考协议、数据划分、检查点校验和有效负向结果仍可追溯。

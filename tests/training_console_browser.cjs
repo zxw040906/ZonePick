@@ -92,6 +92,10 @@ async function stop(service) {
     assert.deepEqual(await (await page.request.get(url+'/api/experiments')).json(),[]);
     await page.locator('#job-logs summary').click();
     await waitText('#job-log','val_loss=');
+    await page.locator('#save-job').click();
+    await waitText('#save-size','当前选择');
+    await page.locator('#confirm-save').click();
+    await waitText('#job-detail','已归档');
     await page.locator('#resume-job').click();
     assert((await page.locator('select[name=resume]').inputValue()).endsWith('.latest.pt'));
     await page.locator('input[name=steps]').fill('2');
@@ -103,10 +107,13 @@ async function stop(service) {
     const resumed=await page.locator('#job-select').inputValue();
     await page.locator('#save-job').click();
     await page.locator('#save-form input[name=title]').fill('浏览器 CPU 归档');
+    assert(await page.locator('input[name=join_series]').isChecked());
     await waitText('#save-size','当前选择');
     await page.locator('#confirm-save').click();
     await waitText('#job-detail','已归档');
     assert.equal((await (await page.request.get(url+'/api/experiments')).json()).length,1);
+    const archive=await (await page.request.get(url+'/api/v2/experiment?id=EXP-0001')).json();
+    assert.equal(archive.runs.length,2);
     await page.getByRole('link',{name:'验证场景试听'}).click();
     await page.locator('#run-inference').click();
     await page.locator('audio#estimate-FL').waitFor({state:'attached'});

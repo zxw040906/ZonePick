@@ -14,6 +14,7 @@ import pytest
 
 from zonepick.training.config import TrainingConfig, add_train_arguments
 from zonepick.workbench import jobs
+from zonepick.workbench.series import training_series
 from zonepick.web.workbench import Workbench
 from zonepick.experiments import read_archive
 
@@ -138,14 +139,35 @@ def test_detached_cpu_stop_resume_and_idempotent_archive(tmp_path):
     assert resumed["status"] == "pending", manager.log(next_id)["text"]
     assert resumed["result"]["start_step"] == stopped["result"]["end_step"]
     params = dict(title="CPU 控制台回归", purpose="检查归档", category="neural", options=["best", "latest"])
-    save = wb.results.save(next_id, **params)
-    assert wb.results.save(next_id, **params) == save
-    assert len(read_archive(wb.archive)) == 1
-    metadata = read_archive(wb.archive, save["experiment_id"])["runs"][0]["metadata"]
-    checkpoint = manager.checkpoint(metadata["checkpoint"]["id"])
-    assert hashlib.sha256(checkpoint.read_bytes()).hexdigest() == metadata["checkpoint"]["sha256"]
+    group, = training_series(manager)
+    assert group["visibility"] == "development"
+    assert [stage["run_id"] for stage in group["stages"]] == [run_id, next_id]
+    assert group["step"] == resumed["result"]["end_step"]
+    assert group["stages"][1]["parent_sha256"] == group["stages"][0]["latest"]["sha256"]
+    boundary = [(row["step"], row["split"]) for row in group["history"]]
+    assert len(boundary) == len(set(boundary))
+    assert wb.results.preview(next_id, [])["series"]["parent_experiment"] is None
+    with pytest.raises(ValueError, match="上一阶段"):
+        wb.results.save(next_id, **params, join_series=True)
     with pytest.raises(ValueError, match="仍被"):
         wb.results.discard(run_id, confirm=True)
+    first = wb.results.save(run_id, **params)
+    original = read_archive(wb.archive, first["experiment_id"])["runs"][0]
+    assert wb.results.preview(next_id, [])["series"]["parent_experiment"] == first["experiment_id"]
+    save = wb.results.save(next_id, **params, join_series=True, note="续训阶段确认")
+    assert save == first and wb.results.save(next_id, **params, join_series=True) == save
+    assert len(read_archive(wb.archive)) == 1
+    runs = wb.experiment(save["experiment_id"])["runs"]
+    assert all(runs[0][key] == value for key, value in original.items())
+    assert runs[1]["statistics.json"]["training_series_stage"] == 2
+    assert "续训阶段确认" in runs[1]["stage_review"]
+    archived_only = Workbench(tmp_path, tmp_path / "unmounted-runs", lambda: {})
+    restored, = training_series(archived_only.jobs)
+    assert [stage["run_id"] for stage in restored["stages"]] == [run_id, next_id]
+    assert restored["history"] == group["history"]
+    metadata = runs[1]["metadata"]
+    checkpoint = manager.checkpoint(metadata["checkpoint"]["id"])
+    assert hashlib.sha256(checkpoint.read_bytes()).hexdigest() == metadata["checkpoint"]["sha256"]
     assert all(not item["eligible"] for item in wb.results.historical_checkpoints() if item["id"].startswith("archived-"))
     evaluation = manager.evaluate(next_id, 1)["run_id"]
     wait_for(lambda: manager.get(evaluation)["status"] in ("pending", "failed"))

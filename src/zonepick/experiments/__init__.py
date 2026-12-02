@@ -18,10 +18,11 @@ CATEGORIES = {
     "hybrid", "neural", "neural/spatialnet", "comparisons", "ablation", "generalization", "efficiency",
 }
 STATES = {"planned", "running", "completed", "failed", "invalidated"}
-INDEX = (
+LEGACY_INDEX = (
     "experiment_id", "date", "category", "name", "algorithm", "mic_counts",
     "dataset_version", "code_commit", "evaluation_protocol", "status", "result_path",
 )
+INDEX = (*LEGACY_INDEX, "visibility")
 TABLES = {
     "summary.csv", "per_zone_metrics.csv", "per_scene_metrics.csv", "training_history.csv",
 }
@@ -222,9 +223,9 @@ def _atomic_write(path, payload):
 def _index(root):
     with (root / "INDEX.csv").open(encoding="utf-8", newline="") as stream:
         reader = csv.DictReader(stream)
-        if tuple(reader.fieldnames or ()) != INDEX:
+        if tuple(reader.fieldnames or ()) not in (LEGACY_INDEX, INDEX):
             raise ValueError("Invalid experiment index header")
-        return {row["experiment_id"]: row for row in reader}
+        return {row["experiment_id"]: {"visibility": "research", **row} for row in reader}
 
 
 def _write_index(root, rows):
@@ -246,14 +247,18 @@ def _review_note(path):
     return data
 
 
-def export_run(source, root, category, slug, note=None, experiment_id=None, *, figures=False):
+def export_run(source, root, category, slug, note=None, experiment_id=None, *, figures=False, visibility=None, stage_review=False):
     """归档一条不可覆盖的运行记录。指定已有实验编号可添加复跑。"""
+    if visibility not in (None, "research", "development"):
+        raise ValueError("Unknown experiment visibility")
     if category not in CATEGORIES:
         raise ValueError("Unknown experiment category")
     if not re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)*", slug):
         raise ValueError("Expected a lowercase experiment slug")
     source, root = Path(source), Path(root)
     meta, results = _bundle(source)
+    if stage_review:
+        results["stage_review.md"] = _review_note(Path(note))
     run_id = meta["run_id"]
     with (root / ".archive.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -289,6 +294,8 @@ def export_run(source, root, category, slug, note=None, experiment_id=None, *, f
         if key in archives and directory != archives[key]:
             raise ValueError("Category and slug must match the existing experiment")
         existing = rows.get(key)
+        if existing and visibility and visibility != existing["visibility"]:
+            raise ValueError("Existing experiment visibility cannot change during export")
         if (directory / "INVALIDATED.md").exists() or (existing and existing["status"] == "invalidated"):
             raise ValueError("Invalidated experiments are immutable")
         before = []
@@ -324,7 +331,7 @@ def export_run(source, root, category, slug, note=None, experiment_id=None, *, f
             dataset_version=first["dataset_version"], code_commit=first["code_commit"],
             evaluation_protocol=first["evaluation_protocol"],
             status="completed" if any(item["status"] == "completed" for item in records.values()) else "failed",
-            result_path=relative.as_posix(),
+            result_path=relative.as_posix(), visibility=(existing or {}).get("visibility", visibility or "research"),
         )
         _write_index(root, rows)
     return directory
