@@ -112,3 +112,68 @@ conda run -n pytorch python -B -m pip check
 双进程 Gloo 与 NCCL 入口均使用 `python -m torch.distributed.run --standalone --nproc-per-node=2 --module zonepick train <dataset> --device <cpu|cuda> --steps 2`。训练用 DistributedSampler，验证集按样本切分并归并损失，主进程独立保存检查点及 TensorBoard。DDP 检查点可用于推理，续训验证使用单进程检查点。
 
 Web V2.0 由 Python 服务直接加载本地 ES Modules。VS Code Remote-SSH 用户选择 `zxw` 解释器并运行仓库的 `main.py`，将 Web 8000 和 TensorBoard 6006 转发至本机。远程无图形会话时自动打开浏览器保持关闭。浏览器回归脚本 `tests/web_v2.cjs` 使用带 Chromium 的 Playwright 环境，截图写入 Git 忽略的 `runs/web-v2-acceptance/screenshots/`。
+
+## B10-B 手动启动 SpatialNet-small
+
+在项目根目录激活 `zxw`，再在同一终端配置单卡和日志目录。GPU 0 的 PCI 地址须为 `00000000:81:00.0`。以下命令将 CUDA 限定到核对过的设备 UUID。每次开跑前用 `check_b10_gpu` 复查，仅当显存接近空闲基线且利用率为 0 时继续。
+
+```bash
+conda activate zxw
+export CUDA_DEVICE_ORDER=PCI_BUS_ID
+export CUDA_VISIBLE_DEVICES=GPU-7f040569-721e-9aa7-4212-bac3dbad1823
+export PYTHONPATH=src OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+export B10_LOG_DIR="runs/b10b-manual-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$B10_LOG_DIR"
+check_b10_gpu() {
+    local inventory
+    inventory=$(nvidia-smi -i "$CUDA_VISIBLE_DEVICES" \
+        --query-gpu=index,pci.bus_id,memory.used,utilization.gpu --format=csv,noheader,nounits) || return
+    printf '%s\n' "$inventory"
+    [[ "$inventory" =~ ^0,\ 00000000:81:00.0,\ ([0-9]+),\ 0$ ]] && (( BASH_REMATCH[1] <= 10 ))
+}
+b10_launch() {
+    local session=$1 dataset=$2
+    shift 2
+    check_b10_gpu && screen -dmS "$session" -L -Logfile "$B10_LOG_DIR/$session.log" \
+        "$(command -v python)" -u -m zonepick train "data/scenes/$dataset" \
+        --model spatialnet_small --mic-count 8 --device cuda:0 --amp --batch-size 2 \
+        --workers 4 --crop-seconds 4 --validation-interval 100 "$@"
+}
+```
+
+启动独立 Pilot（100 步，固定验证集为全部 100 个 Pilot 验证场景）。用 `tail -F "$B10_LOG_DIR/zonepick-b10-pilot.log"` 查看输出。确认 Pilot 正常结束并检查固定验证集的 SI-SDRi、四区增益和空区功率，再启动 Small。
+
+```bash
+b10_launch zonepick-b10-pilot pilot_v2 \
+    --steps 100 --validation-samples 100 --validate-initial --time-budget 300
+```
+
+Small 从种子 42 的新初始化开始。下列两段时间预算合计 6,500 秒，给启动和收尾留出余量。若沿用已开始的两小时 GPU 窗口，将 Small 的 `--time-budget` 下调至窗口剩余时间减去收尾余量。
+
+```bash
+b10_launch zonepick-b10-small small_v2 \
+    --steps 1000 --validation-samples 128 --validate-initial --time-budget 6200
+tail -F "$B10_LOG_DIR/zonepick-b10-small.log"
+```
+
+日志首行给出训练 run ID。各 run 的 CSV 和 TensorBoard 事件保存在 `runs/<run_id>/`，每 100 个累计更新步以及结束时刷新 `checkpoints/<run_id>/latest.pt`，并按最低固定验证 Loss 更新 best。可用 `screen -r zonepick-b10-small` 接入，按 Ctrl+A 再按 D 脱离。用 `cat runs/<run_id>/progress.json` 核对该 run 的 PID 和进度后，对训练 PID 发 `kill -TERM <PID>`，等待验证和检查点写完。另一个终端运行 `python main.py` 可查看 Web 和 TensorBoard。
+
+`--steps` 始终表示本次新增更新步。例如 Small 已完成 400 步时，以下命令最多新增 600 步，验证配置保持为 128 个场景。按实际剩余授权时间填写 `REMAINING_SECONDS`。
+
+```bash
+b10_launch zonepick-b10-resume small_v2 \
+    --steps 600 --validation-samples 128 --time-budget "$REMAINING_SECONDS" \
+    --resume checkpoints/<small_run_id>/latest.pt
+```
+
+训练结束后，从日志读取 `best_checkpoint` 和发布目录 `run`。先在 CPU 用完整场景对同一批 Small 验证事件比较 Identity、DAS、MVDR 与模型，再按已有归档机制发布训练和评测。以下用 128 个完整验证场景，评测入口选取验证划分的前 128 个事件。感知指标依赖本机 `pystoi` 和 `pesq`，安装满足时可加 `--perceptual`。
+
+```bash
+CUDA_VISIBLE_DEVICES='' python -m zonepick evaluate data/scenes/small_v2 \
+    --split val --limit 128 --mic-counts 8 --workers 4 --checkpoint "$BEST_CHECKPOINT"
+
+python -m zonepick experiment export "$TRAIN_PUBLICATION" \
+    --category neural/spatialnet --slug spatialnet-small-v2-training --figures
+```
+
+将上面的变量设为实际日志路径。Pilot 训练用独立实验编号和 `spatialnet-pilot-v2-training`。评测也可单独用 `comparisons` 分类导出。训练归档后，Scene Explorer 选 Small V2、val、8 MIC、SpatialNet-small 和最佳检查点。在同一场景对照混合、四区参考与四区估计。现有 Web PCM 渲染统一增益为 0.25。

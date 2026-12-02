@@ -1,0 +1,16 @@
+{
+  "train_steps": 30,
+  "elapsed_s": 5.524511385010555,
+  "device_memory_peak_bytes": 4643785728,
+  "sample_shape": [
+    1,
+    8,
+    64000
+  ],
+  "output_shape": [
+    1,
+    4,
+    64000
+  ],
+  "source_worktree_modified": true
+}

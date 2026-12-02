@@ -1,0 +1,18 @@
+{
+  "start_step": 0,
+  "end_step": 8,
+  "elapsed_s": 35.58205082803033,
+  "checkpoint_reloaded": true,
+  "best_val_loss": 15.78150987625122,
+  "last_val_loss": 15.78150987625122,
+  "train_steps": 8,
+  "world_size": 1,
+  "ddp_parameters_identical": false,
+  "parameters": 1589688,
+  "stop_reason": "steps",
+  "device_memory_peak_bytes": 9194818048,
+  "latest_checkpoint_sha256": "a7c866e99a9bf17f9cdf5d64be9c2b0d670b03383c7fd9971d3f88e4cc20cfab",
+  "best_checkpoint_id": "baseline-00d2ed639b28426aaaabd994adfe9a50.best-8.pt",
+  "latest_checkpoint_id": "baseline-00d2ed639b28426aaaabd994adfe9a50.latest.pt",
+  "source_worktree_modified": true
+}

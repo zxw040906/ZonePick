@@ -66,7 +66,11 @@ def main():
     evaluation.add_argument("--native-m9", action="store_true")
     training = commands.add_parser("train", help="用开发数据验证四区神经网络训练")
     training.add_argument("dataset")
-    training.add_argument("--steps", type=int, default=12)
+    training.add_argument("--steps", type=int, default=12, help="本次新增的优化器更新步数（续训同样适用）")
+    training.add_argument("--validation-interval", type=int, help="按累计更新步验证（SpatialNet 默认 100）")
+    training.add_argument("--validation-samples", type=int, help="固定分层验证场景数")
+    training.add_argument("--validate-initial", action="store_true", help="更新前记录固定验证指标")
+    training.add_argument("--time-budget", type=float, help="训练时间预算（秒），到期后安全保存")
     training.add_argument("--mic-count", type=int, choices=[8, 6, 4, 3, 2], default=8)
     training.add_argument("--batch-size", type=int, default=2)
     training.add_argument("--workers", type=int, default=0)
@@ -102,7 +106,9 @@ def main():
             from zonepick.training.train import train
             report = train(args.dataset, mic_count=args.mic_count, steps=args.steps,
                            batch_size=args.batch_size, workers=args.workers, device=args.device,
-                           amp=args.amp, resume=args.resume, model_name=args.model, crop_seconds=args.crop_seconds)
+                           amp=args.amp, resume=args.resume, model_name=args.model, crop_seconds=args.crop_seconds,
+                           validation_interval=args.validation_interval, validation_samples=args.validation_samples,
+                           time_budget=args.time_budget, validate_initial=args.validate_initial)
             if report is None:
                 return
         elif args.command == "evaluate":

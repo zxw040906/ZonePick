@@ -1,5 +1,6 @@
 """可序列化的 HDF5 数据集。每次读取时由当前进程独立打开文件。"""
 from bisect import bisect_right
+from collections import defaultdict, deque
 import json
 from pathlib import Path
 
@@ -59,3 +60,31 @@ class FourZoneDataset(Dataset):
                 activity = store["activity"][local, :, start_frame:stop_frame]
                 return mixture, reference, activity
         return mixture, reference
+
+    def validation_indices(self, count):
+        """按人数、语种、目标 SNR 和占用区分层，从各组轮流选取场景。"""
+        groups = defaultdict(deque)
+        for offset, path in zip(self.offsets, self.files):
+            with h5py.File(path) as store:
+                for local, raw in enumerate(store["metadata"]):
+                    meta = json.loads(raw)
+                    snr = meta.get("target_snr_db")
+                    key = (len(meta.get("sources", [])), str(meta.get("language", "")),
+                           round(snr / 5) if snr is not None else float("inf"),
+                           tuple(meta.get("occupied", [])))
+                    groups[key].append(offset + local)
+        rng = np.random.default_rng(self.seed)
+        for group in groups.values():
+            shuffled = rng.permutation(list(group))
+            group.clear()
+            group.extend(shuffled.tolist())
+        pending_order = [groups[key] for key in sorted(groups)]
+        rng.shuffle(pending_order)
+        pending = deque(pending_order)
+        selected = []
+        while len(selected) < count:
+            group = pending.popleft()
+            selected.append(group.popleft())
+            if group:
+                pending.append(group)
+        return selected

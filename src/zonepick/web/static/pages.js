@@ -152,7 +152,7 @@ export async function training(view) {
   const entry=newest(list).find(e=>e.evaluation_protocol.startsWith('neural-training'));
   const detail=await archive(entry?.experiment_id);
   const completed=detail?.runs.filter(r=>r.history?.length)||[];
-  const selected=completed.findLast(r=>r.metadata.environment.device?.startsWith('cuda'))||completed.at(-1);
+  const selected=completed.findLast(r=>r.metadata.checkpoint && r.metadata.environment.device?.startsWith('cuda'))||completed.at(-1);
   view.innerHTML=hero('模型训练','Training','只读监控 ZonePick 训练进度、检查点与历史损失。')+
   `<div id="live-training" class="grid"></div><div class="panel toolbar"><label>历史运行 <select id="training-run">${options(detail?.runs.map(r=>[r.metadata.run_id,r.metadata.run_id])||[],selected?.metadata.run_id)}</select></label><button id="training-refresh">刷新状态</button></div><div id="training-content"></div>`;
   const select=$('#training-run',view);
@@ -162,21 +162,25 @@ export async function training(view) {
     const meta=run.metadata, stats=run['statistics.json']||{}, history=run.history||[];
     const rows=detail.runs.filter(r=>r.metadata.checkpoint).map(r=>({id:r.metadata.checkpoint.id,step:r.metadata.training_steps,val:r['statistics.json']?.last_val_loss,date:r.metadata.date}));
     target.innerHTML=`<div class="grid training-top">${card('folder','运行与状态',meta.run_id,meta.status)}${card('db','数据版本与布局',meta.dataset_version,`${meta.mic_counts.join('/')} MIC`)}${card('cpu','模型与设备',meta.model?.name||'—',meta.environment.gpu||meta.environment.device)}</div>
-    <div class="grid two">${panel('chart','训练 / 验证损失','Train / Val Loss',chart(history,{x:'step',y:'loss',group:'split',label:'Optimizer Step',unit:'L1 Loss'}))}
+    <div class="grid two">${panel('chart','训练 / 验证损失','Train / Val Loss',chart(history,{x:'step',y:'loss',group:'split',label:'Optimizer Step',unit:'Loss'}))}
     ${panel('target','训练记录','Run Summary',table([
       {metric:'实际优化步',value:stats.train_steps ?? meta.training_steps},{metric:'验证损失',value:num(stats.last_val_loss,5)},
       {metric:'GPU 峰值显存',value:units(stats.device_memory_peak_bytes)},{metric:'参数量',value:stats.parameters},
       {metric:'耗时',value:stats.elapsed_s==null?'—':`${num(stats.elapsed_s)} s`},{metric:'失败原因',value:stats.failure}
     ],[['metric','记录'],['value','值']]))}</div>
     <div class="grid two">${panel('folder','历史检查点','Checkpoints',table(rows,[['id','检查点 ID'],['step','Step'],['val','Val Loss',v=>num(v,5)],['date','日期']]))}
-    ${panel('layers','TensorBoard 与试听','Monitoring',`<p>当前历史训练未保存逐阶段试听音频。</p><p><a data-nav href="${esc(uri('/scene',{dataset:meta.dataset_version,split:'val',mic:meta.mic_counts[0],algorithm:'neural_baseline_v0',checkpoint:meta.checkpoint?.id||''}))}">在验证集试听本地检查点 →</a></p><details><summary>启动 TensorBoard 与 SSH 转发</summary><pre>tensorboard --logdir runs --host 127.0.0.1 --port 6006
+    ${panel('layers','TensorBoard 与试听','Monitoring',`<p>当前历史训练未保存逐阶段试听音频。</p><p><a data-nav href="${esc(uri('/scene',{dataset:meta.dataset_version,split:'val',mic:meta.mic_counts[0],algorithm:meta.model?.name||'neural_baseline_v0',checkpoint:meta.checkpoint?.id||''}))}">在验证集试听本地检查点 →</a></p><details><summary>启动 TensorBoard 与 SSH 转发</summary><pre>tensorboard --logdir runs --host 127.0.0.1 --port 6006
 在 VS Code Remote-SSH 的“端口”标签转发 6006，再访问本地 http://127.0.0.1:6006</pre></details>`)}</div>`;
   }
   async function refresh() {
     const block=$('#live-training',view);
     try {
       const {training: active}=await api('system');
-      block.innerHTML=panel('target','训练进度','Training Progress',active?`<p>${esc(active.run_id)} · Step ${active.step} / ${active.target_step}</p><progress max="${active.target_step}" value="${active.step}"></progress><small>Epoch ${active.epoch} · Loss ${num(active.loss,5)} · ${num(active.speed)} step/s · ETA ${num(active.eta,1)} s</small>`:note('当前未检测到 ZonePick 活动训练。下方为历史运行。'));
+      block.innerHTML=panel('target','训练进度','Training Progress',active?`<p>${esc(active.run_id)} · Step ${active.step} / ${active.target_step}</p><progress max="${active.target_step}" value="${active.step}"></progress><p>${esc(active.model)} · ${esc(active.dataset)} · GPU ${esc(active.gpu_uuid || active.device)} · ${esc(active.precision)}</p>
+      <small>Epoch ${active.epoch} · ${num(active.speed)} step/s · ETA ${num(active.eta,1)} s</small>
+      <p>Train Loss ${num(active.loss,5)} · Val Loss ${num(active.validation_loss,5)} · Val SI-SDR ${num(active.val_si_sdr_db)} dB · SI-SDRi ${num(active.val_si_sdri_db)} dB · 空区功率 ${num(active.val_empty_power,6)}</p>
+      <p>LR ${num(active.lr,6)} · 梯度范数 ${num(active.gradient_norm)} · 峰值显存 ${units(active.device_memory_peak_bytes)} · ${num(active.step_seconds,3)} s/step</p>
+      <small>最佳检查点 ${esc(active.best_checkpoint)}</small>`:note('当前未检测到 ZonePick 活动训练。下方为历史运行。'));
     }catch(error){block.innerHTML=note(error.message,true);}
   }
   select.onchange=render;render();$('#training-refresh',view).onclick=refresh;

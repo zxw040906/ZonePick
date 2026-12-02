@@ -348,3 +348,12 @@ M9 与 M8 位于中轴，可观测到同一排左右镜像点的距离和传播�
 
 - 将源码及验收脚本的英文说明性注释和文档字符串改为中文。重点说明说话人分组、正式资源预留、比例取整、录音级防泄漏，以及 DAS/MVDR、参考麦时延补偿和 SpatialNet 的张量布局。保留第三方许可证、代码标识符和工具指令。
 - 本次只调整注释及文档字符串，保留工作区中此前的可读性整理。CPU 回归 73/73 通过。
+
+### 2026-12-02｜B10-B SpatialNet-small 单卡冒烟和训练启动交接
+
+- 起点为干净的 `6c972774a5656d33df45b29b357be7e6e109705d`，GitHub main 复查同 SHA。复核 NBSS `cc42fc8ad2e6642c09b8f4169a85b4766dc22b7e` 适配、物理 M0 监督与固定四区损失。实际核验 Pilot 的 40/5/5 分片含 800/100/100 个场景，Small 的 400/50/50 分片含 8000/1000/1000 个场景。两个版本均按实际清单校验 `f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774`，共享开发划分。Small 的 128 个固定验证样本覆盖 1–4 人、中文/英文/混合、六档 SNR 和无噪声条件。
+- NVIDIA Skill Finder 的 CLI 目录查询超时，改用 NVIDIA 公共 JSON 目录核对，未发现需要本任务补装的专用技能。Context7 核对了 PyTorch BF16 autocast 和 GradScaler 接口。Planning with Files、Hindsight Coding Agent、Anti Defensive Writing、Shuorenhua 未在当前可用技能中找到。沿用既有审计和实验索引。
+- 训练新增累计更新步验证与原子 latest 检查点、最低固定验证 Loss 的 best 检查点、配置化稳定分层验证、时间预算与 SIGTERM/SIGINT 安全停止。保留逐步检查点标识、完整恢复状态和 CNN 原学习率行为。SpatialNet 每完成一个 epoch 才衰减。复用既有 Web 训练面板、CSV 与 TensorBoard。历史场景试听链接按归档模型名生成。
+- EXP-0015 包含一次空 SNR 分层失败、一次 8 步 GPU Smoke、一次 30 步单样本诊断。Smoke 的更新及检查点重载通过，首次公开包因本地路径字段被拒，原始证据留在本地，按公开检查点 ID 修正后封存。Smoke 只使用 `81:00.0` 的 RTX 3090，CUDA 可见设备为 1，BF16、batch 2，分配峰值 8.56 GiB，耗时 35.58 秒。固定 8 个验证场景 SI-SDR −30.00 → −15.76 dB，SI-SDRi −21.68 → −7.44 dB，空区功率 0.004054 → 0.008756。单样本诊断活跃区 SI-SDR −25.43 → +10.08 dB，空区功率 0.005386 → 0.001203，终点 FL/RR 投影增益仍为负。详见 [EXP-0015](../experiments/neural/spatialnet/EXP-0015_spatialnet-gpu-smoke/README.md)。
+- 用户随后选择自行启动下一阶段。Pilot 100 步和 Small 1000 步均尚未启动。训练、恢复、评测及试听的启动方式见 [ENVIRONMENT.md](ENVIRONMENT.md#b10-b-手动启动-spatialnet-small)。本轮 GPU 任务已退出。
+- 完整回归 75/75，20.70 秒。当前终端代理会拦截测试中的本地 HTTP 请求，配置 loopback 直连后全量通过。另用归档的 best-8 在 CPU 经 Scene Explorer 通路渲染 Pilot `val-000000`，验证 M0、四区参考和四区估计共 9 路 16 kHz PCM，统一增益 0.25。产物留在本地。

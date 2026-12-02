@@ -1,10 +1,13 @@
 """在指定步数内训练固定四区基线，并支持从检查点续跑。"""
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+import csv
 import hashlib
 import os
 from pathlib import Path
 import random
+import signal
 import subprocess
+from threading import current_thread, main_thread
 from time import perf_counter
 from uuid import uuid4
 
@@ -37,9 +40,61 @@ def load_model(checkpoint, device="cpu"):
     return model.to(device).eval(), state
 
 
+@contextmanager
+def _stop_request(enabled):
+    requested = False
+
+    def request(_signal, _frame):
+        nonlocal requested
+        requested = True
+
+    previous = {}
+    try:
+        if enabled:
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                previous[signum] = signal.signal(signum, request)
+        yield lambda: requested
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def _save_checkpoint(state, path):
+    temporary = path.with_suffix(".pt.tmp")
+    try:
+        torch.save(state, temporary)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _zone_metrics(estimate, target, baseline):
+    """按裁剪窗内的目标能量判定活跃区，返回区域级指标供验证汇总。"""
+    centered = target - target.mean(dim=-1, keepdim=True)
+    power = centered.square().mean(dim=-1)
+    active = power > 1e-10
+
+    def score(output):
+        output = output - output.mean(dim=-1, keepdim=True)
+        gain = (output * centered).mean(dim=-1) / power.clamp_min(1e-10)
+        projected = gain[..., None] * centered
+        ratio = (projected.square().mean(dim=-1) + 1e-10) / (
+            (output - projected).square().mean(dim=-1) + 1e-10)
+        return 10 * ratio.log10(), gain
+
+    scores, gain = score(estimate)
+    reference_scores, _ = score(baseline)
+    metrics = {"si_sdr_db": scores[active], "si_sdri_db": (scores - reference_scores)[active],
+               "empty_power": estimate.square().mean(dim=-1)[~active]}
+    for index, zone in enumerate(("FL", "FR", "RL", "RR")):
+        metrics[f"gain_{zone}"] = gain[:, index][active[:, index]]
+    return {name: (values.sum().item(), values.numel()) for name, values in metrics.items()}
+
+
 def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
           seed=42, device="cpu", amp=False, resume=None, loss_name="l1", validation_batches=4, lr=0.001,
-          model_name="neural_baseline_v0", crop_seconds=None):
+          model_name="neural_baseline_v0", crop_seconds=None, validation_interval=None,
+          validation_samples=None, time_budget=None, validate_initial=False):
     world = int(os.environ.get("WORLD_SIZE", "1"))
     device = torch.device(device)
     if model_name == "spatialnet_small" and (world > 1 or (device.type == "cuda" and
@@ -51,25 +106,35 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
             torch.cuda.set_device(device)
         dist.init_process_group("nccl" if device.type == "cuda" else "gloo")
     try:
-        return _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
-                      amp, resume, loss_name, validation_batches, lr, model_name, crop_seconds)
+        with _stop_request(world == 1 and current_thread() is main_thread()) as stop_requested:
+            return _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
+                          amp, resume, loss_name, validation_batches, lr, model_name, crop_seconds,
+                          validation_interval, validation_samples, time_budget, validate_initial,
+                          stop_requested, perf_counter())
     finally:
         if dist.is_initialized():
             dist.destroy_process_group()
 
 
 def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
-           amp, resume, loss_name, validation_batches, lr, model_name, crop_seconds):
+           amp, resume, loss_name, validation_batches, lr, model_name, crop_seconds,
+           validation_interval, validation_samples, time_budget, validate_initial, stop_requested, started):
     world = dist.get_world_size() if dist.is_initialized() else 1
     rank = dist.get_rank() if dist.is_initialized() else 0
     if world > 1 and resume:
         raise ValueError("DDP checkpoint resume is not yet supported")
     if min(steps, batch_size, width, validation_batches) < 1 or workers < 0 or lr <= 0:
         raise ValueError("Expected positive training options")
+    if any(value is not None and (not np.isfinite(value) or value <= 0)
+           for value in (validation_interval, validation_samples, time_budget)):
+        raise ValueError("Expected positive validation options and time budget")
+    if world > 1 and time_budget is not None:
+        raise ValueError("Time budget is supported for single-process training")
     if amp and device.type != "cuda":
         raise ValueError("AMP is available for CUDA validation")
     spatial = model_name == "spatialnet_small"
     if spatial:
+        validation_interval = 100 if validation_interval is None else validation_interval
         loss_name = "zone_si_sdr"
         crop_seconds = 4 if crop_seconds is None else crop_seconds
     if loss_name not in {"l1", "mse", "zone_si_sdr"}:
@@ -97,6 +162,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     bf16 = spatial and amp and torch.cuda.is_bf16_supported()
     scaler = torch.amp.GradScaler("cuda", enabled=amp and not bf16)
     step, epoch, consumed, best = 0, 0, 0, float("inf")
+    best_checkpoint = None
     if resume:
         _, state = load_model(resume)
         if state["compatibility"] != compatibility or state["model_config"] != train_config:
@@ -106,6 +172,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
         scheduler.load_state_dict(state["scheduler"])
         scaler.load_state_dict(state["scaler"])
         step, epoch, consumed, best = (state[key] for key in ("step", "epoch", "consumed", "best"))
+        best_checkpoint = state.get("best_checkpoint")
         torch.set_rng_state(state["torch_rng"])
         np.random.set_state(state["numpy_rng"])
         random.setstate(state["python_rng"])
@@ -117,9 +184,14 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     if rank == 0:
         checkpoint_dir.mkdir(parents=True)
     history = []
-    validation_indices = range(min(len(val_set), validation_batches * batch_size))
+    validation_count = min(len(val_set), validation_samples or validation_batches * batch_size)
+    validation_indices = (val_set.validation_indices(validation_count) if validation_samples is not None
+                          else list(range(validation_count)))
+    if resume and state.get("validation_indices", validation_indices) != validation_indices:
+        raise ValueError("Checkpoint and current validation samples differ")
     validation = DataLoader(val_set, batch_size=batch_size, num_workers=workers,
-                            sampler=list(validation_indices)[rank::world])
+                            sampler=validation_indices[rank::world],
+                            generator=torch.Generator().manual_seed(seed))
     training_sampler = DistributedSampler(train_set, num_replicas=world, rank=rank, seed=seed) if world > 1 else None
 
     def totals(value, count):
@@ -132,16 +204,115 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     def state_dict():
         return dict(model=model.state_dict(), optimizer=optimizer.state_dict(),
                     scheduler=scheduler.state_dict(), scaler=scaler.state_dict(), step=step, epoch=epoch,
-                    consumed=consumed, best=best, model_config=train_config, compatibility=compatibility,
+                    consumed=consumed, best=best, best_checkpoint=best_checkpoint,
+                    validation_indices=validation_indices, model_config=train_config, compatibility=compatibility,
                     torch_rng=torch.get_rng_state(), numpy_rng=np.random.get_state(), python_rng=random.getstate(),
                     cuda_rng=torch.cuda.get_rng_state(device) if device.type == "cuda" else None)
 
-    started = perf_counter()
+    precision = "bf16" if bf16 else "fp16" if amp else "fp32"
+    deadline = started + time_budget if time_budget is not None else float("inf")
+
+    def stop_reason():
+        if stop_requested():
+            return "signal"
+        if perf_counter() >= deadline:
+            return "time_budget"
+        return None
+
     progress = Progress(run_key, dataset=config["dataset_version"], device=device, mic_count=mic_count,
                         initial=start_step, total=start_step + steps) if rank == 0 else None
-    logging = SummaryWriter(str(Path("runs") / run_key / "tensorboard")) if rank == 0 else nullcontext()
-    with logging as writer:
-        while step < start_step + steps:
+    run_dir = Path("runs") / run_key
+    logging = SummaryWriter(str(run_dir / "tensorboard")) if rank == 0 else nullcontext()
+    csv_log = (run_dir / "training_history.csv").open("w", newline="") if rank == 0 else nullcontext()
+    latest = checkpoint_dir / "latest.pt"
+    parameters = sum(parameter.numel() for parameter in model.parameters())
+    gpu_uuid = str(torch.cuda.get_device_properties(device).uuid) if device.type == "cuda" else None
+    if progress:
+        details = dict(model=model_name, precision=precision, batch_size=batch_size, parameters=parameters,
+                       gpu_uuid=gpu_uuid,
+                       log=str(run_dir / "training_history.csv"), checkpoint=str(latest), epoch=epoch)
+        progress.update(force=True, **details)
+        print(f"{run_key} {details}", flush=True)
+
+    fields = ("step", "split", "loss", "si_sdr_db", "si_sdri_db", "empty_power",
+              "gain_FL", "gain_FR", "gain_RL", "gain_RR", "lr", "gradient_norm",
+              "step_seconds", "device_memory_peak_bytes")
+    with logging as writer, csv_log as stream:
+        csv_writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n") if stream else None
+        if csv_writer:
+            csv_writer.writeheader()
+        last_flush = perf_counter()
+
+        def log(split, value, **metrics):
+            if writer:
+                writer.add_scalar(f"loss/{split}", value, step)
+                for name, metric in metrics.items():
+                    if metric is not None:
+                        writer.add_scalar(f"{split}/{name}", metric, step)
+                row = dict.fromkeys(fields)
+                row.update(step=step, split=split, loss=value, **metrics)
+                history.append(row)
+                csv_writer.writerow(row)
+
+        def flush():
+            nonlocal last_flush
+            if writer:
+                stream.flush()
+                writer.flush()
+                last_flush = perf_counter()
+
+        def validate(*, save):
+            # 验证使用 FP32 和独立加载器随机数，不改变随后训练的随机序列。
+            model.eval()
+            total, examples = 0.0, 0
+            measures = {}
+            try:
+                with torch.inference_mode():
+                    for mixture, target in validation:
+                        mixture, target = mixture.to(device), target.to(device)
+                        prediction = model(mixture)
+                        loss = _loss(prediction, target, loss_name)
+                        total += loss.item() * len(mixture)
+                        examples += len(mixture)
+                        if spatial:
+                            for name, (amount, count) in _zone_metrics(prediction, target, mixture[:, :1]).items():
+                                previous_amount, previous_count = measures.get(name, (0., 0))
+                                measures[name] = previous_amount + amount, previous_count + count
+            finally:
+                network.train()
+            total, examples = totals(total, examples)
+            value = total / examples
+            if not np.isfinite(value):
+                raise RuntimeError("Nonfinite validation loss")
+            metrics = {name: amount / count if count else None
+                       for name, (amount, count) in measures.items()}
+            if writer:
+                log("val", value, **metrics)
+                if save:
+                    save_validation(value)
+                progress.update(force=True, validation_loss=value,
+                                **{f"val_{key}": metric for key, metric in metrics.items()})
+                print(f"{run_key} step={step} val_loss={value:.5f} {metrics}", flush=True)
+                flush()
+            return value
+
+        def save_validation(value):
+            nonlocal best, best_checkpoint
+            if value < best:
+                best = value
+                path = checkpoint_dir / f"best-{step}.pt"
+                best_checkpoint = str(path)
+                _save_checkpoint(state_dict(), path)
+            _save_checkpoint(state_dict(), latest)
+            # 保留已有工具使用的按步检查点标识，并与 latest 共用文件内容。
+            os.link(latest, checkpoint_dir / f"step-{step}.pt")
+            progress.update(best_val_loss=best, latest_checkpoint=latest.name, best_checkpoint=best_checkpoint,
+                            step=step, epoch=epoch)
+
+        if validate_initial and not stop_reason():
+            validate(save=False)
+        validated_step = None
+        while step < start_step + steps and not stop_reason():
             network.train()
             train_set.epoch = epoch
             generator = torch.Generator().manual_seed(seed + epoch)
@@ -152,11 +323,15 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                 order = torch.randperm(len(train_set), generator=generator).tolist()
             loader = DataLoader(train_set, batch_size=batch_size, sampler=order[consumed:],
                                 num_workers=workers, generator=generator)
+            previous_update = perf_counter()
             for mixture, target in loader:
+                if stop_reason():
+                    break
                 optimizer.zero_grad(set_to_none=True)
                 mixture, target = mixture.to(device), target.to(device)
                 with torch.autocast("cuda", enabled=amp, dtype=torch.bfloat16 if bf16 else torch.float16):
-                    loss = _loss(network(mixture), target, loss_name)
+                    prediction = network(mixture)
+                loss = _loss(prediction, target, loss_name)
                 if not torch.isfinite(loss):
                     raise RuntimeError("Nonfinite training loss")
                 scaler.scale(loss).backward()
@@ -168,43 +343,37 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                     scheduler.step()
                 step += 1
                 consumed += len(mixture)
+                epoch_complete = consumed == len(order)
+                if epoch_complete:
+                    epoch, consumed = epoch + 1, 0
+                    if spatial:
+                        scheduler.step()
                 total, examples = totals(loss.item() * len(mixture), len(mixture))
                 if writer:
-                    writer.add_scalar("loss/train", total / examples, step)
-                    history.append(dict(step=step, split="train", loss=total / examples))
-                    writer.add_scalar("train/lr", scheduler.get_last_lr()[0], step)
-                    writer.add_scalar("train/gradient_norm", gradient_norm.item(), step)
-                    progress.update(step=step, epoch=epoch, batch=consumed,
-                                    loss=total / examples, lr=scheduler.get_last_lr()[0],
-                                    gradient_norm=gradient_norm.item())
-                if step == start_step + steps:
+                    metrics = dict(lr=scheduler.get_last_lr()[0], gradient_norm=gradient_norm.item(),
+                                   step_seconds=perf_counter() - previous_update,
+                                   device_memory_peak_bytes=torch.cuda.max_memory_allocated(device)
+                                   if device.type == "cuda" else None)
+                    if spatial:
+                        amount, count = _zone_metrics(prediction.detach(), target, mixture[:, :1])["si_sdr_db"]
+                        metrics["si_sdr_db"] = amount / count if count else None
+                    log("train", total / examples, **metrics)
+                    progress.update(step=step, epoch=epoch, batch=consumed, loss=total / examples, **metrics)
+                    if perf_counter() - last_flush >= 2:
+                        flush()
+                finished = step == start_step + steps or stop_reason()
+                if epoch_complete or finished or (validation_interval and step % validation_interval == 0):
+                    value = validate(save=True)
+                    validated_step = step
+                previous_update = perf_counter()
+                if epoch_complete or finished:
                     break
-            if consumed == len(order):
-                epoch, consumed = epoch + 1, 0
-                if spatial:
-                    scheduler.step()
-            model.eval()
-            total, examples = 0.0, 0
-            with torch.inference_mode():
-                for mixture, target in validation:
-                    loss = _loss(model(mixture.to(device)), target.to(device), loss_name)
-                    total += loss.item() * len(mixture)
-                    examples += len(mixture)
-            total, examples = totals(total, examples)
-            value = total / examples
-            if not np.isfinite(value):
-                raise RuntimeError("Nonfinite validation loss")
-            if not writer:
-                continue
-            writer.add_scalar("loss/val", value, step)
-            history.append(dict(step=step, split="val", loss=value))
-            if value < best:
-                best = value
-                torch.save(state_dict(), checkpoint_dir / f"best-{step}.pt")
-            latest = checkpoint_dir / f"step-{step}.pt"
-            torch.save(state_dict(), latest)
-            progress.update(force=True, validation_loss=value, best_val_loss=best,
-                            latest_checkpoint=latest.name, step=step, epoch=epoch)
+        if step > start_step and validated_step != step:
+            value = validate(save=True)
+        if step == start_step:
+            if progress:
+                progress.update(force=True, status="stopped", stop_reason=stop_reason())
+            return {"run_id": run_key, "start_step": start_step, "end_step": step, "stop_reason": stop_reason()}
     if world > 1:
         # 分布式训练同步梯度，结束后检查各进程的参数是否一致。
         for parameter in model.parameters():
@@ -215,33 +384,49 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     if rank != 0:
         return None
     loaded, state = load_model(latest, device)
+    model.eval()
     with torch.inference_mode():
         probe = torch.from_numpy(val_set[0][0][None]).to(device)
-        if not torch.equal(loaded(probe), model(probe)) or state["step"] != step:
+        prediction = loaded(probe)
+        if not torch.equal(prediction, model(probe)) or state["step"] != step:
             raise RuntimeError("Reloaded checkpoint disagrees with training state")
     sha = hashlib.sha256(latest.read_bytes()).hexdigest()
     resolved = dict(config, seed=seed, dataset_code_commit=config["code_commit"],
                     code_commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                     evaluation_protocol="neural-training-validation-v1", reference=config["evaluation_protocol"],
                     train=compatibility, architecture=train_config, start_step=start_step,
-                    validation_batches=validation_batches, workers=workers, requested_steps=steps, world_size=world)
+                    validation_batches=validation_batches, validation_indices=validation_indices,
+                    validation_interval=validation_interval, time_budget_s=time_budget,
+                    workers=workers, requested_steps=steps, world_size=world, precision=precision,
+                    optimizer=type(optimizer).__name__, gradient_clip=5.0, scheduler_gamma=scheduler.gamma)
+    if spatial:
+        from zonepick.training.spatialnet import FFT_SIZE, HOP_SIZE, UPSTREAM
+        resolved.update(upstream_commit=UPSTREAM, fft_size=FFT_SIZE, hop_size=HOP_SIZE)
     environment = {"torch": str(torch.__version__), "device": str(device).replace(":", "-")}
     if world > 1:
         environment["distributed_backend"] = dist.get_backend()
     if device.type == "cuda":
-        environment.update(cuda=torch.version.cuda, gpu=torch.cuda.get_device_name(device).replace(" ", "_"))
+        environment.update(cuda=torch.version.cuda, gpu=torch.cuda.get_device_name(device).replace(" ", "_"),
+                           gpu_uuid=gpu_uuid, precision=precision)
     stats = dict(start_step=start_step, end_step=step, elapsed_s=perf_counter() - started,
                  checkpoint_reloaded=True, best_val_loss=best, last_val_loss=value,
-                 train_steps=steps, world_size=world, ddp_parameters_identical=world > 1,
-                 parameters=sum(parameter.numel() for parameter in model.parameters()),
+                 train_steps=step - start_step, world_size=world, ddp_parameters_identical=world > 1,
+                 parameters=parameters, reload_output_shape=list(prediction.shape), stop_reason=stop_reason() if step < start_step + steps else "steps",
+                 best_checkpoint_id=(f"{Path(best_checkpoint).parent.name}.{Path(best_checkpoint).name}"
+                                     if best_checkpoint else None),
+                 latest_checkpoint_id=f"{run_key}.{latest.name}",
                  device_memory_peak_bytes=torch.cuda.max_memory_allocated(device) if device.type == "cuda" else None)
     if resume:
         stats["resume_checkpoint_id"] = f"{Path(resume).parent.name}.{Path(resume).name}"
         stats["resume_checkpoint_sha256"] = hashlib.sha256(Path(resume).read_bytes()).hexdigest()
-    checkpoint = {"id": f"{run_key}.{latest.name}", "sha256": sha}
+    published_checkpoint = Path(best_checkpoint) if spatial and best_checkpoint else checkpoint_dir / f"step-{step}.pt"
+    checkpoint = {"id": f"{published_checkpoint.parent.name}.{published_checkpoint.name}",
+                  "sha256": hashlib.sha256(published_checkpoint.read_bytes()).hexdigest()}
+    stats["latest_checkpoint_sha256"] = sha
     publication = create_run(resolved, "training", {model_name: {}}, statistics=stats,
                              environment=environment, model={"name": model_name, **train_config},
                              checkpoint=checkpoint, steps=step, tables={"training_history.csv": history},
                              mic_counts=(mic_count,))
     progress.update(force=True, status="completed", publication_run=publication.parent.name)
-    return {"run": str(publication), "checkpoint": str(latest), **stats}
+    return {"run_id": run_key, "run": str(publication), "checkpoint": str(latest),
+            "best_checkpoint": best_checkpoint, **stats}
