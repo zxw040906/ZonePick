@@ -30,9 +30,9 @@ v0.1-A 已提供 WSL2 CPU 命令行闭环，v0.1-B 已提供最小网页可视�
 python main.py
 ```
 
-工作台默认地址为 `http://127.0.0.1:8000/`，TensorBoard 地址为 `http://127.0.0.1:6006/`。Remote-SSH 在端口面板转发 8000 和 6006。入口会定位项目根目录，可从任意工作目录调用，无需设置 `PYTHONPATH`。用 `--no-tensorboard` 只启动 Web，`--port` 和 `--tensorboard-port` 覆盖端口。配置覆盖文件位于 `configs/local/app.json`。Ctrl+C 关闭本次持有的服务。
+工作台默认地址为 `http://127.0.0.1:8000/`，TensorBoard 地址为 `http://127.0.0.1:6006/`。Remote-SSH 在端口面板转发启动日志列出的 Web 端口和 6006。若 8000 由旧版服务占用，新版尝试使用 8001。入口会定位项目根目录，可从任意工作目录调用，无需设置 `PYTHONPATH`。用 `--no-tensorboard` 只启动 Web，`--port` 和 `--tensorboard-port` 覆盖端口。配置覆盖文件位于 `configs/local/app.json`。Ctrl+C 关闭本次持有的服务。
 
-六页工作台包含总览、场景试听、实验评测、训练监控、数据集和系统。单场景输出由用户主动触发 CPU 推理，可复用试听缓存。旧版单区调试位于 `/legacy`。批量评测、数据生成和训练继续使用独立 CLI。
+六页工作台包含总览、场景试听、实验评测、模型训练、数据集和系统。打开**模型训练**，选择 GPU Smoke、Pilot 或 Small，确认数据集、阵列、步数和时间预算后点击**开始训练**。可在页面停止、续训、查看日志并按需保存正式实验。单场景推理和验证评测通过用户操作触发，使用 CPU。旧版单区调试位于 `/legacy`，数据生成继续由独立 CLI 负责。详见[训练工作台操作指南](docs/ENVIRONMENT.md#b11-训练工作台)。
 
 ### 独立命令行
 
@@ -131,4 +131,4 @@ CUDA_VISIBLE_DEVICES="" PYTHONPATH=src OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 
   --output data/scenes/pilot_v2
 ```
 
-V2 接入官方 SpatialNet-small 的 8 MIC 固定四区适配，可用 `zonepick train --model spatialnet_small` 选用。模型在 CPU 上进行通路验证，当前无正式训练权重。等获得单卡使用权限后，使用明确分配给本项目的物理 GPU，进程侧映射为 `cuda:0`。 [架构与上游版本](docs/ARCHITECTURE.md) · [V2 数据协议](docs/DATASETS.md)
+V2 接入官方 SpatialNet-small 的 8 MIC 固定四区适配，可用 `zonepick train --model spatialnet_small` 选用。模型已完成 CPU 通路验证和单卡 GPU Smoke，Pilot 与 Small 可在训练页面主动启动。等获得单卡使用权限后，使用明确分配给本项目的物理 GPU，进程侧映射为 `cuda:0`。 [架构与上游版本](docs/ARCHITECTURE.md) · [V2 数据协议](docs/DATASETS.md)

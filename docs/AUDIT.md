@@ -357,3 +357,12 @@ M9 与 M8 位于中轴，可观测到同一排左右镜像点的距离和传播�
 - EXP-0015 包含一次空 SNR 分层失败、一次 8 步 GPU Smoke、一次 30 步单样本诊断。Smoke 的更新及检查点重载通过，首次公开包因本地路径字段被拒，原始证据留在本地，按公开检查点 ID 修正后封存。Smoke 只使用 `81:00.0` 的 RTX 3090，CUDA 可见设备为 1，BF16、batch 2，分配峰值 8.56 GiB，耗时 35.58 秒。固定 8 个验证场景 SI-SDR −30.00 → −15.76 dB，SI-SDRi −21.68 → −7.44 dB，空区功率 0.004054 → 0.008756。单样本诊断活跃区 SI-SDR −25.43 → +10.08 dB，空区功率 0.005386 → 0.001203，终点 FL/RR 投影增益仍为负。详见 [EXP-0015](../experiments/neural/spatialnet/EXP-0015_spatialnet-gpu-smoke/README.md)。
 - 用户随后选择自行启动下一阶段。Pilot 100 步和 Small 1000 步均尚未启动。训练、恢复、评测及试听的启动方式见 [ENVIRONMENT.md](ENVIRONMENT.md#b10-b-手动启动-spatialnet-small)。本轮 GPU 任务已退出。
 - 完整回归 75/75，20.70 秒。当前终端代理会拦截测试中的本地 HTTP 请求，配置 loopback 直连后全量通过。另用归档的 best-8 在 CPU 经 Scene Explorer 通路渲染 Pilot `val-000000`，验证 M0、四区参考和四区估计共 9 路 16 kHz PCM，统一增益 0.25。产物留在本地。
+
+### 2026-12-02｜B11 自主训练控制台与按需归档
+
+- 从干净的 `00283184812d96c20047a3e85dfdccb6ef67fc5e` 开始，核对远端、数据、历史运行、检查点及 EXP-0001 至 EXP-0015。确认工作台支持的五个数据版本，GPU 0 的 UUID 仍为 `GPU-7f040569-721e-9aa7-4212-bac3dbad1823`，PCI 地址 `00000000:81:00.0`。两次查询该卡为 1 MiB、0%，GPU 1 有其他负载。本轮使用 CPU 与模拟设备状态验收，Pilot 100 步和 Small 1000 步均未启动。
+- Planning with Files、Hindsight Coding Agent、Anti Defensive Writing 和 Shuorenhua 未在可用技能中找到。Context7 核对 CPython POSIX 会话及文件锁描述符传递。NVIDIA Skill Finder 使用官方公共目录，沿用现有 CUDA 驱动。参考 Cloud Desktop 技能，使用 Chromium/Playwright 在隔离工作区验收。浏览器依赖仅解压到本地临时目录。
+- CLI 与网页复用训练配置。独立进程通过磁盘状态和实际进程身份恢复。工作台停止通过包含运行标识的文件请求进入与 SIGTERM 相同的优化器更新边界。新训练以香港时间命名，默认保留 latest.pt 和 best.pt。续训创建新目录。旧路径和归档引用保留。
+- 运行结束进入待处理，用户可按需正式归档。正式结果保留实际指标及配置，附加权重绑定独立校验引用。缓存键包含数据、算法、源码及检查点哈希，缓存清理、丢弃及历史权重清理均有预览或显式选择。实际生产目录仅盘点，未执行历史删除。
+- 盘点记录原始数据 43.96 GB，Smoke/Pilot/Small V2 分别 0.57/5.60/47.15 GB，RIR 缓存 0.63 MB，检查点 84.79 MB，正式实验 20.03 MB，可重建试听缓存 52.30 MB。扫描列出 45 个历史目录和 6 组内容相同的图表或音频。12 个检查点文件中，`baseline-e3d7deb78b6b4328a370e69a6b0a5aa0` 下的 best-1.pt 和 step-1.pt 为人工复核候选，合计分配占用 38.85 MB。盘点清单保留于本地 `runs/b11-verification/storage-inventory.json`。
+- 全量 Python 回归 79 项通过。隔离 Chromium 实测选模型与数据、修改参数、启动 CPU 训练、刷新与服务重启、停止、续训、查日志、正式保存、播放四区输出、CPU 评测、丢弃及缓存清理。验收删除只作用于临时测试目录。正常入口验证了旧版占用 8000 时新版尝试 8001，旧服务保持原状。

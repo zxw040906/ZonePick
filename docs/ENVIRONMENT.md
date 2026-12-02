@@ -177,3 +177,22 @@ python -m zonepick experiment export "$TRAIN_PUBLICATION" \
 ```
 
 将上面的变量设为实际日志路径。Pilot 训练用独立实验编号和 `spatialnet-pilot-v2-training`。评测也可单独用 `comparisons` 分类导出。训练归档后，Scene Explorer 选 Small V2、val、8 MIC、SpatialNet-small 和最佳检查点。在同一场景对照混合、四区参考与四区估计。现有 Web PCM 渲染统一增益为 0.25。
+
+## B11 训练工作台
+
+使用 Conda `zxw` 运行 `python main.py`。通过本机或 Remote-SSH 转发打开启动日志列出的 Web 地址，再进入「模型训练」。默认是 `http://127.0.0.1:8000/training`，遇到仍在运行的旧版服务时尝试 8001。训练和存储操作从本机工作台发起。页面刷新、关闭浏览器或重启工作台时，独立训练进程继续运行。
+
+1. **配置与启动**。在「模型训练」选择 Pilot、Small 或 GPU Smoke 预设，再按需要修改参数。SpatialNet-small 提供 8 MIC，四区 CNN 提供 8/6/4/3/2 MIC。Pilot 预设为 100 步、100 个固定验证场景、300 秒。Small 为 1000 步、128 个固定验证场景、6200 秒。两者用 batch 2、4 秒、4 个 worker、学习率 0.001、种子 42 和 BF16 自动混合精度。页面显示实际数据容量、每 Epoch 步数和计划样本数。参数可以保存为本地预设。
+2. **核对资源**。提交 CUDA 训练时，后端重新检查 GPU 0 的 PCI 地址、UUID 和占用。获准卡忙时等待空闲。选择 CPU 时关闭 AMP，可用少量步数和较短片段检查通路。训练开始后，查看实测 Loss、SI-SDR、空区功率、梯度范数、显存及吞吐。TensorBoard 仍通过 6006 访问。
+3. **停止和继续**。选择运行并点「安全停止」，等待当前更新及检查点写入。点「载入续训配置」，保持模型、数据划分及关键参数，再填写本次新增步数。Epoch 上限以完成的 epoch 边界为准，达到步数、Epoch 或时间预算之一即停止。默认保留 `latest.pt` 和 `best.pt`。按需设置保留最近 N 个或每隔指定步数长期保留。
+4. **试听与评测**。待处理训练可以直接打开最佳权重的验证场景，也可在页面启动 CPU 验证评测。评测按同一批 M0 参考场景比较 Identity、DAS、MVDR 和当前模型。按需启用 STOI/PESQ。Scene Explorer 可播放混合、目标和估计，或下载相应 WAV。
+5. **保存实验**。运行结束进入「待处理」。可以稍后决定，也可填写标题、目的、类别和备注后正式归档。配置、版本和实际指标是基础材料。权重、图表、逐场景评测、验证试听及完整日志按选项保存。实验编号在保存时分配。选中的固定权重保存在 Git 忽略目录并记录 SHA-256。试听和完整日志保存在本地，可从实验详情下载。
+6. **清理存储**。系统页先读取占用、历史引用和重复图表或试听。缓存保留期和容量上限默认 7 天和 5 GiB。确认清理前先查看文件和预计释放空间。待处理结果可单独丢弃。未引用且满足安全检查的历史权重可以逐个选择后确认删除。权重需要重新训练才能生成，建议先核对用途。
+
+配置命令可以从训练页面复制。使用 JSON 文件也能启动同一管理入口，参数字段与网页一致。
+
+```bash
+PYTHONPATH=src python -m zonepick train-config settings.json
+```
+
+旧 `python -m zonepick train` 入口仍可直接运行。可用 `--lr`、`--lr-decay`、`--seed`、`--epochs`、`--keep-recent` 和 `--keep-every`。单进程 CUDA CLI 与网页共享设备互斥和 UUID 核对。SpatialNet 在完整 epoch 后调整学习率，CNN 保留按更新步衰减的行为。

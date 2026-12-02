@@ -342,10 +342,13 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
 
 
 def create_run(config, stage, algorithms, *, statistics=None, environment=None, model=None,
-               checkpoint=None, steps=None, status="completed", tables=None, crosstalk=None, mic_counts=(8, 6, 4, 3, 2)):
-    now = datetime.now().astimezone()
+               checkpoint=None, steps=None, status="completed", tables=None, crosstalk=None, mic_counts=(8, 6, 4, 3, 2), publication_run=None):
+    from zoneinfo import ZoneInfo
+    now = datetime.now(ZoneInfo("Asia/Hong_Kong"))
     run_id = f"{stage}-{now:%Y%m%dT%H%M%S}-{uuid4().hex[:8]}"
-    output = Path("runs") / run_id / "publication"
+    if publication_run is not None:
+        run_id = Path(publication_run).name
+    output = Path(publication_run or Path("runs") / run_id) / "publication"
     output.mkdir(parents=True)
     metadata = dict(
         run_id=run_id, date=now.date().isoformat(), code_commit=config["code_commit"],

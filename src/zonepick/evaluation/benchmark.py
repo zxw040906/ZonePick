@@ -127,7 +127,7 @@ def _records(task):
 
 
 def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algorithms=None,
-             limit=None, checkpoint=None, perceptual=False, native=False):
+             limit=None, checkpoint=None, perceptual=False, native=False, publication_run=None):
     if native and (tuple(mic_counts) != (2,) or checkpoint):
         raise ValueError("Native M9 evaluation requires 2 MIC classical algorithms")
     dataset = Path(dataset)
@@ -220,5 +220,5 @@ def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algor
     tables = {"summary.csv": summary, "per_zone_metrics.csv": zones, "per_scene_metrics.csv": rows}
     location = create_run(config, "evaluation", algorithms, statistics=stats, tables=tables,
                           mic_counts=mic_counts, crosstalk=matrix, model=model_info,
-                          checkpoint=checkpoint_info, environment=environment)
+                          checkpoint=checkpoint_info, environment=environment, publication_run=publication_run)
     return {"run": str(location), **stats, "summary": summary}

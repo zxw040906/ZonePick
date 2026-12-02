@@ -1,0 +1,287 @@
+import {$, api, chart, esc, note, num, options, panel, table, units, uri} from './ui.js';
+
+const post = (route, data) => api(route, null, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
+const numeric = [
+  ['batch_size','Batch Size'], ['steps','新增步数上限'], ['epochs','可选 Epoch 上限'],
+  ['lr','学习率','any'], ['lr_decay','学习率衰减系数','any'], ['crop_seconds','片段秒数','any'],
+  ['workers','读取进程'], ['seed','随机种子'], ['validation_interval','验证间隔（步）'],
+  ['validation_samples','固定验证场景数'], ['time_budget','训练时间预算（秒）','any'],
+  ['keep_recent','保留最近 N 个检查点'], ['keep_every','每隔 N 步长期保留']
+];
+const booleans = [['amp','AMP（SpatialNet 优先 BF16）'], ['validate_initial','训练前验证']];
+const defaults = {batch_size:2, steps:12, lr:0.001, workers:0, seed:42, keep_recent:0, device:'cpu'};
+const labels = {running:'运行中', pending:'待处理', archived:'已归档', discarded:'已丢弃', failed:'失败', historical:'历史'};
+const attachments = {best:'最佳权重',latest:'最新检查点',figures:'科研图表',audio:'代表性四区试听',log:'完整日志',full_metrics:'完整逐场景评测'};
+
+function progress(job) {
+  const p = job.progress || {}, r = job.result || {};
+  const values = [
+    ['步数', `${p.step ?? r.end_step ?? '—'} / ${p.target_step ?? ((job.initial_step || 0) + (job.planned_steps || 0))}`],
+    ['Epoch',p.epoch], ['Train Loss',p.loss], ['Val Loss',p.validation_loss],
+    ['Train SI-SDR (dB)',p.si_sdr_db], ['Val SI-SDR (dB)',p.val_si_sdr_db], ['Val SI-SDRi (dB)',p.val_si_sdri_db],
+    ['FL / FR / RL / RR 增益',['FL','FR','RL','RR'].map(k=>num(p['val_gain_'+k],3)).join(' / ')],
+    ['空区功率',num(p.val_empty_power,6)], ['学习率',num(p.lr,6)], ['梯度范数',p.gradient_norm],
+    ['峰值显存',units(p.device_memory_peak_bytes)], ['吞吐 (step/s)',num(p.speed)], ['ETA (秒)',num(p.eta)],
+    ['单步秒数',num(p.step_seconds,3)], ['设备',p.gpu_uuid || p.device], ['精度',p.precision],
+    ['最佳检查点',r.best_checkpoint_id || p.best_checkpoint], ['最新检查点',r.latest_checkpoint_id || p.latest_checkpoint],
+    ['实际新增步数',r.train_steps], ['停止原因',r.stop_reason]
+  ];
+  return table(values.filter(([,v])=>v!=null && v!=='—').map(([metric,value])=>({metric,value})),
+               [['metric','指标'],['value','实测 / 进度']]);
+}
+
+export async function trainingConsole(container) {
+  const settings = await api('training-settings');
+  if (!settings.datasets.length) {
+    container.innerHTML = note('缺少可用的训练和验证分片。');
+    return () => {};
+  }
+  const nameOptions = Object.keys(settings.models).map(name=>[name, name==='spatialnet_small'?'SpatialNet-small':'四区 CNN']);
+  container.innerHTML = panel('layers','配置训练','',`
+    <form id="train-config">
+      <div class="toolbar"><label>快速预设 <select id="train-preset">${options(Object.keys(settings.presets),'Pilot')}</select></label>
+      <label>自定义预设名称 <input id="preset-name" maxlength="48"></label><button type="button" id="preset-save">保存预设</button></div>
+      <div class="grid train-fields">
+        <label>模型 <select name="model_name">${options(nameOptions)}</select></label>
+        <label>数据集 <select name="dataset">${options(settings.datasets.map(x=>[x.id,x.id]))}</select></label>
+        <label>阵列 <select name="mic_count"></select></label>
+        <label>设备 <select name="device">${options([['cuda:0','GPU 0 · 81:00.0'],['cpu','CPU']])}</select></label>
+        <label>初始化 <select name="resume">${options([['','新训练'], ...settings.resumes.map(x=>[x.id,x.id])])}</select></label>
+        ${numeric.map(([key,label,step])=>`<label>${label} <input type="number" name="${key}" step="${step||1}"></label>`).join('')}
+      </div>
+      <div class="row">${booleans.map(([key,label])=>`<label><input type="checkbox" name="${key}"> ${label}</label>`).join('')}</div>
+      <p class="muted">步数和 Epoch 预算取先达到的一项。续训的步数表示本次新增更新。</p>
+      <p id="train-plan"></p>
+      <div class="row"><button type="button" id="copy-train">复制等效命令</button><button class="primary" id="start-train">开始训练</button></div>
+      <details><summary>等效命令</summary><pre id="train-command"></pre></details>
+      <p id="train-message" role="status"></p>
+    </form>`)+panel('folder','本地运行','',`<div class="toolbar"><label>运行 <select id="job-select"></select></label>
+      <button id="job-refresh">刷新</button></div><div id="job-detail"></div><div id="job-result"></div><p id="job-message" role="status"></p>
+      <details id="job-logs"><summary>终端日志</summary><pre id="job-log"></pre></details>`)+
+      '<dialog id="save-dialog" aria-label="保存正式实验"></dialog>';
+  const el = selector => $(selector, container);
+  const form = el('#train-config');
+  const field = name => form.elements.namedItem(name);
+  let runs = [], selected, timer, disposed = false, ready = false, planSerial = 0;
+  const message = (selector, value) => {el(selector).textContent=value;};
+  const syncMic = number => {
+    field('mic_count').innerHTML=options(settings.models[field('model_name').value].map(n=>[n,`${n} MIC`]),number);
+  };
+  function apply(config) {
+    const value={...defaults,...config};
+    field('model_name').value=value.model_name || 'neural_baseline_v0';
+    field('dataset').value=settings.datasets.some(x=>x.id===value.dataset)?value.dataset:settings.datasets[0].id;
+    field('device').value=value.device;
+    field('resume').value=value.resume || '';
+    syncMic(value.mic_count || 8);
+    numeric.forEach(([name])=>{field(name).value=value[name]??'';});
+    booleans.forEach(([name])=>{field(name).checked=Boolean(value[name]);});
+  }
+  function payload() {
+    const result={};
+    for(const name of ['model_name','dataset','device','resume']) if(field(name).value) result[name]=field(name).value;
+    result.mic_count=Number(field('mic_count').value);
+    numeric.forEach(([name])=>{if(field(name).value!=='')result[name]=Number(field(name).value);});
+    booleans.forEach(([name])=>{result[name]=field(name).checked;});
+    return result;
+  }
+  async function plan() {
+    const serial=++planSerial;
+    ready=false;
+    el('#start-train').disabled=true;
+    el('#copy-train').disabled=true;
+    try {
+      const p=await post('training-plan',payload());
+      if(disposed || serial!==planSerial)return;
+      message('#train-plan',`${p.train_scenes} 个训练场景 · 数据 ${units(p.dataset_bytes)} · 每 Epoch ${p.steps_per_epoch} 步 · 最多新增 ${p.planned_steps} 步、${p.samples} 样本 · 时间预算 ${p.budget_seconds??'未设'} 秒`);
+      message('#train-command',p.command);
+      ready=true;
+      el('#start-train').disabled=false;
+      el('#copy-train').disabled=false;
+    } catch(error) {
+      if(serial===planSerial)message('#train-plan',error.message);
+    }
+  }
+  el('#train-preset').onchange=()=>{apply(settings.presets[el('#train-preset').value]);plan();};
+  form.onchange=event=>{
+    if(event.target===field('model_name'))syncMic(Number(field('mic_count').value));
+    if(event.target===field('device')&&field('device').value==='cpu')field('amp').checked=false;
+    if(event.target===field('resume')&&field('resume').value) {
+      const match=settings.resumes.find(x=>x.id===field('resume').value);
+      if(match)apply({...match.config,resume:match.id});
+    }
+    if(event.target.name)plan();
+  };
+  el('#copy-train').onclick=async()=>{
+    try {await navigator.clipboard.writeText(el('#train-command').textContent);message('#train-message','命令已复制');}
+    catch {el('#train-command').parentElement.open=true;message('#train-message','可手动复制展开的命令');}
+  };
+  el('#preset-save').onclick=async()=>{
+    try {
+      const name=el('#preset-name').value.trim();
+      const next=await post('training-preset',{name,config:payload()});
+      settings.presets=next.presets;
+      el('#train-preset').innerHTML=options(Object.keys(next.presets),name);
+      message('#train-message','预设已保存在本机');
+    }catch(error){message('#train-message',error.message);}
+  };
+  let submitting=false;
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(!ready||submitting)return;
+    submitting=true;el('#start-train').disabled=true;
+    try {
+      const job=await post('training-start',payload());
+      selected=job.run_id;
+      message('#train-message',`已启动 ${selected}`);
+      await refresh();
+    }catch(error){message('#train-message',error.message);}
+    finally{submitting=false;el('#start-train').disabled=!ready;}
+  };
+  async function saveDialog(job) {
+    const dialog=el('#save-dialog');
+    const baseline=await post('training-save-preview',{id:job.run_id,options:[]});
+    dialog.innerHTML=`<form id="save-form"><h2>保存正式实验</h2>
+      <label>标题 <input name="title" required maxlength="100" value="${esc(job.run_id)}"></label>
+      <label>实验目的 <textarea name="purpose"></textarea></label>
+      <label>算法类别 <select name="category">${options(['neural','neural/spatialnet','comparisons','benchmark','ablation','efficiency'],job.kind==='evaluate'?'comparisons':job.config.model_name==='spatialnet_small'?'neural/spatialnet':'neural')}</select></label>
+      <label>备注 <textarea name="note"></textarea></label>
+      ${baseline.available.audio!=null?'<label>试听场景 <input name="scene" value="val-000000"></label>':''}
+      <p>始终保存实际指标、训练配置及代码和数据版本。</p>
+      <div class="grid train-fields">${Object.entries(baseline.available).map(([key,bytes])=>`<label><input type="checkbox" name="artifact" value="${key}" ${key==='best'?'checked':''}> ${attachments[key]} · ${bytes==null?'生成后确定':units(bytes)}</label>`).join('')}</div>
+      <p id="save-size"></p><p id="save-message" role="status"></p>
+      <div class="row"><button type="button" id="close-save">取消</button><button class="primary" id="confirm-save">保存</button></div></form>`;
+    dialog.showModal();
+    const entry=$('#save-form',dialog);
+    const chosen=()=>new FormData(entry).getAll('artifact');
+    const update=async()=>{
+      const result=await post('training-save-preview',{id:job.run_id,options:chosen()});
+      $('#save-size',dialog).textContent=`当前选择 ${result.total_known_bytes.toLocaleString()} B${result.parts.figures===null?'，图表大小生成后确定':''}${result.parts.evaluation_checkpoint?'，含固定评测权重引用':''}`;
+    };
+    entry.onchange=()=>update().catch(error=>{$('#save-message',dialog).textContent=error.message;});
+    $('#close-save',dialog).onclick=()=>dialog.close();
+    entry.onsubmit=async event=>{
+      event.preventDefault();
+      const button=$('#confirm-save',dialog); button.disabled=true;
+      try {
+        const fields=Object.fromEntries(new FormData(entry));
+        delete fields.artifact;
+        const saved=await post('training-save',{id:job.run_id,...fields,options:chosen()});
+        dialog.close();
+        message('#job-message',`已保存 ${saved.experiment_id}`);
+        await refresh();
+      }catch(error){$('#save-message',dialog).textContent=error.message;}
+      finally{button.disabled=false;}
+    };
+    await update();
+  }
+  let detailKey;
+  async function refresh() {
+    runs=await api('training-runs');
+    if(disposed)return;
+    if(!runs.some(j=>j.run_id===selected))selected=runs[0]?.run_id;
+    const job=runs.find(j=>j.run_id===selected);
+    const select=el('#job-select');
+    select.innerHTML=options(runs.map(j=>[j.run_id,`${j.run_id} · ${labels[j.status]}`]),selected);
+    if(!job){el('#job-detail').innerHTML=note('暂无工作台运行。');return;}
+    const r=job.result || {};
+    const key=`${selected}/${job.status}/${Boolean(r.run)}/${job.progress?.updated??''}`;
+    if(detailKey!==key) {
+      detailKey=key;
+      el('#job-detail').innerHTML=`<p>${esc(labels[job.status])} · ${job.kind==='train'?'训练':'验证评测'} · ${esc(job.run_id)}</p>
+        ${job.failure?note(job.failure,true):''}${job.kind==='train'?progress(job):''}
+        <details><summary>实际配置和运行目录</summary><pre>${esc(JSON.stringify({directory:r.run||`runs/${job.run_id}`,...job.config},null,2))}</pre></details>
+        <div class="row">
+          ${job.status==='running'&&job.kind==='train'?'<button id="stop-job">安全停止</button>':''}
+          ${r.latest_checkpoint_id?'<button id="resume-job">载入续训配置</button>':''}
+          ${r.best_checkpoint_id?`<a data-nav href="${esc(uri('/scene',{dataset:job.config.dataset,split:'val',scene:'val-000000',mic:job.config.mic_count,algorithm:job.config.model_name,checkpoint:r.best_checkpoint_id}))}">验证场景试听</a><label>验证场景数 <input id="eval-limit" type="number" min="1" max="1000" value="12"></label><label><input type="checkbox" id="eval-perceptual"> STOI/PESQ</label><button id="eval-job">运行 CPU 评测</button>`:''}
+          ${job.status==='pending'&&r.run?'<button id="save-job">保存正式实验</button>':''}
+          ${['pending','failed'].includes(job.status)?'<button id="discard-job">丢弃运行…</button>':''}
+          ${job.experiment_id?`<a data-nav href="${esc(uri('/experiments',{id:job.experiment_id}))}">${esc(job.experiment_id)}</a>`:''}
+        </div>`;
+      const act=(selector,fn)=>{
+        const button=el(selector);if(!button)return;
+        button.onclick=async()=>{button.disabled=true;try{await fn();}catch(error){message('#job-message',error.message);}finally{button.disabled=false;}};
+      };
+      act('#stop-job',async()=>{await post('training-stop',{id:selected});message('#job-message','正在等待本次更新结束并保存');});
+      act('#resume-job',async()=>{
+        const resume=r.latest_checkpoint_id;
+        if(!settings.resumes.some(item=>item.id===resume))settings.resumes.push({id:resume,config:job.config});
+        field('resume').innerHTML=options([['','新训练'],...settings.resumes.map(x=>[x.id,x.id])],resume);
+        apply({...job.config,resume});await plan();form.scrollIntoView({behavior:'smooth'});
+      });
+      act('#eval-job',async()=>{
+        const run=await post('training-evaluate',{id:selected,limit:Number(el('#eval-limit').value),perceptual:el('#eval-perceptual').checked});
+        selected=run.run_id;await refresh();
+      });
+      act('#save-job',()=>saveDialog(job));
+      act('#discard-job',async()=>{
+        const preview=await post('training-discard',{id:selected});
+        if(confirm(`确认丢弃此运行的 ${preview.candidates.length} 项文件（${preview.bytes.toLocaleString()} B）？`)){
+          await post('training-discard',{id:selected,confirm:true});await refresh();
+        }
+      });
+      if(job.kind==='evaluate'&&r.run&&job.status!=='discarded') {
+        const rows=await api('evaluation-summary',{id:selected});
+        el('#job-result').innerHTML=table(rows,[['algorithm','算法'],['si_sdr_db','SI-SDR (dB)',num],['si_sdri_db','SI-SDRi (dB)',num],['empty_power','空区功率',v=>num(v,6)],['rtf','RTF',num]]);
+      } else if(job.kind==='train'&&r.run&&job.status!=='discarded') {
+        const rows=await api('training-history',{id:selected});
+        el('#job-result').innerHTML=chart(rows,{x:'step',y:'loss',group:'split',label:'更新步',unit:'Loss'})+
+          chart(rows,{x:'step',y:'si_sdr_db',group:'split',label:'更新步',unit:'SI-SDR (dB)'});
+      } else el('#job-result').textContent='';
+    }
+    if(el('#job-logs').open) {
+      const log=await api('training-log',{id:selected});
+      message('#job-log',log.text);
+    }
+  }
+  const safeRefresh=()=>refresh().catch(error=>message('#job-message',error.message));
+  el('#job-select').onchange=event=>{selected=event.target.value;safeRefresh();};
+  el('#job-refresh').onclick=safeRefresh;
+  el('#job-logs').ontoggle=safeRefresh;
+  apply(settings.presets.Pilot);
+  await Promise.all([plan(),safeRefresh()]);
+  timer=setInterval(safeRefresh,2500);
+  return ()=>{disposed=true;clearInterval(timer);};
+}
+
+export function storageConsole(container) {
+  container.innerHTML=panel('db','存储管理','',`<button id="inventory-run">读取实际占用与候选</button>
+    <div id="inventory-results"></div><div class="toolbar"><label>缓存保留天数 <input type="number" id="cache-days" value="7" min="0" max="365"></label>
+    <label>缓存上限（GiB）<input type="number" id="cache-gib" value="5" min="0"></label><button id="cache-preview">预览缓存清理</button></div>
+    <div id="cache-results"></div><p id="storage-message" role="status"></p>`);
+  const el=selector=>$(selector,container);
+  const msg=value=>{el('#storage-message').textContent=value;};
+  async function inventory(){
+    const data=await api('storage');
+    const bytes=v=>`${Number(v).toLocaleString()} B`;
+    el('#inventory-results').innerHTML=table(Object.entries(data.areas).map(([area,bytes])=>({area,bytes})),[['area','类别'],['bytes','分配占用',bytes]])+
+      table(data.runs,[['run_id','运行'],['state','状态',v=>labels[v]],['dataset','数据集'],['model','模型'],['date','日期'],['bytes','占用',bytes],['saved','归档']])+
+      `<details><summary>历史检查点与引用</summary>${table(data.checkpoints,[['id','检查点'],['bytes','大小',bytes],['protected','受保护',x=>x?'是':'否'],['source','来源']])}
+       ${data.checkpoints.filter(x=>x.eligible).map(x=>`<label><input class="check-clean" type="checkbox" value="${esc(x.id)}"> ${esc(x.id)} · ${bytes(x.bytes)}</label>`).join('')}
+       <button id="checkpoint-clean">清理勾选的无引用权重…</button></details>
+       <details><summary>内容相同的图表与音频（只读）</summary>${data.duplicates.map(group=>table(group,[['name','文件'],['bytes','大小',bytes],['source','来源'],['rebuildable','可从指标重绘',v=>v?'是':'—']])).join('')||'暂无'}</details>`;
+    el('#checkpoint-clean').onclick=async()=>{
+      const ids=new Set([...container.querySelectorAll('.check-clean:checked')].map(x=>x.value));
+      const expected=data.checkpoints.filter(x=>ids.has(x.id));
+      if(!expected.length||!confirm(`永久删除已选 ${expected.length} 个权重？这些权重需要重新训练才能生成。`))return;
+      try{await post('storage-checkpoints',{expected});msg('已清理所选权重');await inventory();}
+      catch(error){msg(error.message);}
+    };
+  }
+  el('#inventory-run').onclick=()=>inventory().catch(error=>msg(error.message));
+  el('#cache-preview').onclick=async()=>{
+    try{
+      const settings={days:Number(el('#cache-days').value),gib:Number(el('#cache-gib').value)};
+      const preview=await post('storage-cache',settings);
+      el('#cache-results').innerHTML=table(preview.candidates,[['name','缓存'],['reason','来源'],['bytes','预计释放 B']])+
+        (preview.candidates.length?`<button id="cache-clean">确认清理 ${preview.bytes.toLocaleString()} B</button>`:'');
+      const button=el('#cache-clean');
+      if(button)button.onclick=async()=>{
+        if(!confirm('清理预览中的试听缓存？'))return;
+        try{const outcome=await post('storage-cache',{...settings,expected:preview.candidates});msg(`已清理 ${outcome.removed} 文件`);el('#cache-results').textContent='';}
+        catch(error){msg(error.message);}
+      };
+    }catch(error){msg(error.message);}
+  };
+}

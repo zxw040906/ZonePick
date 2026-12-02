@@ -1,0 +1,435 @@
+"""持久化工作台任务及其单卡执行约束。"""
+from contextlib import contextmanager
+from dataclasses import asdict
+from datetime import datetime
+import fcntl
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+from zoneinfo import ZoneInfo
+
+from zonepick.training.config import MODELS, TIMEZONE, TrainingConfig, run_name
+from zonepick.training.progress import process_started
+from zonepick.datasets.generate import dump
+
+GPU_BUS = "00000000:81:00.0"
+GPU_UUID = "GPU-7f040569-721e-9aa7-4212-bac3dbad1823"
+SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+BUILTINS = {
+    name: dict(dataset=dataset, model_name="spatialnet_small", device="cuda:0", amp=True,
+               batch_size=2, steps=steps, crop_seconds=4, workers=4, lr_decay=0.99,
+               validation_interval=100, validation_samples=count, time_budget=budget, validate_initial=True)
+    for name, dataset, steps, count, budget in (
+        ("GPU Smoke", "pilot_v2", 8, 8, 180),
+        ("Pilot", "pilot_v2", 100, 100, 300),
+        ("Small", "small_v2", 1000, 128, 6200),
+    )
+}
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def local_child(root, identifier):
+    if not isinstance(identifier, str) or not SAFE_ID.fullmatch(identifier):
+        raise ValueError("无效的本地资源标识")
+    path = root / identifier
+    if path.resolve() != path.absolute():
+        raise ValueError("本地任务路径不可使用符号链接")
+    return path
+
+
+@contextmanager
+def lock(path, *, blocking=True):
+    if path.parent.resolve() != path.parent.absolute():
+        raise ValueError("任务锁目录不可使用符号链接")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except BlockingIOError as error:
+            raise ValueError("已有 ZonePick 单卡任务在运行") from error
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def allowed_gpu():
+    fields = subprocess.check_output(
+        ["nvidia-smi", "-i", GPU_UUID, "--query-gpu=index,pci.bus_id,uuid,memory.used,utilization.gpu",
+         "--format=csv,noheader,nounits"], text=True, timeout=8,
+    ).strip().split(",")
+    if len(fields) != 5:
+        raise ValueError("无法验证获准 GPU")
+    index, bus, uuid, used, util = (value.strip() for value in fields)
+    if (index, bus.upper(), uuid) != ("0", GPU_BUS, GPU_UUID):
+        raise ValueError("物理 GPU 0 的 UUID 或 PCI 地址不匹配")
+    if not (0 <= int(used) <= 10 and int(util) == 0):
+        raise ValueError("物理 GPU 0 当前有负载，请等待空闲")
+    return dict(uuid=uuid, bus=bus, used_mib=int(used), utilization=int(util))
+
+
+def verify_cuda_mapping():
+    import torch
+    if torch.cuda.device_count() != 1:
+        raise ValueError("训练仅允许一张可见的 CUDA 设备")
+    props = torch.cuda.get_device_properties(0)
+    if (f"GPU-{props.uuid}".lower() != GPU_UUID.lower() or props.pci_bus_id != 0x81
+            or props.pci_device_id != 0 or props.pci_domain_id != 0):
+        raise ValueError("逻辑 CUDA 0 未映射到获准设备")
+
+
+def live(job, directory):
+    pid = job.get("pid")
+    if type(pid) is not int or pid <= 1:
+        return False
+    try:
+        proc = Path("/proc") / str(pid)
+        args = (proc / "cmdline").read_bytes().split(b"\0")
+        return (job["process_started"] is not None and job["process_started"] == process_started(pid)
+                and (proc / "cwd").resolve() == Path(job["project"])
+                and args[1:5] == [b"-m", b"zonepick.workbench.jobs",
+                                   os.fsencode(directory), os.fsencode(job["nonce"])])
+    except (OSError, KeyError):
+        return False
+
+
+class Jobs:
+    def __init__(self, project, runs, *, scenes=None, archive=None):
+        self.project = Path(project).resolve()
+        self.root = Path(runs).absolute()
+        self.scenes = Path(scenes or self.project / "data/scenes").absolute()
+        self.archive = Path(archive or self.project / "experiments").absolute()
+
+    def directory(self, run_id):
+        return local_child(self.root, run_id)
+
+    def get(self, run_id):
+        directory = self.directory(run_id)
+        job = read(local_child(directory, "job.json"))
+        view = dict(job)
+        view.pop("nonce", None)
+        view.pop("project", None)
+        progress = directory / "progress.json"
+        if progress.is_file():
+            view["progress"] = read(progress)
+        if job["status"] == "running" and not live(job, directory):
+            if "pid" in job or time.time() - job["started_at"] > 30:
+                view.update(status="failed", failure="任务进程异常退出，已写入的日志与检查点仍可检查")
+        if "result" in view:
+            view["result"] = {k: v for k, v in view["result"].items() if k != "summary"}
+        return view
+
+    def list(self):
+        if not self.root.is_dir():
+            return []
+        jobs = []
+        for path in sorted(self.root.iterdir(), reverse=True):
+            if not path.is_symlink() and (path / "job.json").is_file():
+                try:
+                    jobs.append(self.get(path.name))
+                except (OSError, ValueError, KeyError):
+                    continue
+        return jobs
+
+    def log(self, run_id):
+        directory = self.directory(run_id)
+        path = local_child(directory, "console.log")
+        if not path.is_file():
+            return dict(text="独立 CLI 运行的终端输出由调用者保存。")
+        with path.open("rb") as stream:
+            stream.seek(max(0, path.stat().st_size - 32_768))
+            return dict(text=stream.read().decode(errors="replace"))
+
+    def dataset(self, name):
+        directory = local_child(self.scenes, name)
+        info = read(local_child(directory, "dataset_info.json"))
+        cfg = info["config"]
+        if cfg["dataset_version"] != name or not all(
+            cfg["counts"].get(split, 0) > 0 and (directory / split).is_dir() for split in ("train", "val")
+        ):
+            raise ValueError("数据集缺少训练或验证分片")
+        return directory, info
+
+    def checkpoint(self, identifier):
+        run_id, _, name = identifier.partition(".")
+        # 可读运行名中的数据版本不含点，检查点文件名保留 .pt。
+        path = local_child(local_child(self.project / "checkpoints", run_id), name)
+        if path.suffix != ".pt" or not path.is_file():
+            raise ValueError("检查点不可用")
+        return path
+
+    def resolve(self, payload, *, check_resume=True):
+        config = TrainingConfig.parse(payload)
+        directory, info = self.dataset(config.dataset)
+        cfg = info["config"]
+        if config.device not in ("cpu", "cuda:0"):
+            raise ValueError("工作台支持 CPU 或获准的单卡 CUDA")
+        if config.crop_seconds is not None and not 0 < round(config.crop_seconds * cfg["sample_rate"]) <= cfg["samples"]:
+            raise ValueError("片段长度超出场景长度")
+        if config.model_name == "spatialnet_small" and config.crop_seconds is None and cfg["samples"] < 64000:
+            raise ValueError("请填写适合该数据集的片段长度")
+        resume_path, resumed = None, 0
+        per_epoch = math.ceil(cfg["counts"]["train"] / config.batch_size)
+        consumed = 0
+        if config.resume:
+            resume_path = self.checkpoint(config.resume)
+            if check_resume:
+                from zonepick.training.train import load_model
+                _, state = load_model(resume_path)
+                old = state["compatibility"]
+                spec = state["model_config"]
+                crop = (config.crop_seconds if config.crop_seconds is not None else
+                        4 if config.model_name == "spatialnet_small" else None)
+                compatibility = dict(dataset_version=cfg["dataset_version"], split_hash=cfg["split_hash"],
+                                     batch_size=config.batch_size, seed=config.seed, amp=config.amp, lr=config.lr)
+                if crop is not None:
+                    compatibility["crop_samples"] = round(crop * 16000)
+                if (spec.get("name", "neural_baseline_v0") != config.model_name
+                        or spec["mic_count"] != config.mic_count
+                        or any(old.get(key) != value for key, value in compatibility.items())
+                        or old.get("crop_samples") != compatibility.get("crop_samples")):
+                    raise ValueError("续训须保持数据划分、模型、阵列和关键训练参数一致")
+                gamma = config.lr_decay or (0.99 if config.model_name == "spatialnet_small" else 0.995)
+                if not math.isclose(state["scheduler"]["gamma"], gamma):
+                    raise ValueError("续训须保持原学习率衰减系数")
+                resumed, consumed = state["step"], state["consumed"]
+        steps = min(config.steps, per_epoch * config.epochs - consumed // config.batch_size) if config.epochs else config.steps
+        scene_count = cfg["counts"]["train"]
+        def samples_after(updates):
+            epochs, remainder = divmod(updates, per_epoch)
+            return epochs * scene_count + min(scene_count, remainder * config.batch_size)
+        previous_updates = consumed // config.batch_size
+        samples = samples_after(previous_updates + steps) - samples_after(previous_updates)
+        cli_config = asdict(config) | dict(dataset=str(directory), resume=str(resume_path) if resume_path else None)
+        env = ["CUDA_DEVICE_ORDER=PCI_BUS_ID", f"CUDA_VISIBLE_DEVICES={GPU_UUID if config.device == 'cuda:0' else ''}", "PYTHONPATH=src"]
+        # 管理式等效命令接受同一 JSON，仍执行设备核对和任务互斥。
+        command = ("PYTHONPATH=src python -m zonepick train-config /dev/stdin <<'ZONEPICK_CONFIG'\n"
+                   + json.dumps(asdict(config), ensure_ascii=False, indent=2) + "\nZONEPICK_CONFIG")
+        return dict(config=asdict(config), resolved=cli_config, command=command,
+                    direct_command=shlex.join([*env, "python", "-m", "zonepick", *TrainingConfig(**cli_config).argv()]),
+                    samples=samples, train_scenes=scene_count, dataset_bytes=info.get("quality", {}).get("bytes"),
+                    steps_per_epoch=per_epoch, planned_steps=steps, initial_step=resumed,
+                    budget_seconds=config.time_budget, timezone=TIMEZONE)
+
+    def _historical_resumes(self, existing):
+        from zonepick.experiments import read_archive
+        if not (self.archive / "INDEX.csv").is_file():
+            return []
+        resumes = []
+        for entry in read_archive(self.archive):
+            if entry["status"] == "invalidated" or not entry["evaluation_protocol"].startswith("neural-training"):
+                continue
+            for run in read_archive(self.archive, entry["experiment_id"])["runs"]:
+                meta = run["metadata"]
+                stats = run.get("statistics.json") or {}
+                identifier = stats.get("latest_checkpoint_id") or (meta.get("checkpoint") or {}).get("id")
+                if not identifier or identifier in existing:
+                    continue
+                try:
+                    self.checkpoint(identifier)
+                    root = self.archive / entry["result_path"] / "repetitions" / meta["run_id"]
+                    recorded = read(local_child(root, "config.json"))
+                    before = recorded["train"]
+                    if not {"batch_size", "seed", "amp", "lr"} <= before.keys():
+                        continue
+                    _, info = self.dataset(meta["dataset_version"])
+                    resume_options = dict(dataset=meta["dataset_version"], resume=identifier,
+                        model_name=meta["model"]["name"], mic_count=meta["mic_counts"][0],
+                        device="cuda:0" if before["amp"] else "cpu", amp=before["amp"],
+                        batch_size=before["batch_size"], lr=before["lr"], seed=before["seed"],
+                        lr_decay=recorded.get("scheduler_gamma"), workers=recorded.get("workers", 0),
+                        crop_seconds=before["crop_samples"]/16000 if before.get("crop_samples") else None,
+                        validation_interval=recorded.get("validation_interval"),
+                        validation_samples=len(recorded["validation_indices"]) if recorded.get("validation_indices")
+                        else None)
+                    config = TrainingConfig.parse(resume_options)
+                    if before.get("split_hash") != info["config"]["split_hash"]:
+                        continue
+                except (ValueError, OSError, KeyError):
+                    continue
+                resumes.append(dict(id=identifier, config=asdict(config)))
+                existing.add(identifier)
+        return resumes
+
+    def record_cli_training(self, config, result):
+        """让独立 CLI 的本地标准数据集运行也能进入待处理列表。"""
+        dataset = Path(config.dataset).resolve()
+        if dataset.parent != self.scenes or not result.get("run"):
+            return
+        directory = Path(result["run"]).resolve().parent
+        if directory.parent != self.root or not directory.is_dir():
+            return
+        data = asdict(config)
+        data["dataset"] = dataset.name
+        if config.resume:
+            resume = Path(config.resume).resolve()
+            data["resume"] = (f"{resume.parent.name}.{resume.name}"
+                              if resume.parent.parent == self.project / "checkpoints" else None)
+        job_file = local_child(directory, "job.json")
+        with lock(self.root / ".jobs.lock"):
+            if not job_file.exists():
+                dump(job_file, dict(kind="train", config=data, run_id=directory.name, status="pending",
+                     started_at=time.time() - result["elapsed_s"], date=datetime.now(ZoneInfo(TIMEZONE)).isoformat(),
+                     result=result))
+
+    def settings(self):
+        path = self.root / ".training-presets.json"
+        user = read(path) if path.is_file() else {}
+        datasets = []
+        if self.scenes.is_dir():
+            for path in sorted(self.scenes.iterdir()):
+                try:
+                    _, info = self.dataset(path.name)
+                except (ValueError, OSError, KeyError):
+                    continue
+                datasets.append(dict(id=path.name, counts=info["config"]["counts"]))
+        resumes = []
+        for job in self.list():
+            if job["kind"] == "train" and job["status"] in ("pending", "archived", "failed"):
+                identifier = f'{job["run_id"]}.latest.pt'
+                try:
+                    self.checkpoint(identifier)
+                except ValueError:
+                    continue
+                resumes.append(dict(id=identifier, config=job["config"]))
+        resumes.extend(self._historical_resumes({item["id"] for item in resumes}))
+        return dict(models=MODELS, datasets=datasets, presets=BUILTINS | user, resumes=resumes)
+
+    def preset(self, name, payload):
+        if not isinstance(name, str) or not name.strip() or len(name) > 48 or name in BUILTINS:
+            raise ValueError("请输入独立的预设名称")
+        config = self.resolve(payload, check_resume=False)["config"]
+        config["resume"] = None
+        path = self.root / ".training-presets.json"
+        with lock(self.root / ".jobs.lock"):
+            saved = read(path) if path.is_file() else {}
+            saved[name.strip()] = config
+            dump(path, saved)
+        return self.settings()
+
+    def start(self, payload):
+        with lock(self.root / ".jobs.lock"):
+            plan = self.resolve(payload)
+            config = plan["config"]
+            if any(job["kind"] == "train" and job["status"] == "running" and job["config"] == config
+                   for job in self.list()):
+                raise ValueError("此配置已有运行中的训练")
+            gpu = config["device"] == "cuda:0"
+            if gpu:
+                # 旧 CLI GPU 任务亦通过设备占用或工作台快照识别。
+                for path in self.root.glob("*/progress.json"):
+                    data = read(path)
+                    if (data.get("status") == "running" and str(data.get("device")).startswith("cuda")
+                            and data.get("pid") and data.get("process_started")
+                            and process_started(data["pid"]) == data["process_started"]):
+                        raise ValueError("已有 ZonePick GPU 训练")
+                with lock(self.project / "checkpoints/.gpu-81.lock", blocking=False) as fd:
+                    allowed_gpu()
+                    return self._spawn("train", plan, fd)
+            return self._spawn("train", plan)
+
+    def evaluate(self, run_id, limit, perceptual=False):
+        if type(limit) is not int or not 1 <= limit <= 1000 or type(perceptual) is not bool:
+            raise ValueError("验证场景数须在 1–1000 内")
+        with lock(self.root / ".jobs.lock"):
+            source = self.get(run_id)
+            if source["kind"] != "train" or source["status"] not in ("pending", "archived"):
+                raise ValueError("训练结束后可启动验证评测")
+            config = source["config"]
+            check = (source.get("result") or {}).get("best_checkpoint_id")
+            if not check:
+                raise ValueError("当前运行没有最佳检查点")
+            path = self.checkpoint(check)
+            dataset, _ = self.dataset(config["dataset"])
+            return self._spawn("evaluate", dict(config=config, resolved=dict(dataset=str(dataset),
+                checkpoint=str(path), limit=limit, perceptual=perceptual), source_run=run_id))
+
+    def _spawn(self, kind, plan, gpu_fd=None):
+        from uuid import uuid4
+        cfg = plan["config"]
+        budget = f'{plan["planned_steps"]}steps' if kind == "train" else f'{plan["resolved"]["limit"]}val'
+        directory = self.directory(run_name(cfg["model_name"], cfg["mic_count"], cfg["dataset"], budget))
+        directory.mkdir()
+        job = dict(plan, kind=kind, project=str(self.project), run_id=directory.name, nonce=uuid4().hex,
+                   status="running", started_at=time.time(), date=datetime.now(ZoneInfo(TIMEZONE)).isoformat())
+        dump(directory / "job.json", job)
+        env = os.environ.copy()
+        for name in ("WORLD_SIZE", "LOCAL_RANK", "RANK", "MASTER_ADDR", "MASTER_PORT"):
+            env.pop(name, None)
+        env.update(PYTHONPATH=str(Path(__file__).resolve().parents[2]), CUDA_DEVICE_ORDER="PCI_BUS_ID",
+                   CUDA_VISIBLE_DEVICES=GPU_UUID if gpu_fd is not None else "",
+                   OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+        try:
+            with (directory / "console.log").open("wb") as stream:
+                process = subprocess.Popen([sys.executable, "-m", __name__.replace("__main__", "zonepick.workbench.jobs"),
+                                            str(directory), job["nonce"]], cwd=self.project, env=env,
+                                           stdin=subprocess.DEVNULL, stdout=stream, stderr=stream, start_new_session=True,
+                                           pass_fds=(gpu_fd,) if gpu_fd is not None else ())
+            # 仅回收退出状态。任务生命周期由磁盘记录和实际进程身份决定。
+            from threading import Thread
+            Thread(target=process.wait, daemon=True).start()
+        except OSError as error:
+            dump(directory / "job.json", dict(job, status="failed", failure=str(error)))
+            raise
+        return self.get(directory.name)
+
+    def stop(self, run_id):
+        directory = self.directory(run_id)
+        job = read(local_child(directory, "job.json"))
+        if job["kind"] != "train" or job["status"] != "running" or not live(job, directory):
+            raise ValueError("没有已核实的可停止训练进程")
+        # 文件请求由已核实的工作进程自行接收，避免 PID 回收竞争。
+        dump(local_child(directory, "stop.json"), {"nonce": job["nonce"]})
+        return dict(run_id=run_id, stopping=True)
+
+
+def worker(directory, nonce):
+    path = local_child(directory, "job.json")
+    job = read(path)
+    if job["nonce"] != nonce or Path.cwd() != Path(job["project"]):
+        raise ValueError("任务启动身份不匹配")
+    stopped = False
+
+    def stop_early(_signum, _frame):
+        nonlocal stopped
+        stopped = True
+
+    signal.signal(signal.SIGTERM, stop_early)
+    job.update(pid=os.getpid(), process_started=process_started(os.getpid()))
+    dump(path, job)
+    def poll_stop():
+        marker = directory / "stop.json"
+        return stopped or (marker.is_file() and read(marker).get("nonce") == nonce)
+
+    try:
+        resolved = job["resolved"]
+        if job["kind"] == "train":
+            from zonepick.training.train import train
+            config = TrainingConfig.parse(resolved)
+            if config.device == "cuda:0" and not poll_stop():
+                verify_cuda_mapping()
+            result = train(config.dataset, **config.kwargs(), managed_run=directory, poll_stop=poll_stop)
+        else:
+            from zonepick.evaluation.benchmark import evaluate
+            result = evaluate(**resolved, split="val", mic_counts=(job["config"]["mic_count"],),
+                              workers=2, publication_run=directory)
+        job.update(status="pending", result=result)
+    except Exception as error:
+        job.update(status="failed", failure=str(error))
+        raise
+    finally:
+        dump(path, job)
+
+
+if __name__ == "__main__":
+    worker(Path(sys.argv[1]), sys.argv[2])

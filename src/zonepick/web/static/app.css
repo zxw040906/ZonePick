@@ -8,3 +8,15 @@
 
 .toolbar .field{display:grid;gap:3px;color:var(--muted);font-size:11px}.toolbar .field button{color:var(--ink)}.toolbar .field button[aria-pressed=true]{color:white}
 @media(max-width:780px){.scene-grid>.stack{display:contents}.scene-grid>.stack:first-child>.panel:nth-child(2){order:3}.scene-grid>.stack:first-child>.panel:nth-child(3){order:4}}
+
+.train-fields{grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.6rem}
+.train-fields input:not([type=checkbox]),.train-fields select{width:100%;min-width:0}
+.train-fields label{min-width:0}
+#training-console>.panel,#storage-console>.panel{margin-block:1rem}
+#training-console pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:22rem;overflow:auto}
+#job-select{max-width:100%;text-overflow:ellipsis}
+#save-dialog{width:min(680px,95vw);max-height:90vh;border:1px solid #ccd5e8;border-radius:12px;padding:1.3rem}
+#save-dialog::backdrop{background:#14234580}
+#save-form label{display:block;margin-bottom:.55rem}
+#save-form textarea,#save-form input[type=text],#save-form input[name=title]{display:block;width:100%}
+#eval-limit,#cache-days,#cache-gib{width:6rem}

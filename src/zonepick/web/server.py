@@ -7,6 +7,7 @@
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import subprocess
 import mimetypes
 import hashlib
 import os
@@ -24,7 +25,7 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js"}
+STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js"}
 PAGES = {"/", "/scene", "/experiments", "/training", "/datasets", "/system"}
 
 
@@ -350,13 +351,36 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             names = ("dataset", "split", "scene", "mic", "algorithm", "checkpoint")
             scene_args = lambda: [int(params[k]) if k == "mic" else params.get(k, "") for k in names]
             if route == "health":
-                self._send_json(200, {"service": "ZonePick", "identity": identity, "version": 2})
+                self._send_json(200, {"service": "ZonePick", "identity": identity, "version": 2,
+                                      "training_console": hasattr(workbench, "jobs")})
             elif route == "scene":
                 self._send_json(200, workbench.scene(*scene_args()))
             elif route == "audio":
                 self._audio(workbench.audio(*scene_args(), params["kind"], params["channel"]))
             elif route == "diagnostic-audio":
                 self._audio(workbench.diagnostic_audio(params["id"], params["run"], params["name"]))
+            elif route == "training-settings":
+                self._send_json(200, workbench.jobs.settings())
+            elif route == "training-runs":
+                self._send_json(200, workbench.jobs.list())
+            elif route == "training-log":
+                self._send_json(200, workbench.jobs.log(params["id"]))
+            elif route == "training-result":
+                directory = workbench.jobs.directory(params["id"]) / "publication"
+                self._send_json(200, {name: json.loads((directory / f"{name}.json").read_text())
+                                      for name in ("metadata", "statistics")})
+            elif route == "training-history":
+                import csv
+                directory = workbench.jobs.directory(params["id"])
+                with (directory / "training_history.csv").open() as stream:
+                    self._send_json(200, list(csv.DictReader(stream))[-2000:])
+            elif route == "evaluation-summary":
+                import csv
+                directory = workbench.jobs.directory(params["id"]) / "publication"
+                with (directory / "summary.csv").open() as stream:
+                    self._send_json(200, list(csv.DictReader(stream)))
+            elif route == "storage":
+                self._send_json(200, workbench.results.inventory())
             elif route == "datasets":
                 self._send_json(200, workbench.datasets())
             elif route == "system":
@@ -366,6 +390,12 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             elif route == "scene-metrics":
                 self._send_json(200, workbench.scene_metrics(params["id"], params["run"],
                                                             int(params.get("page", 1)), params.get("algorithm")))
+            elif route == "attachment":
+                file = workbench.attachment(params["id"], params["run"], params["file"])
+                if file.suffix == ".wav":
+                    self._audio(file.read_bytes())
+                else:
+                    self._send(200, file.read_bytes(), "text/plain; charset=utf-8")
             elif route == "export":
                 file = workbench.export(params["id"], params["run"], params["file"])
                 self._send(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or "application/octet-stream")
@@ -462,8 +492,50 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             except Exception:  # 未预期异常不把内部细节暴露给浏览器
                 self._send_error(500, "服务内部错误")
 
+        def _local_action(self, path):
+            from ipaddress import ip_address
+            host = self.headers.get("Host", "")
+            hostname = urlsplit("//" + host).hostname
+            origin = self.headers.get("Origin")
+            if (hostname not in ("127.0.0.1", "localhost", "::1")
+                    or not ip_address(self.client_address[0]).is_loopback
+                    or origin is not None and origin not in ("http://" + host, "https://" + host)
+                    or self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site")):
+                raise ValueError("训练与存储操作仅允许本机工作台访问")
+            if self.headers.get_content_type() != "application/json":
+                raise ValueError("请求需要 application/json")
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 1024 * 1024:
+                raise ValueError("无效请求体")
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError("请求体须为 JSON 对象")
+            jobs, results = workbench.jobs, workbench.results
+            actions = {
+                "training-plan": lambda: jobs.resolve(data),
+                "training-start": lambda: jobs.start(data),
+                "training-stop": lambda: jobs.stop(data["id"]),
+                "training-preset": lambda: jobs.preset(data["name"], data["config"]),
+                "training-evaluate": lambda: jobs.evaluate(data["id"], data["limit"], data.get("perceptual", False)),
+                "training-save-preview": lambda: results.preview(data["id"], data["options"]),
+                "training-save": lambda: results.save(data["id"], **{k: v for k, v in data.items() if k != "id"}),
+                "training-discard": lambda: results.discard(data["id"], data.get("confirm")),
+                "storage-cache": lambda: results.cleanup(data.get("days", 7), data.get("gib", 5), data.get("expected")),
+                "storage-checkpoints": lambda: results.historical_checkpoints(data.get("expected")),
+            }
+            if path not in actions:
+                self._send_error(404, "接口不存在")
+            else:
+                self._send_json(200, actions[path]())
+
         def do_POST(self):
             path = urlsplit(self.path).path
+            if path.startswith(("/api/v2/training-", "/api/v2/storage-")):
+                try:
+                    self._local_action(path.rsplit("/", 1)[-1])
+                except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+                    self._send_error(400, error)
+                return
             if path == "/api/scenarios/custom":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))

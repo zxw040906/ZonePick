@@ -9,7 +9,9 @@ import signal
 import subprocess
 from threading import current_thread, main_thread
 from time import perf_counter
-from uuid import uuid4
+import math
+
+from zonepick.training.config import TIMEZONE, run_name
 
 import numpy as np
 import torch
@@ -94,7 +96,8 @@ def _zone_metrics(estimate, target, baseline):
 def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
           seed=42, device="cpu", amp=False, resume=None, loss_name="l1", validation_batches=4, lr=0.001,
           model_name="neural_baseline_v0", crop_seconds=None, validation_interval=None,
-          validation_samples=None, time_budget=None, validate_initial=False):
+          validation_samples=None, time_budget=None, validate_initial=False, epochs=None,
+          lr_decay=None, keep_recent=0, keep_every=None, managed_run=None, poll_stop=None):
     world = int(os.environ.get("WORLD_SIZE", "1"))
     device = torch.device(device)
     if model_name == "spatialnet_small" and (world > 1 or (device.type == "cuda" and
@@ -110,7 +113,8 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
             return _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                           amp, resume, loss_name, validation_batches, lr, model_name, crop_seconds,
                           validation_interval, validation_samples, time_budget, validate_initial,
-                          stop_requested, perf_counter())
+                          lambda: stop_requested() or (poll_stop is not None and poll_stop()),
+                          perf_counter(), epochs, lr_decay, keep_recent, keep_every, managed_run)
     finally:
         if dist.is_initialized():
             dist.destroy_process_group()
@@ -118,7 +122,8 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
 
 def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
            amp, resume, loss_name, validation_batches, lr, model_name, crop_seconds,
-           validation_interval, validation_samples, time_budget, validate_initial, stop_requested, started):
+           validation_interval, validation_samples, time_budget, validate_initial, stop_requested, started, epochs, lr_decay,
+           keep_recent, keep_every, managed_run):
     world = dist.get_world_size() if dist.is_initialized() else 1
     rank = dist.get_rank() if dist.is_initialized() else 0
     if world > 1 and resume:
@@ -158,7 +163,8 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     network = (DistributedDataParallel(model, device_ids=[device.index] if device.type == "cuda" else None)
                if world > 1 else model)
     optimizer = (torch.optim.Adam if spatial else torch.optim.AdamW)(model.parameters(), lr=lr)
-    scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=0.99 if spatial else 0.995)
+    gamma = lr_decay if lr_decay is not None else (0.99 if spatial else 0.995)
+    scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=gamma)
     bf16 = spatial and amp and torch.cuda.is_bf16_supported()
     scaler = torch.amp.GradScaler("cuda", enabled=amp and not bf16)
     step, epoch, consumed, best = 0, 0, 0, float("inf")
@@ -169,6 +175,8 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
             raise ValueError("Checkpoint and current training configuration differ")
         model.load_state_dict(state["model"])
         optimizer.load_state_dict(state["optimizer"])
+        if not math.isclose(state["scheduler"]["gamma"], gamma):
+            raise ValueError("续训须使用原学习率衰减系数")
         scheduler.load_state_dict(state["scheduler"])
         scaler.load_state_dict(state["scaler"])
         step, epoch, consumed, best = (state[key] for key in ("step", "epoch", "consumed", "best"))
@@ -179,10 +187,26 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
         if device.type == "cuda" and state["cuda_rng"] is not None:
             torch.cuda.set_rng_state(state["cuda_rng"], device)
     start_step = step
-    run_key = f"baseline-{uuid4().hex}"
+    run_dir = Path(managed_run) if managed_run else Path("runs") / run_name(
+        model_name, mic_count, config["dataset_version"], f"{steps}steps")
+    if world > 1:
+        paths = [str(run_dir) if rank == 0 else None]
+        dist.broadcast_object_list(paths, src=0)
+        run_dir = Path(paths[0])
+    run_key = run_dir.name
     checkpoint_dir = Path("checkpoints") / run_key
+    start_epoch = epoch
+    requested_steps = steps
+    if epochs is not None:
+        per_rank = math.ceil(len(train_set) / world)
+        steps = min(steps, epochs * math.ceil(per_rank / batch_size) - consumed // batch_size)
     if rank == 0:
         checkpoint_dir.mkdir(parents=True)
+        if best_checkpoint and Path(best_checkpoint).is_file():
+            os.link(best_checkpoint, checkpoint_dir / "best.pt")
+            best_checkpoint = str(checkpoint_dir / "best.pt")
+        else:
+            best_checkpoint, best = None, float("inf")
     history = []
     validation_count = min(len(val_set), validation_samples or validation_batches * batch_size)
     validation_indices = (val_set.validation_indices(validation_count) if validation_samples is not None
@@ -220,8 +244,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
         return None
 
     progress = Progress(run_key, dataset=config["dataset_version"], device=device, mic_count=mic_count,
-                        initial=start_step, total=start_step + steps) if rank == 0 else None
-    run_dir = Path("runs") / run_key
+                        initial=start_step, total=start_step + steps, root=run_dir.parent) if rank == 0 else None
     logging = SummaryWriter(str(run_dir / "tensorboard")) if rank == 0 else nullcontext()
     csv_log = (run_dir / "training_history.csv").open("w", newline="") if rank == 0 else nullcontext()
     latest = checkpoint_dir / "latest.pt"
@@ -300,12 +323,17 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
             nonlocal best, best_checkpoint
             if value < best:
                 best = value
-                path = checkpoint_dir / f"best-{step}.pt"
+                path = checkpoint_dir / "best.pt"
                 best_checkpoint = str(path)
                 _save_checkpoint(state_dict(), path)
             _save_checkpoint(state_dict(), latest)
-            # 保留已有工具使用的按步检查点标识，并与 latest 共用文件内容。
-            os.link(latest, checkpoint_dir / f"step-{step}.pt")
+            if keep_every and step % keep_every == 0:
+                os.link(latest, checkpoint_dir / f"keep-{step}.pt")
+            if keep_recent:
+                os.link(latest, checkpoint_dir / f"step-{step}.pt")
+                recent = sorted(checkpoint_dir.glob("step-*.pt"), key=lambda path: int(path.stem[5:]))
+                for expired in recent[:-keep_recent]:
+                    expired.unlink()
             progress.update(best_val_loss=best, latest_checkpoint=latest.name, best_checkpoint=best_checkpoint,
                             step=step, epoch=epoch)
 
@@ -397,7 +425,9 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                     train=compatibility, architecture=train_config, start_step=start_step,
                     validation_batches=validation_batches, validation_indices=validation_indices,
                     validation_interval=validation_interval, time_budget_s=time_budget,
-                    workers=workers, requested_steps=steps, world_size=world, precision=precision,
+                    workers=workers, requested_steps=requested_steps, planned_steps=steps, requested_epochs=epochs, start_epoch=start_epoch,
+                    timezone=TIMEZONE.replace("/", "-"), keep_recent=keep_recent, keep_every=keep_every,
+                    world_size=world, precision=precision,
                     optimizer=type(optimizer).__name__, gradient_clip=5.0, scheduler_gamma=scheduler.gamma)
     if spatial:
         from zonepick.training.spatialnet import FFT_SIZE, HOP_SIZE, UPSTREAM
@@ -419,14 +449,14 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     if resume:
         stats["resume_checkpoint_id"] = f"{Path(resume).parent.name}.{Path(resume).name}"
         stats["resume_checkpoint_sha256"] = hashlib.sha256(Path(resume).read_bytes()).hexdigest()
-    published_checkpoint = Path(best_checkpoint) if spatial and best_checkpoint else checkpoint_dir / f"step-{step}.pt"
+    published_checkpoint = Path(best_checkpoint) if best_checkpoint else latest
     checkpoint = {"id": f"{published_checkpoint.parent.name}.{published_checkpoint.name}",
                   "sha256": hashlib.sha256(published_checkpoint.read_bytes()).hexdigest()}
     stats["latest_checkpoint_sha256"] = sha
     publication = create_run(resolved, "training", {model_name: {}}, statistics=stats,
                              environment=environment, model={"name": model_name, **train_config},
                              checkpoint=checkpoint, steps=step, tables={"training_history.csv": history},
-                             mic_counts=(mic_count,))
+                             mic_counts=(mic_count,), publication_run=run_dir)
     progress.update(force=True, status="completed", publication_run=publication.parent.name)
     return {"run_id": run_key, "run": str(publication), "checkpoint": str(latest),
             "best_checkpoint": best_checkpoint, **stats}

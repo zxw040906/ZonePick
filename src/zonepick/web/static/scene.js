@@ -150,7 +150,7 @@ export async function scene(view, query) {
     const list=rows.map(r=>`<article class="zone" style="--zone:var(--${r.id.toLowerCase()})"><div class="row between"><h3>${r.id} · ${names[r.id]}</h3><span class="badge ${r.active?'good':''}">${r.active?(r.activity ? `活动 ${num(r.activity.filter(Boolean).length/r.activity.length*100,0)}%` : '有信号'):(r.occupied?'在座静音':'空区')}</span></div>
       <div class="metrics"><small>SI-SDR <b>${num(r.si_sdr_db)}</b> dB</small><small>SI-SDRi <b>${num(r.si_sdri_db)}</b> dB</small></div>
       <div><strong>目标参考 Reference</strong>${player(`reference-${r.id}`,url('reference',r.id))}</div>
-      ${selectedOutput ? `<div><strong>算法输出 Estimate</strong>${player(`estimate-${r.id}`,url('estimate',r.id))}</div>` : '<p class="notice">Estimate 未运行</p>'}
+      ${selectedOutput ? `<div><strong>算法输出 Estimate</strong>${player(`estimate-${r.id}`,url('estimate',r.id))}<a href="${esc(url('estimate',r.id))}" download="${esc(state.scene)}-${r.id}.wav">保存 WAV</a></div>` : '<p class="notice">Estimate 未运行</p>'}
     </article>`).join('');
     results.innerHTML = `<div class="grid scene-grid"><div class="stack">
       ${panel('car','车厢布局','Cabin Layout',`<div class="row"><button id="geometry-mode">${perspective?'俯视':'三维视角'}</button><span class="chip">${detail.channels.length} MIC</span></div><div id="cabin-picture">${cabin(detail,perspective)}</div>`)}

@@ -1,3 +1,4 @@
+import {trainingConsole, storageConsole} from './console.js';
 import { $, api, badge, chart, esc, hero, icon, note, num, options, panel, request, table, units, uri } from './ui.js';
 
 const displayNames={aishell3:'AISHELL-3',librispeech:'LibriSpeech',dns_noise:'DNS 噪声',dns_rirs:'DNS RIR',mcvampire:'McVAMPIRE',cavemove:'CAVEMOVE'};
@@ -67,6 +68,7 @@ export async function experiments(view, query) {
   const stored=JSON.parse(sessionStorage.getItem('zonepick.experiments')||'{}');
   const split=(entry,key)=>entry[key]?.split('|').filter(Boolean)||[];
   view.innerHTML=hero('实验评测','Experiments','查阅实验配置、可复现结果和历史运行。')+
+  `<p><a data-nav href="/training#job-select">查看本地待处理运行 →</a></p>`+
   `<div class="panel toolbar" id="filters"><label>实验 ID <input id="filter-id" placeholder="EXP-…" value="${esc(stored.id||'')}"></label>
   ${filterKeys.map(([key,label])=>`<label>${label}<select id="filter-${key}">${options([['','全部'],...[...new Set(list.flatMap(e=>split(e,key)))].sort()],stored[key])}</select></label>`).join('')}
   <label>运行日期 <input id="filter-date" type="date" value="${esc(stored.date||'')}"></label><button id="filter-reset">重置</button></div>
@@ -83,7 +85,7 @@ export async function experiments(view, query) {
       if(selected!==id)return;
       const entry=detail.experiment;
       const best=compareRun(detail) || detail.runs.at(-1);
-      target.innerHTML=`<section class="panel"><div class="row between"><h2>${icon('flask')} ${esc(id)} · ${esc(title(entry))}</h2>${badge(entry.status)}</div>
+      target.innerHTML=`<section class="panel"><div class="row between"><h2>${icon('flask')} ${esc(id)} · ${esc(detail.description?.match(/^# (.+)$/m)?.[1] || title(entry))}</h2>${badge(entry.status)}</div>
       <div class="row"><span class="chip">${esc(entry.dataset_version)}</span><span class="chip">${esc(entry.evaluation_protocol)}</span><span class="chip">${esc(entry.category)}</span></div>
       <details open><summary>研究问题与实验说明</summary><pre>${esc(detail.description)}</pre></details>
       <label>运行记录 <select id="exp-run">${options(detail.runs.map(run=>[run.metadata.run_id,run.metadata.run_id]),best?.metadata.run_id)}</select></label></section><div id="run-detail" class="stack"></div>`;
@@ -103,6 +105,7 @@ export async function experiments(view, query) {
         ${panel('folder','归档信息与导出','Archive',`<div class="row">${run.files.map(name=>`<a class="chip" href="${esc(download(name))}" download="${esc(name)}">${esc(name)} ↓</a>`).join('')}</div>
         <details><summary>配置、提交与检查点</summary><pre>${esc(JSON.stringify({metadata:run.metadata,config:run.config,statistics:run['statistics.json']},null,2))}</pre></details>
         <details><summary>归档图表（${run.figures.length}）</summary><div class="gallery">${run.figures.filter(f=>f.endsWith('.png')).map(name=>`<div><a href="${esc(download(name))}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(download(name))}" alt="${esc(name)}"></a><a href="${esc(download(name.replace(/png$/,'svg')))}" download>SVG ↓</a></div>`).join('') || note(empty)}</div></details>`)}
+        ${run.attachments?.length?panel('wave','本地实验附件','',run.attachments.map(name=>`<p><a href="${esc(uri('/api/v2/attachment',{id,run:run.metadata.run_id,file:name}))}" download="${esc(name)}">${esc(name)} ↓</a></p>`).join('')):''}
         ${run.diagnostic_listening ? panel('wave','未训练模型的 CPU 诊断试听','',`<p class="muted">随机初始化，0 步训练。只验证音频通路，无法用于性能结论。</p><div class="grid two">${['mixture','FL','FR','RL','RR','FL-reference','FR-reference','RL-reference','RR-reference'].map(name=>`<div>${esc(name)}<audio controls preload="none" src="${esc(uri('/api/v2/diagnostic-audio',{id,run:run.metadata.run_id,name}))}"></audio></div>`).join('')}</div>`) : panel('wave','试听样例','Audio',`<p class="muted">该历史归档未保存试听音频。可使用同数据版本打开场景试听。</p><a data-nav href="${esc(uri('/scene',{dataset:entry.dataset_version,mic:run.metadata.mic_counts[0] || 8,algorithm:rows[0]?.algorithm || 'identity'}))}">前往场景试听 →</a>`)}`;
         const metric=el('#experiment-metric'), algorithm=el('#experiment-algorithm'), heat=el('#heat-condition');
         const plot=()=>{el('#experiment-chart').innerHTML=chart(rows.filter(r=>!algorithm.value||r.algorithm===algorithm.value),{y:metric.value,unit:metric.selectedOptions[0].text});};
@@ -153,8 +156,8 @@ export async function training(view) {
   const detail=await archive(entry?.experiment_id);
   const completed=detail?.runs.filter(r=>r.history?.length)||[];
   const selected=completed.findLast(r=>r.metadata.checkpoint && r.metadata.environment.device?.startsWith('cuda'))||completed.at(-1);
-  view.innerHTML=hero('模型训练','Training','只读监控 ZonePick 训练进度、检查点与历史损失。')+
-  `<div id="live-training" class="grid"></div><div class="panel toolbar"><label>历史运行 <select id="training-run">${options(detail?.runs.map(r=>[r.metadata.run_id,r.metadata.run_id])||[],selected?.metadata.run_id)}</select></label><button id="training-refresh">刷新状态</button></div><div id="training-content"></div>`;
+  view.innerHTML=hero('模型训练','Training','配置并启动训练，查看指标与保存实验。')+
+  `<div id="training-console"></div><div id="live-training" class="grid"></div><div class="panel toolbar"><label>历史运行 <select id="training-run">${options(detail?.runs.map(r=>[r.metadata.run_id,r.metadata.run_id])||[],selected?.metadata.run_id)}</select></label><button id="training-refresh">刷新状态</button></div><div id="training-content"></div>`;
   const select=$('#training-run',view);
   function render() {
     const run=detail?.runs.find(r=>r.metadata.run_id===select.value), target=$('#training-content',view);
@@ -185,8 +188,9 @@ export async function training(view) {
   }
   select.onchange=render;render();$('#training-refresh',view).onclick=refresh;
   await refresh();
+  const disposeConsole=await trainingConsole($('#training-console',view));
   const timer=setInterval(refresh,10000);
-  return ()=>clearInterval(timer);
+  return ()=>{clearInterval(timer);disposeConsole();};
 }
 export async function datasets(view) {
   const data=await api('datasets');
@@ -208,5 +212,6 @@ export async function system(view) {
   view.innerHTML=hero('运行环境','System','查看主机资源、软件依赖与工作区版本。')+
   `<div class="grid four">${card('cpu','处理器',state.cpu,'服务器 CPU')}${card('layers','内存',units(state.memory.MemTotal),`可用 ${units(state.memory.MemAvailable)}`)}${card('db','磁盘',units(state.disk.total),`可用 ${units(state.disk.free)}`)}${card('folder','Git',state.git,`${state.branch || '游离 HEAD'} · 本地跟踪 ${state.upstream || '无'}`)}</div>
   <div class="grid two">${panel('cpu','物理 GPU','Host Resources',table(state.gpu,[['index','设备'],['name','型号'],['used','已用 MiB'],['total','总 MiB'],['utilization','利用率 %']])+`<p class="muted">主机总占用包含其他任务。ZonePick 默认训练预算为单卡。项目当前任务：${esc(state.training?.run_id || '未检测到')}。</p>`)}
-  ${panel('layers','科研依赖','Runtime',table(software,[['name','包'],['version','已安装版本']]))}</div>`;
+  ${panel('layers','科研依赖','Runtime',table(software,[['name','包'],['version','已安装版本']]))}</div><div id="storage-console"></div>`;
+  storageConsole($('#storage-console',view));
 }

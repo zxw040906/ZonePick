@@ -47,19 +47,23 @@ def read_json(path):
 
 
 class Workbench:
-    def __init__(self, project, runs, dataset_paths, *, archive=None, scenes=None):
+    def __init__(self, project, runs, dataset_paths, *, archive=None, scenes=None, managed_runs=None):
         self.project = project
         self.archive = archive or project / "experiments"
         self.scenes = scenes or project / "data/scenes"
         self.runs = runs
         self.cache = runs / "web-v2-preview"
         self.dataset_paths = dataset_paths
+        from zonepick.workbench.jobs import Jobs
+        from zonepick.workbench.results import Results
+        self.jobs = Jobs(project, managed_runs or runs, scenes=self.scenes, archive=self.archive)
+        self.results = Results(self)
 
     def system(self):
         from zonepick.training.progress import process_started
 
         current = []
-        for path in self.runs.glob("baseline-*/progress.json"):
+        for path in self.runs.glob("*/progress.json"):
             try:
                 if path.is_symlink() or not path.resolve().is_relative_to(self.runs.resolve()):
                     continue
@@ -108,11 +112,10 @@ class Workbench:
         return config, file, number % size
 
     def checkpoints(self, dataset=None, mic=None, algorithm=None):
-        if not (self.archive / "INDEX.csv").is_file():
-            return []
         root = self.project / "checkpoints"
         output = {}
-        for exp in read_archive(self.archive):
+        entries = read_archive(self.archive) if (self.archive / "INDEX.csv").is_file() else []
+        for exp in entries:
             if not exp["category"].startswith("neural") or exp["status"] == "invalidated":
                 continue
             for run in read_archive(self.archive, exp["experiment_id"])["runs"]:
@@ -131,14 +134,45 @@ class Workbench:
                 path = child(root, directory, filename)
                 output[check["id"]] = dict(check, exists=path.is_file(), run_id=meta["run_id"],
                                            step=meta.get("training_steps"), date=meta["date"])
+        for job in self.jobs.list():
+            cfg = job["config"]
+            result = job.get("result") or {}
+            identifier = result.get("best_checkpoint_id")
+            if (job["kind"] != "train" or job["status"] not in ("pending", "archived") or not identifier
+                    or dataset and cfg["dataset"] != dataset or mic and cfg["mic_count"] != mic
+                    or algorithm and cfg["model_name"] != algorithm):
+                continue
+            try:
+                path = self.jobs.checkpoint(identifier)
+            except (OSError, ValueError):
+                continue
+            output[identifier] = dict(id=identifier, sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                                      exists=True, run_id=job["run_id"], step=result.get("end_step"),
+                                      date=job["date"], status=job["status"])
         return list(output.values())
 
-    def _estimate_path(self, config, scene, mic, algorithm, checkpoint, shard):
-        key = json.dumps([2, config, scene, mic, algorithm, checkpoint,
-                          shard.stat().st_mtime_ns], sort_keys=True)
-        return child(self.cache, hashlib.sha256(key.encode()).hexdigest() + ".npy")
+    @lru_cache(maxsize=4)
+    def _inference_revision(self):
+        digest = hashlib.sha256()
+        source = Path(__file__).resolve().parents[1]
+        for group in ("algorithms", "training", "evaluation", "web"):
+            for path in sorted((source / group).rglob("*.py")):
+                digest.update(path.read_bytes())
+        return digest.hexdigest()
 
-    def scene(self, dataset, split, scene, mic, algorithm, checkpoint="", *, render=False):
+    def _estimate_path(self, config, scene, mic, algorithm, checkpoint, shard):
+        parameters = get_algorithm(algorithm).parameters() if algorithm in CLASSICAL else {}
+        key = json.dumps([3, config, scene, mic, algorithm, parameters, (checkpoint or {}).get("sha256"),
+                          self._inference_revision(), shard.stat().st_mtime_ns], sort_keys=True)
+        from zonepick.workbench.jobs import local_child
+        return local_child(self.cache.absolute(), hashlib.sha256(key.encode()).hexdigest() + ".npy")
+
+    def scene(self, *args, **options):
+        from zonepick.workbench.results import cache_lock
+        with cache_lock(self.runs.absolute()):
+            return self._scene_result(*args, **options)
+
+    def _scene_result(self, dataset, split, scene, mic, algorithm, checkpoint="", *, render=False):
         if algorithm not in (*CLASSICAL, *NEURAL):
             raise ValueError("算法不可用")
         config, file, row = self._scene(dataset, split, scene)
@@ -211,7 +245,12 @@ class Workbench:
                     channels=layout.channel_ids, reference_channel=layout.channel_ids[layout.reference_channel],
                     estimate_available=estimate is not None, checkpoints=checks, audio_gain=AUDIO_GAIN)
 
-    def audio(self, dataset, split, scene, mic, algorithm, checkpoint, kind, channel):
+    def audio(self, *args):
+        from zonepick.workbench.results import cache_lock
+        with cache_lock(self.runs.absolute()):
+            return self._audio_result(*args)
+
+    def _audio_result(self, dataset, split, scene, mic, algorithm, checkpoint, kind, channel):
         config, file, row = self._scene(dataset, split, scene)
         layout = load_car_geometry().layout(mic)
         with h5py.File(file, "r") as store:
@@ -271,6 +310,11 @@ class Workbench:
             run["diagnostic_listening"] = (
                 (run.get("statistics.json") or {}).get("untrained") is True
                 and (self.runs / run["metadata"]["run_id"] / "untrained-diagnostic-audio" / "mixture.wav").is_file())
+            from zonepick.workbench.jobs import local_child
+            attachment_dir = local_child(self.jobs.root, f'artifacts-{run["metadata"]["run_id"]}')
+            run["attachments"] = [path.name for path in sorted(attachment_dir.iterdir())
+                                  if path.is_file() and not path.is_symlink()
+                                  and self._attachment_name(path.name)] if attachment_dir.is_dir() else []
             run["figures"] = [item.name for item in sorted((directory / "figures").glob("*"))
                               if item.suffix in {".png", ".svg"}]
             history = directory / "training_history.csv"
@@ -279,6 +323,18 @@ class Workbench:
                 with history.open(encoding="utf-8") as stream:
                     run["history"] = list(csv.DictReader(stream))
         return result
+
+    @staticmethod
+    def _attachment_name(name):
+        return name in ("console.log", "per_scene_metrics.csv") or re.fullmatch(
+            r"(mixture-M[0-9]|(?:estimate|reference)-(?:FL|FR|RL|RR))\.wav", name)
+
+    def attachment(self, experiment, run, name):
+        from zonepick.workbench.jobs import local_child
+        entries = read_archive(self.archive, experiment)["runs"]
+        if not self._attachment_name(name) or not any(entry["metadata"]["run_id"] == run for entry in entries):
+            raise FileNotFoundError("归档附件不存在")
+        return local_child(local_child(self.jobs.root, f"artifacts-{run}"), name)
 
     def export(self, identifier, run, name):
         entry = next((entry for entry in read_archive(self.archive) if entry["experiment_id"] == identifier), None)

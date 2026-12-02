@@ -177,7 +177,7 @@ def _serve(root, config, datasets, runs, override, build_handler):
     web, paths = config["web"], config["paths"]
     host, port = web["host"], web["port"]
     app = Workbench(root, runs, lambda: datasets, archive=_absolute(root, paths["archive"]),
-                    scenes=_absolute(root, paths["scenes"]))
+                    scenes=_absolute(root, paths["scenes"]), managed_runs=_absolute(root, paths["runs"]))
     identity = hashlib.sha256(str(root).encode()).hexdigest()[:16]
     handler = build_handler(runs, datasets=datasets, workbench=app, identity=identity,
                             request_logging=config["request_logging"])
@@ -195,7 +195,8 @@ def _serve(root, config, datasets, runs, override, build_handler):
             if error.errno != errno.EADDRINUSE:
                 raise
             health = _get(address + "/api/v2/health")
-            if isinstance(health, dict) and health.get("identity") == identity:
+            if (isinstance(health, dict) and health.get("identity") == identity
+                    and health.get("training_console") is True):
                 break
             print(f"Web 端口 {candidate} 被其他服务占用。", flush=True)
     else:

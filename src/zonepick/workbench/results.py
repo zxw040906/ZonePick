@@ -1,0 +1,350 @@
+"""待处理结果的独立存储、正式导出和显式清理。"""
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import tempfile
+import time
+
+from zonepick.datasets.generate import dump
+from zonepick.experiments import CATEGORIES, export_run, read_archive, seal_run
+from zonepick.workbench.jobs import local_child, lock, read
+
+CACHE_FILE = re.compile(r"[0-9a-f]{64}\.npy")
+OPTIONAL = {"best", "latest", "figures", "audio", "log", "full_metrics"}
+
+
+def files(directory):
+    """清点实际普通文件，忽略符号链接及其它类型文件。"""
+    if directory.is_symlink():
+        return
+    for base, directories, names in os.walk(directory, followlinks=False):
+        directories[:] = [name for name in directories if not (Path(base) / name).is_symlink()]
+        for name in names:
+            path = Path(base) / name
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                yield path, info
+
+
+def size(directory):
+    seen = set()
+    total = 0
+    for _, info in files(directory):
+        key = info.st_dev, info.st_ino
+        if key not in seen:
+            seen.add(key)
+            total += info.st_blocks * 512
+    return total
+
+
+def cache_lock(runs):
+    return lock(runs / ".preview-cache.lock")
+
+
+class Results:
+    def __init__(self, workbench):
+        self.wb = workbench
+        self.jobs = workbench.jobs
+
+    def checkpoint_dir(self, run_id):
+        return local_child(self.wb.project / "checkpoints", run_id)
+
+    def references(self):
+        refs = set()
+        if (self.wb.archive / "INDEX.csv").is_file():
+            for entry in read_archive(self.wb.archive):
+                for run in read_archive(self.wb.archive, entry["experiment_id"])["runs"]:
+                    meta = run["metadata"]
+                    stats = run.get("statistics.json") or {}
+                    for ident in ((meta.get("checkpoint") or {}).get("id"), stats.get("resume_checkpoint_id"),
+                                  stats.get("best_checkpoint_id"), stats.get("latest_checkpoint_id")):
+                        if ident:
+                            refs.add(ident)
+        for job in self.jobs.list():
+            if job["status"] != "discarded":
+                if job["config"].get("resume"):
+                    refs.add(job["config"]["resume"])
+                if job.get("source_run"):
+                    refs.add(job["source_run"] + ".best.pt")
+        return refs
+
+    def preview(self, run_id, options):
+        if not isinstance(options, list) or any(option not in OPTIONAL for option in options):
+            raise ValueError("无效的保存选项")
+        directory = self.jobs.directory(run_id)
+        job = self.jobs.get(run_id)
+        if job["status"] not in ("pending", "archived") or not (directory / "publication").is_dir():
+            raise ValueError("此运行没有可归档的完整结果")
+        publication = directory / "publication"
+        core = sum(info.st_size for path, info in files(publication) if path.name != "per_scene_metrics.csv")
+        checkpoints = self.checkpoint_dir(run_id)
+        available = {}
+        for opt, path in (("best", checkpoints / "best.pt"), ("latest", checkpoints / "latest.pt"),
+                          ("log", directory / "console.log")):
+            if path.is_file() and not path.is_symlink():
+                available[opt] = path.stat().st_size
+        if "best" in available:
+            _, dataset = self.jobs.dataset(job["config"]["dataset"])
+            available["audio"] = 9 * (dataset["config"]["samples"] * 2 + 44)
+        for candidate in (publication / "per_scene_metrics.csv", directory / "per_scene_metrics.csv"):
+            if candidate.is_file() and not candidate.is_symlink():
+                available["full_metrics"] = candidate.stat().st_size
+                break
+        available["figures"] = None
+        missing = set(options) - available.keys()
+        if missing:
+            raise ValueError("本次运行不包含所选附件")
+        retained = dict(core=core, **{name: available[name] for name in options})
+        if job["kind"] == "evaluate":
+            metadata = read(publication / "metadata.json")
+            if metadata.get("checkpoint"):
+                retained["evaluation_checkpoint"] = self.jobs.checkpoint(metadata["checkpoint"]["id"]).stat().st_size
+        return dict(parts=retained, total_known_bytes=sum(value or 0 for value in retained.values()),
+                    available=available)
+
+    def save(self, run_id, *, title, purpose="", note="", category, options, scene="val-000000"):
+        if category not in CATEGORIES or (self.wb.archive / category).resolve() != (self.wb.archive / category).absolute():
+            raise ValueError("无效的正式实验分类")
+        if not isinstance(scene, str) or not re.fullmatch(r"val-[0-9]{6,}", scene):
+            raise ValueError("试听场景须为验证集场景 ID")
+        if not all(isinstance(value, str) and len(value) <= 4000 for value in (title, purpose, note)):
+            raise ValueError("无效的实验说明")
+        if not title.strip() or len(title.strip()) > 100 or "\n" in title.strip():
+            raise ValueError("请填写单行实验标题（最多 100 字）")
+        directory = self.jobs.directory(run_id)
+        with lock(self.jobs.root / ".jobs.lock"):
+            job = read(directory / "job.json")
+            if job["status"] == "archived":
+                return dict(experiment_id=job["experiment_id"])
+            self.preview(run_id, options)
+            cfg = job["config"]
+            dataset_slug = re.sub(r"[^a-z0-9]+", "-", cfg["dataset"].lower()).strip("-")[:40]
+            model_slug = cfg["model_name"].replace("_", "-")
+            slug = f'{job["date"][:10]}-{model_slug}-{cfg["mic_count"]}mic-{dataset_slug}-{run_id[-8:]}'
+            stable = f"archived-{run_id}"
+            artifacts = local_child(self.wb.project / "checkpoints", stable)
+            attachments = local_child(self.jobs.root, f"artifacts-{run_id}")
+            with tempfile.TemporaryDirectory(prefix=".publish-", dir=directory) as tmp:
+                staged = Path(tmp) / "publication"
+                staged.mkdir()
+                original = directory / "publication"
+                for path, _ in files(original):
+                    if (path.parent == original and path.name != "publication.json"
+                            and (path.name != "per_scene_metrics.csv" or "full_metrics" in options)):
+                        shutil.copyfile(path, staged / path.name)
+                meta = read(staged / "metadata.json")
+                stats = read(staged / "statistics.json")
+                if job["kind"] == "train":
+                    meta["checkpoint"] = None
+                    for key in ("best_checkpoint_id", "latest_checkpoint_id", "latest_checkpoint_sha256"):
+                        stats.pop(key, None)
+                    for role in ("best", "latest"):
+                        if role not in options:
+                            continue
+                        source = local_child(self.checkpoint_dir(run_id), f"{role}.pt")
+                        artifacts.mkdir(exist_ok=True)
+                        target = local_child(artifacts, f"{role}.pt")
+                        sha = hashlib.sha256(source.read_bytes()).hexdigest()
+                        if not target.exists():
+                            os.link(source, target)
+                        if hashlib.sha256(target.read_bytes()).hexdigest() != sha:
+                            raise ValueError("已保留权重的内容与运行校验不符")
+                        stats[f"{role}_checkpoint_id"] = f"{stable}.{role}.pt"
+                        stats[f"{role}_checkpoint_sha256"] = sha
+                        if role == "best":
+                            meta["checkpoint"] = dict(id=stats["best_checkpoint_id"], sha256=sha)
+                elif meta.get("checkpoint"):
+                    # 评测来源也固定到独立只读引用，后续丢弃源运行时仍能复查。
+                    source = self.jobs.checkpoint(meta["checkpoint"]["id"])
+                    artifacts.mkdir(exist_ok=True)
+                    target = local_child(artifacts, "best.pt")
+                    if not target.exists():
+                        os.link(source, target)
+                    if hashlib.sha256(target.read_bytes()).hexdigest() != meta["checkpoint"]["sha256"]:
+                        raise ValueError("评测权重校验不符")
+                    meta["checkpoint"]["id"] = f"{stable}.best.pt"
+                dump(staged / "metadata.json", meta)
+                dump(staged / "statistics.json", stats)
+                seal_run(staged)
+                if "full_metrics" in options and not (staged / "per_scene_metrics.csv").is_file():
+                    attachments.mkdir(exist_ok=True)
+                    shutil.copyfile(local_child(directory, "per_scene_metrics.csv"),
+                                    local_child(attachments, "per_scene_metrics.csv"))
+                if "log" in options:
+                    attachments.mkdir(exist_ok=True)
+                    shutil.copyfile(directory / "console.log", local_child(attachments, "console.log"))
+                if "audio" in options:
+                    attachments.mkdir(exist_ok=True)
+                    identifier = f"{run_id}.best.pt"
+                    args = cfg["dataset"], "val", scene, cfg["mic_count"], cfg["model_name"], identifier
+                    scene = self.wb.scene(*args, render=True)
+                    from zonepick.regions.car_zones import ZONE_ORDER
+                    tracks = [("mixture", scene["reference_channel"])] + [
+                        (kind, zone) for kind in ("reference", "estimate") for zone in ZONE_ORDER]
+                    for kind, channel in tracks:
+                        local_child(attachments, f"{kind}-{channel}.wav").write_bytes(
+                            self.wb.audio(*args, kind, channel))
+                if "audio" in options:
+                    note = (note + f"\n\n试听场景 `{scene}`，PCM 统一增益 0.25。").strip()
+                review = Path(tmp) / "review.md"
+                review.write_text(f"# {title.strip()}\n\n## 实验目的\n\n{purpose}\n\n## 备注\n\n{note}\n",
+                                  encoding="utf-8")
+                output = export_run(staged, self.wb.archive, category, slug, review, figures="figures" in options)
+            job.update(status="archived", experiment_id=output.name.split("_", 1)[0], saved=options)
+            dump(directory / "job.json", job)
+            return dict(experiment_id=job["experiment_id"])
+
+    def cache_candidates(self, days=7, gib=5):
+        if type(days) is not int or type(gib) not in (int, float) or not 0 <= days <= 365 or not 0 <= gib <= 1000:
+            raise ValueError("缓存保留期或容量范围无效")
+        cache = self.wb.cache
+        if not cache.is_dir():
+            return []
+        if cache.resolve() != cache.absolute():
+            raise ValueError("缓存目录不可使用符号链接")
+        candidates = [(path, info) for path, info in files(cache)
+                      if path.parent == cache and CACHE_FILE.fullmatch(path.name) and info.st_nlink == 1]
+        total = sum(info.st_blocks * 512 for _, info in candidates)
+        expired = []
+        for path, info in sorted(candidates, key=lambda pair: (pair[1].st_mtime_ns, pair[0].name)):
+            if time.time() - info.st_mtime >= days * 86400 or total > gib * 2**30:
+                released = info.st_blocks * 512
+                expired.append(dict(name=path.name, bytes=released, stamp=str(info.st_mtime_ns), inode=str(info.st_ino),
+                                    reason="Scene Explorer 可重建数组缓存"))
+                total -= released
+        return expired
+
+    def cleanup(self, days=7, gib=5, expected=None):
+        with cache_lock(self.jobs.root):
+            candidates = self.cache_candidates(days, gib)
+            preview = dict(candidates=candidates, bytes=sum(item["bytes"] for item in candidates))
+            if expected is None:
+                return preview
+            if expected != candidates:
+                raise ValueError("缓存状态已变化，请重新预览")
+            # 只清除刚刚核验的单链接缓存文件。
+            for item in candidates:
+                local_child(self.wb.cache, item["name"]).unlink()
+            return dict(removed=len(candidates), bytes=preview["bytes"])
+
+    def discard(self, run_id, confirm=False):
+        with lock(self.jobs.root / ".jobs.lock"):
+            job = self.jobs.get(run_id)
+            if job["status"] not in ("pending", "failed"):
+                raise ValueError("只能丢弃已结束的未归档运行")
+            refs = self.references()
+            checks = self.checkpoint_dir(run_id)
+            if any(ident.startswith(run_id + ".") for ident in refs):
+                raise ValueError("运行仍被续训、评测或正式档案引用")
+            directory = self.jobs.directory(run_id)
+            targets = [local_child(directory, name) for name in ("tensorboard", "publication", "training_history.csv",
+                                                                  "per_scene_metrics.csv")]
+            targets.extend(path for path, _ in files(checks) if path.parent == checks and path.suffix == ".pt")
+            preview = [dict(name=path.name, bytes=size(path) if path.is_dir() else path.stat().st_size)
+                       for path in targets if path.exists()]
+            if confirm is not True:
+                return dict(candidates=preview, bytes=sum(item["bytes"] for item in preview))
+            for path in targets:
+                if path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+            raw = read(directory / "job.json")
+            dump(directory / "job.json", dict(raw, status="discarded"))
+            return dict(status="discarded", run_id=run_id)
+
+    def historical_checkpoints(self, expected=None):
+        with lock(self.jobs.root / ".jobs.lock"):
+            managed = {job["run_id"]: job["status"] for job in self.jobs.list()}
+            ref = self.references()
+            active = "running" in managed.values()
+            for progress, _ in files(self.jobs.root):
+                if progress.name == "progress.json":
+                    data = read(progress)
+                    from zonepick.training.progress import process_started
+                    if (data.get("status") == "running" and data.get("pid") and data.get("process_started")
+                            and process_started(data["pid"]) == data["process_started"]):
+                        active = True
+            rows = []
+            for path, info in files(self.wb.project / "checkpoints"):
+                if path.parent.parent != self.wb.project / "checkpoints" or path.suffix != ".pt":
+                    continue
+                run_id = path.parent.name
+                ident = f"{run_id}.{path.name}"
+                protected = (ident in ref or run_id.startswith("archived-")
+                             or managed.get(run_id) not in (None, "discarded"))
+                # 保守保护整个被旧归档或续训引用的目录，包含检查点内部旧 best 路径。
+                protected |= any(check.startswith(run_id + ".") for check in ref)
+                eligible = not (active or protected) and info.st_nlink == 1
+                rows.append(dict(id=ident, bytes=info.st_blocks * 512, stamp=str(info.st_mtime_ns),
+                                 inode=str(info.st_ino), protected=protected, eligible=eligible,
+                                 source="历史权重，删除后须重新训练"))
+            rows.sort(key=lambda row: row["id"])
+            if expected is None:
+                return rows
+            if (not isinstance(expected, list) or not expected
+                    or any(row not in rows or not row["eligible"] for row in expected)
+                    or len({row["id"] for row in expected}) != len(expected)):
+                raise ValueError("检查点状态已变化或仍受保护")
+            for row in expected:
+                self.jobs.checkpoint(row["id"]).unlink()
+            return dict(removed=len(expected), bytes=sum(row["bytes"] for row in expected))
+
+    def inventory(self):
+        root = self.wb.project
+        labels = {"原始数据": root / "data/raw", "Smoke V2": self.wb.scenes / "smoke_v2",
+                  "Pilot V2": self.wb.scenes / "pilot_v2", "Small V2": self.wb.scenes / "small_v2",
+                  "RIR 缓存": root / "data/rir", "模型检查点": root / "checkpoints",
+                  "正式实验": self.wb.archive, "可重建试听缓存": self.wb.cache}
+        jobs = self.jobs.list()
+        runs = []
+        for job in jobs:
+            run_id = job["run_id"]
+            runs.append(dict(run_id=run_id, state=job["status"], dataset=job["config"]["dataset"],
+                             model=job["config"]["model_name"], date=job["date"], saved=job.get("experiment_id"),
+                             bytes=size(self.jobs.directory(run_id)) + size(self.checkpoint_dir(run_id))))
+        areas = {name: size(path) for name, path in labels.items()}
+        managed_ids = {job["run_id"] for job in jobs}
+        published = {}
+        if (self.wb.archive / "INDEX.csv").is_file():
+            for entry in read_archive(self.wb.archive):
+                for item in read_archive(self.wb.archive, entry["experiment_id"])["runs"]:
+                    published[item["metadata"]["run_id"]] = entry["experiment_id"]
+        for directory in sorted(self.jobs.root.iterdir()) if self.jobs.root.is_dir() else []:
+            if not directory.is_dir() or directory.is_symlink() or directory.name in managed_ids:
+                continue
+            meta = directory / "publication/metadata.json"
+            progress = directory / "progress.json"
+            if meta.is_file() and not meta.is_symlink():
+                data = read(meta)
+                model = (data.get("model") or {}).get("name")
+                dataset = data.get("dataset_version")
+            elif progress.is_file() and not progress.is_symlink():
+                data = read(progress)
+                model, dataset = data.get("model"), data.get("dataset")
+            else:
+                data, model, dataset = {}, None, None
+            runs.append(dict(run_id=directory.name, state="historical", dataset=dataset,
+                             model=model, date=data.get("date"), saved=published.get(directory.name),
+                             bytes=size(directory)))
+        for title, state in (("正在运行", "running"), ("待处理运行", "pending")):
+            areas[title] = sum(size(self.jobs.directory(job["run_id"])) for job in jobs if job["status"] == state)
+        duplicates = {}
+        for directory in (self.jobs.root, self.wb.archive):
+            for path, info in files(directory):
+                if path.suffix.lower() in (".png", ".svg", ".wav") and info.st_size <= 8 * 2**20:
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                    duplicates.setdefault(digest, []).append(dict(name=str(path.relative_to(root)) if path.is_relative_to(root)
+                                                                  else path.name, bytes=info.st_size,
+                                                                  source="正式档案" if path.is_relative_to(self.wb.archive) else "本地运行",
+                                                                  rebuildable=path.parent.name == "figures" and
+                                                                  any((path.parent.parent / filename).is_file() for filename in
+                                                                      ("summary.csv", "training_history.csv"))))
+        return dict(areas=areas, runs=runs, checkpoints=self.historical_checkpoints(),
+                    duplicates=[group for group in duplicates.values() if len(group) > 1])

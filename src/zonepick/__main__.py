@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from zonepick.application import run
@@ -65,20 +66,10 @@ def main():
     evaluation.add_argument("--perceptual", action="store_true")
     evaluation.add_argument("--native-m9", action="store_true")
     training = commands.add_parser("train", help="用开发数据验证四区神经网络训练")
-    training.add_argument("dataset")
-    training.add_argument("--steps", type=int, default=12, help="本次新增的优化器更新步数（续训同样适用）")
-    training.add_argument("--validation-interval", type=int, help="按累计更新步验证（SpatialNet 默认 100）")
-    training.add_argument("--validation-samples", type=int, help="固定分层验证场景数")
-    training.add_argument("--validate-initial", action="store_true", help="更新前记录固定验证指标")
-    training.add_argument("--time-budget", type=float, help="训练时间预算（秒），到期后安全保存")
-    training.add_argument("--mic-count", type=int, choices=[8, 6, 4, 3, 2], default=8)
-    training.add_argument("--batch-size", type=int, default=2)
-    training.add_argument("--workers", type=int, default=0)
-    training.add_argument("--device", default="cpu")
-    training.add_argument("--amp", action="store_true")
-    training.add_argument("--model", choices=["neural_baseline_v0", "spatialnet_small"], default="neural_baseline_v0")
-    training.add_argument("--crop-seconds", type=float)
-    training.add_argument("--resume")
+    from zonepick.training.config import add_train_arguments
+    add_train_arguments(training)
+    managed = commands.add_parser("train-config", help="用 JSON 配置启动工作台训练任务")
+    managed.add_argument("config", type=Path)
     commands.add_parser("geometry", help="导出暂定四区车厢和阵列几何")
     archive = commands.add_parser("experiment", help="校验并归档公开实验结果")
     operations = archive.add_subparsers(dest="operation", required=True)
@@ -103,14 +94,30 @@ def main():
         if args.command == "datasets":
             report = inspect_datasets(dataset_entries(args.datasets))
         elif args.command == "train":
-            from zonepick.training.train import train
-            report = train(args.dataset, mic_count=args.mic_count, steps=args.steps,
-                           batch_size=args.batch_size, workers=args.workers, device=args.device,
-                           amp=args.amp, resume=args.resume, model_name=args.model, crop_seconds=args.crop_seconds,
-                           validation_interval=args.validation_interval, validation_samples=args.validation_samples,
-                           time_budget=args.time_budget, validate_initial=args.validate_initial)
+            from zonepick.training.config import TrainingConfig
+            config = TrainingConfig.parse({key: value for key, value in vars(args).items() if key != "command"})
+            if config.device.startswith("cuda") and int(os.environ.get("WORLD_SIZE", "1")) == 1:
+                from zonepick.workbench.jobs import GPU_UUID, allowed_gpu, lock, verify_cuda_mapping
+                if config.device not in ("cuda", "cuda:0"):
+                    raise ValueError("单卡入口只允许获准设备映射到 cuda:0")
+                with lock(Path("checkpoints/.gpu-81.lock"), blocking=False):
+                    allowed_gpu()
+                    os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=GPU_UUID)
+                    verify_cuda_mapping()
+                    from zonepick.training.train import train
+                    report = train(config.dataset, **config.kwargs())
+            else:
+                from zonepick.training.train import train
+                report = train(config.dataset, **config.kwargs())
             if report is None:
                 return
+            from zonepick.workbench.jobs import Jobs
+            project = Path.cwd()
+            Jobs(project, project / "runs").record_cli_training(config, report)
+        elif args.command == "train-config":
+            from zonepick.workbench.jobs import Jobs
+            project = Path.cwd()
+            report = Jobs(project, project / "runs").start(json.loads(args.config.read_text()))
         elif args.command == "evaluate":
             from zonepick.evaluation.benchmark import evaluate
             report = evaluate(args.dataset, split=args.split, workers=args.workers,

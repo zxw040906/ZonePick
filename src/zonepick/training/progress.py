@@ -15,8 +15,8 @@ def process_started(pid):
 
 
 class Progress:
-    def __init__(self, run_id, *, dataset, device, mic_count, initial, total):
-        self.path = Path("runs") / run_id / "progress.json"
+    def __init__(self, run_id, *, dataset, device, mic_count, initial, total, root="runs"):
+        self.path = Path(root) / run_id / "progress.json"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.start = time.perf_counter()
         self.initial = initial
