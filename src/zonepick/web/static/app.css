@@ -20,3 +20,17 @@
 #save-form label{display:block;margin-bottom:.55rem}
 #save-form textarea,#save-form input[type=text],#save-form input[name=title]{display:block;width:100%}
 #eval-limit,#cache-days,#cache-gib{width:6rem}
+
+.cabin-mic.active {cursor:pointer}
+.mic-dot {fill:#9ba9bf;stroke:white;stroke-width:1}
+.cabin-mic.active .mic-dot {fill:#205bf5}
+.mic-ring {fill:none;stroke:#b84e00;stroke-width:2.5;opacity:0;pointer-events:none}
+.cabin-mic[aria-pressed="true"] .mic-ring {opacity:1}
+.mic-leader {stroke:#8698b6;stroke-width:1;pointer-events:none}
+.mic-label-bg {fill:#f8faff;stroke:#d0daea}
+.cabin-mic.active .mic-label-bg {fill:#fff;stroke:#819ed3}
+.cabin-mic:focus-visible .mic-label-bg,.cabin-mic.active:hover .mic-label-bg {stroke:#205bf5;stroke-width:2}
+.mic-label {font:700 13px system-ui;fill:#485c79;pointer-events:none}
+.cabin-mic.active .mic-label {fill:#1746ae}
+.mic-ref {fill:#6d3384;font-size:11px}
+#mic-info {display:block;margin-top:6px;overflow-wrap:anywhere}

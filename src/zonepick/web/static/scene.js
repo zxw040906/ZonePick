@@ -6,13 +6,56 @@ const counts = [2,3,4,6,8];
 const isNeural = id => ['neural_baseline_v0','spatialnet_small'].includes(id);
 const splits = ['train','val','test'];
 
-function cabin(detail, perspective) {
-  const {geometry, channels, speakers} = detail;
+function evaluationMic(detail) {
+  return /^physical-(M\d+)-reverberant-v\d+$/.exec(detail.config.evaluation_protocol)?.[1];
+}
+
+function microphoneMarkers(detail, project, showAll, channel) {
+  const reference = evaluationMic(detail);
+  const native = detail.reference_channel;
+  const microphones = Object.entries(detail.geometry.microphones).map(([id, position])=>{
+    const [x,y] = project(position);
+    return {id, position, x, y, active:detail.channels.includes(id)};
+  });
+  const labels = new Map();
+  const midCabin = detail.geometry.dimensions[1]/2;
+  for (const front of [true,false]) {
+    // 同排编号沿投影横向展开，引线仍从真实麦克风位置起画。
+    const row = microphones.filter(m=>(m.position[1]<midCabin)===front &&
+      (showAll || m.active || m.id===reference)).sort((a,b)=>a.x-b.x);
+    if (!row.length) continue;
+    const spacing = 53;
+    const halfSpan = (row.length-1)*spacing/2;
+    const center = row.reduce((sum,m)=>sum+m.x,0)/row.length;
+    const start = Math.max(27,Math.min(center-halfSpan,298-2*halfSpan));
+    const labelY = front ? Math.max(33,Math.min(...row.map(m=>m.y))-30)
+      : Math.min(344,Math.max(...row.map(m=>m.y))+30);
+    row.forEach((m,i)=>labels.set(m.id,[start+i*spacing,labelY]));
+  }
+  return microphones.map(({id,position,x,y,active})=>{
+    const ref = id===reference;
+    const label = labels.get(id);
+    const info = `${id} · (${position.join(', ')}) m · ${active?'已启用':'未启用'} · 评价参考 ${ref?'是':'否'} · 阵列原生参考 ${id===native?'是':'否'}`;
+    const pressed = channel===id;
+    return `<g class="cabin-mic ${active?'active':''}" data-microphone="${esc(id)}" data-position="${esc(position.join(','))}"
+      ${active?`role="button" tabindex="0" aria-label="${esc(info)}" aria-pressed="${pressed}"`:''}>
+      <title>${esc(info)}</title>
+      ${label?`<line class="mic-leader" x1="${x}" y1="${y}" x2="${label[0]}" y2="${label[1]}"/>
+        <rect class="mic-label-bg" x="${label[0]-(ref?24:15)}" y="${label[1]-9}" width="${ref?48:30}" height="18" rx="4"/>
+        <text class="mic-label" x="${label[0]}" y="${label[1]}" text-anchor="middle" dominant-baseline="central">${esc(id)}${ref?' <tspan class="mic-ref">Ref</tspan>':''}</text>`:''}
+      <circle class="mic-ring" cx="${x}" cy="${y}" r="8"/>
+      <circle class="mic-dot" cx="${x}" cy="${y}" r="${active?4.5:3}"/>
+    </g>`;
+  }).join('');
+}
+
+function cabin(detail, perspective, showAll, channel) {
+  const {geometry, speakers} = detail;
   const [width,length] = geometry.dimensions;
   const project = ([x,y,z=0]) => perspective ? [78+x*81+y*20, 100+y*79-x*11-z*30] : [56+x/width*212, 31+y/length*295];
   const polygon = coords => coords.map(x=>project(x).join(',')).join(' ');
   const ground = polygon([[0,0],[width,0],[width,length],[0,length]]);
-  return `<svg class="cabin" viewBox="0 0 325 357" role="img" aria-label="车厢与实际麦克风坐标">
+  return `<svg class="cabin" viewBox="0 0 325 357" role="group" aria-label="车厢与实际麦克风坐标">
   <defs><linearGradient id="cab"><stop stop-color="#edf5ff"/><stop offset="1" stop-color="#c3d3ed"/></linearGradient></defs>
   ${perspective ? `<polygon points="${ground}" fill="url(#cab)" stroke="#95aacf" stroke-width="3"/>` : '<rect x="42" y="20" width="241" height="319" rx="61" fill="url(#cab)" stroke="#a7bad9" stroke-width="3"/><path d="M71 94Q159 49 253 94M64 278Q160 319 260 278M161 62v235" fill="none" stroke="#a2b6d4" stroke-width="5" opacity=".55"/>'}
   <text x="159" y="17" text-anchor="middle" fill="#50698c" font-size="12">↑ 车辆前方</text>
@@ -20,14 +63,12 @@ function cabin(detail, perspective) {
     const [x,y]=project(info.seat), color=`var(--${zone.toLowerCase()})`;
     return `<g><rect x="${x-34}" y="${y-32}" width="68" height="65" rx="13" fill="${color}" opacity=".21"/><rect x="${x-26}" y="${y-39}" width="52" height="25" rx="8" fill="${color}" opacity=".23"/><text x="${x}" y="${y+10}" text-anchor="middle" fill="${color}" font-size="17" font-weight="700">${zone}</text></g>`;
   }).join('')}
-  ${Object.entries(geometry.microphones).map(([id, position])=>{
-    const [x,y]=project(position), active=channels.includes(id);
-    return `<g data-microphone="${id}" data-position="${position.join(',')}"><circle cx="${x}" cy="${y}" r="${active?5.5:3}" fill="${active?'#205bf5':'#a6b4cd'}" stroke="white" stroke-width="1.7"/><title>${id} · ${position.join(', ')} m</title></g>`;
-  }).join('')}
   ${speakers.filter(item=>item.position).map(({position,zone})=>{
     const [x,y]=project(position);
     return `<circle cx="${x}" cy="${y-14}" r="8" fill="var(--${zone.toLowerCase()})" stroke="white" stroke-width="2"><title>${zone} 声源 · ${position.join(', ')} m</title></circle>`;
-  }).join('')}</svg><small>蓝点：所选 MIC · 彩点：仿真声源 · 坐标单位 m</small>`;
+  }).join('')}
+  ${microphoneMarkers(detail,project,showAll,channel)}</svg>
+  <small>蓝点启用 · 灰点未启用 · 橙环试听 · Ref 评价参考 · 彩点声源</small>`;
 }
 
 let context;
@@ -45,11 +86,18 @@ async function decode(url) {
   try { return await audioData.get(url); }
   catch (error) { audioData.delete(url); throw error; }
 }
+const waveRequests = new WeakMap();
 async function waveform(canvas, url) {
+  const request = Symbol();
+  waveRequests.set(canvas,request);
+  delete canvas.dataset.ready;
+  const draw=canvas.getContext('2d'), {width,height}=canvas;
+  draw.clearRect(0,0,width,height);
+  const warning=canvas.parentElement.querySelector('.audio-error');
+  warning.textContent='';
   try {
     const signal=(await decode(url)).getChannelData(0);
-    const draw=canvas.getContext('2d'), {width,height}=canvas;
-    draw.clearRect(0,0,width,height);
+    if (waveRequests.get(canvas)!==request) return;
     draw.strokeStyle='#326bef';
     draw.beginPath();
     for (let x=0;x<width;x++) {
@@ -61,7 +109,9 @@ async function waveform(canvas, url) {
     }
     draw.stroke();
     canvas.dataset.ready='true';
-  } catch (error) { canvas.replaceWith(document.createTextNode(error.message)); }
+  } catch (error) {
+    if (waveRequests.get(canvas)===request) warning.textContent=error.message;
+  }
 }
 function spectrum(canvas, buffer) {
   const samples=buffer.getChannelData(0), {width,height}=canvas, draw=canvas.getContext('2d');
@@ -88,13 +138,22 @@ function spectrum(canvas, buffer) {
 function player(id, url, wave=true) {
   return `<audio id="${id}" controls preload="metadata" src="${esc(url)}"></audio>${wave?`<canvas class="wave" width="560" height="58" data-wave="${id}" aria-label="真实波形"></canvas>`:''}<small class="audio-error" aria-live="polite"></small>`;
 }
+const pendingAudio = new WeakMap();
 function replaceAudio(audio, url) {
-  const time=audio.currentTime, playing=!audio.paused;
-  audio.src=url;
-  audio.addEventListener('loadedmetadata',()=>{
+  const next = new URL(url,document.baseURI).href;
+  if (audio.src===next) return;
+  const pending = pendingAudio.get(audio);
+  if (pending) audio.removeEventListener('loadedmetadata',pending.restore);
+  const time = pending?.time ?? audio.currentTime;
+  const playing = pending?.playing ?? !audio.paused;
+  const restore = ()=>{
+    pendingAudio.delete(audio);
     audio.currentTime=Math.min(time,Math.max(0,audio.duration-.01));
     if (playing) audio.play().catch(()=>{});
-  },{once:true});
+  };
+  pendingAudio.set(audio,{time,playing,restore});
+  audio.addEventListener('loadedmetadata',restore,{once:true});
+  audio.src=url;
 }
 
 export async function scene(view, query) {
@@ -110,7 +169,7 @@ export async function scene(view, query) {
   if (!counts.includes(Number(state.mic))) state.mic=8;
   if (!algorithms.some(([id])=>state.algorithm===id)) state.algorithm='identity';
   state.scene ||= `${state.split}-000000`;
-  let detail, token=0, perspective=false, channel, abKind='mixture', abZone='FL', comparison;
+  let detail, token=0, perspective=false, showAll=false, channel, abKind='mixture', abZone='FL', comparison;
   view.innerHTML += `<div class="panel toolbar">
   <label>数据集 <select id="dataset">${options(available.map(v=>v.id),state.dataset)}</select></label>
   <label>数据划分 <select id="split">${options(splits,state.split)}</select></label>
@@ -153,13 +212,13 @@ export async function scene(view, query) {
       ${selectedOutput ? `<div><strong>算法输出 Estimate</strong>${player(`estimate-${r.id}`,url('estimate',r.id))}<a href="${esc(url('estimate',r.id))}" download="${esc(state.scene)}-${r.id}.wav">保存 WAV</a></div>` : '<p class="notice">Estimate 未运行</p>'}
     </article>`).join('');
     results.innerHTML = `<div class="grid scene-grid"><div class="stack">
-      ${panel('car','车厢布局','Cabin Layout',`<div class="row"><button id="geometry-mode">${perspective?'俯视':'三维视角'}</button><span class="chip">${detail.channels.length} MIC</span></div><div id="cabin-picture">${cabin(detail,perspective)}</div>`)}
+      ${panel('car','车厢布局','Cabin Layout',`<div class="row"><button id="geometry-mode">${perspective?'俯视':'三维视角'}</button><span class="chip">${detail.channels.length} MIC</span><label><input type="checkbox" id="all-mics" ${showAll?'checked':''}> 显示全部麦克风</label></div><div id="cabin-picture">${cabin(detail,perspective,showAll,channel)}</div><small id="mic-info" aria-live="polite"></small>`)}
       ${panel('target','场景诊断','Diagnostics',table(items,[['name','条件'],['value','记录']]))}
       ${panel('cpu','高级调试','Legacy Debug','<a href="/legacy">打开原有单区调试工具 →</a>')}
       </div><div class="stack">
       ${panel('wave','原始混合与四区输出','Listening',`<div class="row between"><strong>Mixture · ${esc(detail.config.domain)}</strong><label>试听通道 <select id="mixture-channel">${options(detail.channels,channel)}</select></label><small>${detail.config.sample_rate} Hz · ${num(detail.config.samples/detail.config.sample_rate,1)} s · PCM 统一增益 ×${detail.audio_gain}</small></div>
       <div>${player('mixture',url('mixture',channel))}</div>
-      <div class="row between"><small>${esc(detail.scene_id)} · 参考麦 ${esc(ref)}</small><button class="primary" id="run-inference" ${choose&&!state.checkpoint?'disabled':''}>${selectedOutput?'复用已生成输出':'运行单场景推理（CPU）'}</button></div>
+      <div class="row between"><small>${esc(detail.scene_id)} · 评价参考 ${esc(evaluationMic(detail) || detail.config.evaluation_protocol)} · 阵列原生参考 ${esc(ref)}</small><button class="primary" id="run-inference" ${choose&&!state.checkpoint?'disabled':''}>${selectedOutput?'复用已生成输出':'运行单场景推理（CPU）'}</button></div>
       <p id="inference-message">${state.algorithm==='spatialnet_small'&&!detail.checkpoints.some(c=>c.exists)?'SpatialNet-small 尚无可用训练检查点。':''}</p><div class="grid zones">${list}</div>`)}
       ${panel('wave','同步试听','A/B Listening',`<div class="toolbar"><label>目标区域 <select id="ab-zone">${options(Object.keys(names),abZone)}</select></label>
       <label>信号 <select id="ab-kind">${options([['mixture','Mixture'],['reference','Reference'],...(selectedOutput?[['estimate','Estimate']]:[])],abKind)}</select></label>
@@ -168,12 +227,42 @@ export async function scene(view, query) {
       <details id="spectral"><summary>查看当前信号频谱</summary><canvas class="spectrum" width="360" height="96" aria-label="频谱 0 至 8 千赫"></canvas><small>纵轴 8 kHz（上）→ 0 kHz（下） · 横轴 0 → ${num(detail.config.samples/detail.config.sample_rate,1)} s · 蓝 → 黄 −85 至 −20 dBFS</small></details>`)}
       </div></div>`;
     audioEvents();
-    el('#geometry-mode').onclick=()=>{perspective=!perspective;el('#cabin-picture').innerHTML=cabin(detail,perspective);el('#geometry-mode').textContent=perspective?'俯视':'三维视角';};
-    el('#mixture-channel').onchange=event=>{
-      channel=event.target.value;
-      replaceAudio(el('#mixture'),url('mixture',channel));
-      waveform(el('[data-wave="mixture"]'),url('mixture',channel));
-      if (abKind==='mixture') changeAB();
+    const picture=el('#cabin-picture'), selector=el('#mixture-channel'), micInfo=el('#mic-info');
+    const drawCabin=()=>{picture.innerHTML=cabin(detail,perspective,showAll,channel);};
+    const describeMic=marker=>{micInfo.textContent=marker.querySelector('title').textContent;};
+    function selectChannel(id) {
+      if (!detail.channels.includes(id) || channel===id) return;
+      channel=id;
+      selector.value=id;
+      picture.querySelectorAll('[aria-pressed]').forEach(marker=>{
+        marker.setAttribute('aria-pressed',String(marker.dataset.microphone===id));
+      });
+      const mixture=url('mixture',id);
+      replaceAudio(el('#mixture'),mixture);
+      waveform(el('[data-wave="mixture"]'),mixture);
+      if (new URL(el('#ab-player').src).searchParams.get('kind')==='mixture') changeAB();
+    }
+    el('#geometry-mode').onclick=event=>{
+      perspective=!perspective;
+      drawCabin();
+      event.currentTarget.textContent=perspective?'俯视':'三维视角';
+    };
+    el('#all-mics').onchange=event=>{showAll=event.target.checked;drawCabin();};
+    picture.onclick=event=>{
+      const marker=event.target.closest('[data-microphone]');
+      if (!marker) return;
+      describeMic(marker);
+      selectChannel(marker.dataset.microphone);
+    };
+    picture.onkeydown=event=>{
+      if (!['Enter',' '].includes(event.key) || !event.target.matches('[role="button"]')) return;
+      event.preventDefault();
+      describeMic(event.target);
+      selectChannel(event.target.dataset.microphone);
+    };
+    selector.onchange=event=>{
+      selectChannel(event.target.value);
+      describeMic(picture.querySelector('[aria-pressed="true"]'));
     };
     el('#run-inference').onclick=()=>load(true);
     function showSpectrum() {
