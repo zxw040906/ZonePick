@@ -21,7 +21,7 @@ from zonepick.experiments import read_archive
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def fixture_workbench(root):
+def fixture_workbench(root, *, samples=512):
     root.mkdir(exist_ok=True)
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     subprocess.run(["git", "-C", str(root), "-c", "user.name=ZonePick Test", "-c", "user.email=test@example.com",
@@ -34,9 +34,9 @@ def fixture_workbench(root):
     scenes = root / "data/scenes/pilot_v2"
     dataset = dict(dataset_version="pilot_v2", split_hash="a"*64, code_commit="b"*40,
                    development_validation=True, evaluation_protocol="physical-M0-reverberant-v1",
-                   seed=42, sample_rate=16000, samples=512, shard_size=4, domain="test-fixture",
+                   seed=42, sample_rate=16000, samples=samples, shard_size=4, domain="test-fixture",
                    counts={"train":4,"val":4,"test":4})
-    data = np.random.default_rng(12).normal(0, .02, (4, 10, 512)).astype("float32")
+    data = np.random.default_rng(12).normal(0, .02, (4, 10, samples)).astype("float32")
     target = data[:, :4].copy()
     target[:, 2:] = 0
     for split in dataset["counts"]:
@@ -151,7 +151,11 @@ def test_detached_cpu_stop_resume_and_idempotent_archive(tmp_path):
         wb.results.save(next_id, **params, join_series=True)
     with pytest.raises(ValueError, match="仍被"):
         wb.results.discard(run_id, confirm=True)
+    pending_eval = manager.evaluate(run_id, 1)["run_id"]
+    wait_for(lambda: manager.get(pending_eval)["status"] in ("pending", "failed"))
+    assert manager.get(pending_eval)["status"] == "pending", manager.log(pending_eval)["text"]
     first = wb.results.save(run_id, **params)
+    assert manager.get(pending_eval)["experiment_id"] == first["experiment_id"]
     original = read_archive(wb.archive, first["experiment_id"])["runs"][0]
     assert wb.results.preview(next_id, [])["series"]["parent_experiment"] == first["experiment_id"]
     save = wb.results.save(next_id, **params, join_series=True, note="续训阶段确认")
@@ -169,16 +173,29 @@ def test_detached_cpu_stop_resume_and_idempotent_archive(tmp_path):
     checkpoint = manager.checkpoint(metadata["checkpoint"]["id"])
     assert hashlib.sha256(checkpoint.read_bytes()).hexdigest() == metadata["checkpoint"]["sha256"]
     assert all(not item["eligible"] for item in wb.results.historical_checkpoints() if item["id"].startswith("archived-"))
-    evaluation = manager.evaluate(next_id, 1)["run_id"]
-    wait_for(lambda: manager.get(evaluation)["status"] in ("pending", "failed"))
-    assert manager.get(evaluation)["status"] == "pending", manager.log(evaluation)["text"]
-    parts = wb.results.preview(evaluation, ["full_metrics"])["parts"]
-    assert parts["full_metrics"] > 0 and parts["evaluation_checkpoint"] == checkpoint.stat().st_size
-    comparison = wb.results.save(evaluation, title="逐场景评测", category="comparisons",
-                                 options=["full_metrics"])
-    entry = read_archive(wb.archive, comparison["experiment_id"])["experiment"]
-    exported = wb.archive / entry["result_path"] / "repetitions" / evaluation
-    assert (exported / "per_scene_metrics.csv").is_file()
+    continued = manager.start(payload | dict(steps=1, resume=f"{next_id}.latest.pt"))["run_id"]
+    wait_for(lambda: manager.get(continued)["status"] in ("archived", "failed"))
+    automatic = manager.get(continued)
+    assert automatic["status"] == "archived", manager.log(continued)["text"]
+    assert automatic["experiment_id"] == first["experiment_id"]
+    assert (tmp_path/"checkpoints"/continued/"latest.pt").is_file()
+    assert not (tmp_path/"checkpoints"/f"archived-{continued}").exists()
+    original_stage = wb.experiment(first["experiment_id"])["runs"][-1]["metadata"]
+    wb.results.add_attachments(continued, ["latest", "log"])
+    assert (tmp_path/"checkpoints"/f"archived-{continued}"/"latest.pt").is_file()
+    attached = wb.experiment(first["experiment_id"])["runs"][-1]
+    assert attached["metadata"] == original_stage and "console.log" in attached["attachments"]
+    protected = wb.results.reference_details()
+    assert f"{continued}.latest.pt" in protected
+    evaluation = manager.evaluate(continued, 1)["run_id"]
+    wait_for(lambda: manager.get(evaluation)["status"] in ("archived", "failed"))
+    assert manager.get(evaluation)["status"] == "archived", manager.log(evaluation)["text"]
+    records = wb.evaluations(first["experiment_id"])["records"]
+    assert len(records) == 2
+    record = next(item for item in records if item["identity"]["stage"] == continued)
+    assert record["run_id"] == evaluation and record["summary"]
+    assert manager.evaluate(continued, 1)["status"] == "reused"
+    assert len(read_archive(wb.archive)) == 1
 
 
 

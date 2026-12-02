@@ -1,0 +1,41 @@
+{
+  "run_id": "2026-12-02_145848_SpatialNet-small_8MIC_pilot_v2_300steps_22536ecd",
+  "date": "2026-12-02",
+  "code_commit": "5922cb263e276228bb78e5906bc0b422ad2f6a4e",
+  "dataset_version": "pilot_v2",
+  "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+  "evaluation_protocol": "neural-training-validation-v1",
+  "mic_counts": [
+    8
+  ],
+  "algorithms": {
+    "spatialnet_small": {}
+  },
+  "model": {
+    "name": "spatialnet_small",
+    "mic_count": 8
+  },
+  "checkpoint": {
+    "id": "2026-12-02_145848_SpatialNet-small_8MIC_pilot_v2_300steps_22536ecd.best.pt",
+    "sha256": "178a0079ff7c6de4f09f251ad596eefc97fcae5fe2fba21ef780b1617de9124c"
+  },
+  "seed": 42,
+  "environment": {
+    "python": "3.10.22",
+    "numpy": "2.2.6",
+    "torch": "2.11.0+cu128",
+    "device": "cuda-0",
+    "cuda": "12.8",
+    "gpu": "NVIDIA_GeForce_RTX_3090",
+    "gpu_uuid": "7f040569-721e-9aa7-4212-bac3dbad1823",
+    "precision": "bf16"
+  },
+  "training_steps": 400,
+  "splits": {
+    "train": 800,
+    "val": 100,
+    "test": 100
+  },
+  "status": "completed",
+  "development_validation": true
+}

@@ -4,6 +4,8 @@
 口径冻结：指标函数有独立单元测试（合成已知信号验证数值），避免评分口径漂移。
 """
 
+import warnings
+
 import numpy as np
 
 from zonepick.evaluation import si_sdr
@@ -110,3 +112,32 @@ def evaluate_all(estimate, target, baseline, interference, processing_seconds, a
 
 
 OPTIONAL_METRICS = ("stoi", "pesq")
+
+
+def perceptual_scores(metrics, target, estimate, rate):
+    """分别登记每个感知指标的结果，保留未计算与不可评分的区别。"""
+    result = {}
+    for name in metrics:
+        value = None
+        if estimate is None:
+            status = "failed"
+        elif not target.any() or not estimate.any():
+            status = "not_applicable"
+        else:
+            try:
+                if name == "stoi":
+                    from pystoi import stoi
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings("error", message="Not enough STFT frames", category=RuntimeWarning)
+                        value = float(stoi(target, estimate, rate))
+                else:
+                    from pesq import pesq
+                    value = float(pesq(rate, target, estimate, "wb"))
+                if not np.isfinite(value):
+                    raise ValueError("Nonfinite perceptual score")
+                status = "ok"
+            except (ValueError, RuntimeError, RuntimeWarning, ArithmeticError) as error:
+                result[f"{name}_error"] = type(error).__name__
+                value, status = None, "failed"
+        result.update({name: value, f"{name}_status": status})
+    return result

@@ -141,18 +141,18 @@ export async function trainingConsole(container, onSaved) {
   async function saveDialog(job) {
     const dialog=el('#save-dialog');
     const baseline=await post('training-save-preview',{id:job.run_id,options:[]});
-    const series=baseline.series;
-    dialog.innerHTML=`<form id="save-form"><h2>保存正式实验</h2>
-      <label>标题 <input name="title" required maxlength="100" value="${esc(job.run_id)}"></label>
+    const series=baseline.series, already=job.status==='archived';
+    dialog.innerHTML=`<form id="save-form"><h2>${already?'保存可选附件':'保存正式实验'}</h2>
+      ${already?'':`<label>标题 <input name="title" required maxlength="100" value="${esc(job.run_id)}"></label>
       <label>实验目的 <textarea name="purpose"></textarea></label>
       <label>算法类别 <select name="category">${options(['neural','neural/spatialnet','comparisons','benchmark','ablation','efficiency'],job.kind==='evaluate'?'comparisons':job.config.model_name==='spatialnet_small'?'neural/spatialnet':'neural')}</select></label>
       <label>备注 <textarea name="note"></textarea></label>
       <label>档案范围 <select name="visibility">${options([['research','正式科研'],['development','开发验证']],series?.visibility||'research')}</select></label>
-      ${baseline.available.audio!=null?'<label>试听场景 <input name="scene" value="val-000000"></label>':''}
       ${series?.parent_experiment?`<label><input type="checkbox" name="join_series" checked> 将 Stage ${series.stage} 加入 ${esc(series.id)} · ${esc(series.parent_experiment)}</label>`:''}
       ${series?.parent_run&&!series.parent_experiment?'<p>上一阶段待归档，可先保存上一阶段再追加此阶段。</p>':''}
-      <p>始终保存实际指标、训练配置及代码和数据版本。</p>
-      <div class="grid train-fields">${Object.entries(baseline.available).map(([key,bytes])=>`<label><input type="checkbox" name="artifact" value="${key}" ${key==='best'?'checked':''}> ${attachments[key]} · ${bytes==null?'生成后确定':units(bytes)}</label>`).join('')}</div>
+      <p>始终保存实际指标、训练配置及代码和数据版本。</p>`}
+      ${baseline.available.audio!=null?'<label>试听场景 <input name="scene" value="val-000000"></label>':''}
+      <div class="grid train-fields">${Object.entries(baseline.available).filter(([key])=>!already||key!=='full_metrics').map(([key,bytes])=>`<label><input type="checkbox" name="artifact" value="${key}" ${!already&&key==='best'?'checked':''}> ${attachments[key]} · ${bytes==null?'生成后确定':units(bytes)}</label>`).join('')}</div>
       <p id="save-size"></p><p id="save-message" role="status"></p>
       <div class="row"><button type="button" id="close-save">取消</button><button class="primary" id="confirm-save">保存</button></div></form>`;
     dialog.showModal();
@@ -171,7 +171,7 @@ export async function trainingConsole(container, onSaved) {
         const fields=Object.fromEntries(new FormData(entry));
         delete fields.artifact;
         fields.join_series=entry.elements.join_series?.checked ?? false;
-        const saved=await post('training-save',{id:job.run_id,...fields,options:chosen()});
+        const saved=await post(already?'training-attachments':'training-save',{id:job.run_id,...fields,options:chosen()});
         dialog.close();
         message('#job-message',`已保存 ${saved.experiment_id}`);
         await refresh();
@@ -183,7 +183,7 @@ export async function trainingConsole(container, onSaved) {
   }
   let detailKey;
   async function refresh() {
-    runs=await api('training-runs');
+    runs=(await api('training-runs')).filter(job=>job.kind!=='evaluate'||!job.experiment_id);
     if(disposed)return;
     if(!runs.some(j=>j.run_id===selected))selected=runs[0]?.run_id;
     const job=runs.find(j=>j.run_id===selected);
@@ -195,13 +195,14 @@ export async function trainingConsole(container, onSaved) {
     if(detailKey!==key) {
       detailKey=key;
       el('#job-detail').innerHTML=`<p>${esc(labels[job.status])} · ${job.kind==='train'?'训练':'验证评测'} · ${esc(job.run_id)}</p>
-        ${job.failure?note(job.failure,true):''}${job.kind==='train'?progress(job):''}
+        ${job.failure||job.archive_failure?note(job.failure||job.archive_failure,true):''}${job.kind==='train'?progress(job):''}
         <details><summary>实际配置和运行目录</summary><pre>${esc(JSON.stringify({directory:r.run||`runs/${job.run_id}`,...job.config},null,2))}</pre></details>
         <div class="row">
           ${job.status==='running'&&job.kind==='train'?'<button id="stop-job">安全停止</button>':''}
           ${r.latest_checkpoint_id?'<button id="resume-job">载入续训配置</button>':''}
-          ${r.best_checkpoint_id?`<a data-nav href="${esc(uri('/scene',{dataset:job.config.dataset,split:'val',scene:'val-000000',mic:job.config.mic_count,algorithm:job.config.model_name,checkpoint:r.best_checkpoint_id}))}">验证场景试听</a><label>验证场景数 <input id="eval-limit" type="number" min="1" max="1000" value="12"></label><label><input type="checkbox" id="eval-perceptual"> STOI/PESQ</label><button id="eval-job">运行 CPU 评测</button>`:''}
+          ${r.best_checkpoint_id?`<a data-nav href="${esc(uri('/scene',{dataset:job.config.dataset,split:'val',scene:'val-000000',mic:job.config.mic_count,algorithm:job.config.model_name,checkpoint:r.best_checkpoint_id}))}">验证场景试听</a>${job.experiment_id?`<a data-nav href="${esc(uri('/experiments',{id:job.experiment_id,stage:job.run_id}))}">查看 / 更新实验评测</a>`:'<label>验证场景数 <input id="eval-limit" type="number" min="1" max="1000" value="12"></label><label><input type="checkbox" id="eval-perceptual"> STOI/PESQ</label><button id="eval-job">运行 CPU 评测</button>'}`:''}
           ${job.status==='pending'&&r.run?'<button id="save-job">保存正式实验</button>':''}
+          ${job.status==='archived'&&job.kind==='train'?'<button id="attach-job">保存可选附件</button>':''}
           ${['pending','failed'].includes(job.status)?'<button id="discard-job">丢弃运行…</button>':''}
           ${job.experiment_id?`<a data-nav href="${esc(uri('/experiments',{id:job.experiment_id}))}">${esc(job.experiment_id)}</a>`:''}
         </div>`;
@@ -221,6 +222,7 @@ export async function trainingConsole(container, onSaved) {
         selected=run.run_id;await refresh();
       });
       act('#save-job',()=>saveDialog(job));
+      act('#attach-job',()=>saveDialog(job));
       act('#discard-job',async()=>{
         const preview=await post('training-discard',{id:selected});
         if(confirm(`确认丢弃此运行的 ${preview.candidates.length} 项文件（${preview.bytes.toLocaleString()} B）？`)){

@@ -1,3 +1,4 @@
+import { evaluationPanel } from './evaluations.js';
 import {trainingConsole, storageConsole} from './console.js';
 import { $, api, badge, chart, esc, hero, icon, note, num, options, panel, request, table, units, uri } from './ui.js';
 
@@ -92,7 +93,8 @@ export async function experiments(view, query) {
       target.innerHTML=`<section class="panel"><div class="row between"><h2>${icon('flask')} ${esc(id)} · ${esc(detail.description?.match(/^# (.+)$/m)?.[1] || title(entry))}</h2>${badge(entry.status)}</div>
       <div class="row"><span class="chip">${esc(entry.dataset_version)}</span><span class="chip">${esc(entry.evaluation_protocol)}</span><span class="chip">${esc(entry.category)}</span></div>
       <details open><summary>研究问题与实验说明</summary><pre>${esc(detail.description)}</pre></details>
-      <label>运行记录 <select id="exp-run">${options(detail.runs.map(run=>[run.metadata.run_id,run.metadata.run_id]),best?.metadata.run_id)}</select></label></section><div id="run-detail" class="stack"></div>`;
+      <label>运行记录 <select id="exp-run">${options(detail.runs.map(run=>[run.metadata.run_id,run.metadata.run_id]),best?.metadata.run_id)}</select></label></section>${entry.evaluation_protocol==='neural-training-validation-v1'?'<div id="experiment-eval"></div>':''}<div id="run-detail" class="stack"></div>`;
+      evaluationPanel(el('#experiment-eval'),id,query.get('stage'));
       const select=el('#exp-run');
       const render=()=>{
         const run=detail.runs.find(r=>r.metadata.run_id===select.value);
@@ -185,7 +187,9 @@ export async function training(view) {
         ${stage.parent_checkpoint?`<p>父检查点 ${esc(stage.parent_checkpoint)} <small>SHA-256 ${esc(stage.parent_sha256 || '—')}</small></p>`:''}
         <pre>${esc(JSON.stringify(stage.config,null,2))}</pre>
         ${stage.experiment_id?`<a data-nav href="${esc(uri('/experiments',{id:stage.experiment_id}))}">查看正式档案</a>`:''}
-        </details>`).join('')}`;
+        </details>`).join('')}<div data-series-eval></div>`;
+    const stage=series.stages.findLast(item=>item.experiment_id);
+    if(stage) evaluationPanel($('[data-series-eval]',seriesDetail),stage.experiment_id,stage.run_id);
   }
   function filterSeries() {
     const filtered=seriesList.filter(item=>item.visibility===seriesScope.value);

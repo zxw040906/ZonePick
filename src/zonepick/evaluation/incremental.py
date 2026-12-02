@@ -1,0 +1,151 @@
+"""固定评测身份与按需推理。评测归档由应用层管理。"""
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
+from functools import lru_cache
+import hashlib
+from importlib.metadata import version
+import json
+from pathlib import Path
+
+import h5py
+import numpy as np
+
+from zonepick.algorithms import get_algorithm
+from zonepick.datasets.generate import digest
+from zonepick.evaluation.benchmark import _records
+from zonepick.regions.car_zones import ZONE_ORDER
+from zonepick.simulation.car_geometry import geometry_for_scene
+
+METRICS = ("stoi", "pesq_wb")
+CLASSICAL = ("identity", "das", "mvdr")
+BASE_FIELDS = ("si_sdr_db", "si_sdri_db", "empty_power", "target_gain", "multi_sir_db",
+               *(f"coupling_{zone}" for zone in ZONE_ORDER))
+
+
+@lru_cache(maxsize=512)
+def _digest_file(path, stamp):
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(block)
+    return sha.hexdigest()
+
+
+def file_sha(path):
+    info = path.stat()
+    return _digest_file(path, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+
+
+def source_versions(project):
+    source = Path(__file__).resolve().parents[1]
+    common = [*sorted((source / "algorithms").rglob("*.py")), source / "simulation/car_geometry.py",
+              source / "regions/car_zones.py", source / "evaluation/__init__.py",
+              *sorted((project / "configs/geometry").glob("*.json")),
+              *sorted((project / "configs/arrays").glob("*.json"))]
+    # 基础评测协议的数值实现版本单独管理，补充指标的实现变化不使冻结结果失效。
+    classic = digest(["four-zone-cpu-1", version("numpy"), version("scipy"), *map(file_sha, common)])
+    neural = [source / "training" / name for name in ("model.py", "spatialnet.py")]
+    neural.extend(sorted((source / "training/nbss").rglob("*.py")))
+    return dict(classical=classic, neural=digest([classic, version("torch"), *map(file_sha, neural)]))
+
+
+def condition(project, dataset, config, split, start, limit, mic):
+    wanted = [f"{split}-{i:06d}" for i in range(start, min(start + limit, config["counts"][split]))]
+    scenes, tasks, layout = [], {}, None
+    for scene in wanted:
+        number = int(scene.rsplit("-", 1)[1])
+        shard, index = divmod(number, config["shard_size"])
+        tasks.setdefault(dataset / split / f"{shard * config['shard_size']:06d}.h5", []).append((index, scene))
+    inputs = {}
+    for path, pairs in tasks.items():
+        sha = file_sha(path)
+        with h5py.File(path, "r") as store:
+            for index, scene in pairs:
+                metadata = json.loads(store["metadata"][index])
+                current = list(geometry_for_scene(metadata).layout(mic).channel_ids)
+                if metadata["scene_id"] != scene or (layout is not None and layout != current):
+                    raise ValueError("实际场景编号或通道顺序不符合评测条件")
+                layout = current
+                inputs[scene] = sha
+                scenes.append(scene)
+        if file_sha(path) != sha:
+            raise ValueError("评测分片在读取期间发生变化")
+    if not scenes:
+        raise ValueError("此范围没有可用场景")
+    versions = source_versions(project)
+    identity = dict(dataset=config["dataset_version"], split_hash=config["split_hash"], split=split,
+                    scene_ids=scenes, shard_sha256=dict(inputs), mic_count=mic, channel_ids=layout,
+                    sample_rate=config["sample_rate"], protocol="four-zone-development-v1",
+                    reference=config["evaluation_protocol"], alignment="representative_point_tdoa",
+                    algorithms={name: get_algorithm(name).parameters() for name in CLASSICAL},
+                    classical_version=versions["classical"])
+    return identity, tasks, versions["neural"]
+
+
+def prediction_keys(identity):
+    classic = {key: val for key, val in identity.items() if key not in
+               ("experiment", "stage", "weight_sha256", "model", "neural_version")}
+    return {name: digest([name, classic if name in CLASSICAL else identity])
+            for name in (*CLASSICAL, identity["model"].get("name", "neural_baseline_v0"))}
+
+
+def score(project, dataset, config, identity, checkpoint, wanted, existing, cache, *, workers, force):
+    bounds = [int(scene.rsplit("-", 1)[1]) for scene in identity["scene_ids"]]
+    current, tasks, neural = condition(project, dataset, config, identity["split"], bounds[0],
+                                       len(bounds), identity["mic_count"])
+    if any(identity[key] != value for key, value in current.items()) or neural != identity["neural_version"]:
+        raise ValueError("评测身份已变化，请重新选择条件")
+    if file_sha(checkpoint) != identity["weight_sha256"]:
+        raise ValueError("评测权重哈希已变化")
+    if cache.resolve() != cache.absolute():
+        raise ValueError("评测缓存目录不可使用符号链接")
+    model_name = identity["model"].get("name", "neural_baseline_v0")
+    bases = {}
+    if "identity" not in wanted and "identity" in existing:
+        for row in existing["identity"]:
+            bases.setdefault(row["scene_id"], [None] * 4)[ZONE_ORDER.index(row["zone"])] = row["si_sdr_db"]
+    keys = prediction_keys(identity)
+    batches = {}
+    for name, metrics in wanted.items():
+        batches.setdefault((tuple(metrics), name in existing and not force), []).append(name)
+    output = {}
+    for (metrics, reuse), algorithms in batches.items():
+        checkpoint_arg = checkpoint if model_name in algorithms else None
+        calls = [(path, identity["sample_rate"], {name: {} for name in CLASSICAL},
+                  (identity["mic_count"],), len(indices), checkpoint_arg, False, False,
+                  dict(indices=[i for i, _ in indices], only=algorithms, metrics=metrics,
+                       baselines=bases, prediction_keys=keys, cache=cache, reuse_predictions=reuse))
+                 for path, indices in tasks.items()]
+        with (ProcessPoolExecutor(workers) if workers > 1 else nullcontext()) as pool:
+            for batch in (pool.map(_records, calls) if pool else map(_records, calls)):
+                for row in batch:
+                    output.setdefault(row["algorithm"], []).append(row)
+    if file_sha(checkpoint) != identity["weight_sha256"] or any(
+        file_sha(path) != identity["shard_sha256"][pairs[0][1]] for path, pairs in tasks.items()
+    ):
+        raise ValueError("评测期间权重或数据分片发生变化")
+    return output
+
+
+def row_key(row):
+    return row["scene_id"], row["zone"], row["algorithm"], row["mic_count"]
+
+
+def merge_rows(old, new, metrics):
+    """若基础数值漂移，完整保留重算修订与旧记录。"""
+    prior = {row_key(row): row for row in old}
+    if set(prior) != {row_key(row) for row in new} or len(new) != len(prior):
+        raise ValueError("补算结果的场景、区域或算法键不匹配")
+    for row in new:
+        before = prior[row_key(row)]
+        for field in BASE_FIELDS:
+            a, b = before.get(field), row.get(field)
+            if a is None or b is None:
+                equal = a is b
+            else:
+                equal = np.isclose(a, b, atol=1e-4, rtol=1e-5)
+            if not equal or before.get("failure") != row.get("failure"):
+                return new, True
+    return [prior[row_key(row)] | {
+        key: row[key] for name in metrics for key in (name, f"{name}_status", f"{name}_error") if key in row
+    } for row in new], False

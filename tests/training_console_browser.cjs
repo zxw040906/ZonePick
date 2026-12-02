@@ -32,15 +32,15 @@ with ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), build_handler(wb.runs,
 `;
 const services = [];
 async function start(port=0) {
-  const process = spawn(python,['-u','-c',server,scratch,String(port)],{env});
-  services.push(process);
-  process.stderr.on('data',data=>{if(process.env.ZONEPICK_BROWSER_DEBUG) console.error(String(data));});
-  const [data] = await Promise.race([once(process.stdout,'data'), once(process,'exit').then(([code])=>{
+  const child = spawn(python,['-u','-c',server,scratch,String(port)],{env});
+  services.push(child);
+  child.stderr.on('data',data=>{if(process.env.ZONEPICK_BROWSER_DEBUG) console.error(String(data));});
+  const [data] = await Promise.race([once(child.stdout,'data'), once(child,'exit').then(([code])=>{
     throw Error(`test server exited ${code}`);
   })]);
   const value=Number(String(data).trim());
   assert(value>0);
-  return {process,port:value};
+  return {process:child,port:value};
 }
 async function stop(service) {
   if(service.process.exitCode!==null||service.process.signalCode!==null)return;
@@ -103,14 +103,12 @@ async function stop(service) {
     await waitText('#train-plan','最多新增 2 步');
     await page.locator('#start-train').click();
     await page.waitForFunction(id=>document.querySelector('#job-select')?.value!==id,id);
-    await waitText('#job-detail','待处理');
-    const resumed=await page.locator('#job-select').inputValue();
-    await page.locator('#save-job').click();
-    await page.locator('#save-form input[name=title]').fill('浏览器 CPU 归档');
-    assert(await page.locator('input[name=join_series]').isChecked());
-    await waitText('#save-size','当前选择');
-    await page.locator('#confirm-save').click();
     await waitText('#job-detail','已归档');
+    const resumed=await page.locator('#job-select').inputValue();
+    await page.locator('#attach-job').click();
+    await page.locator('input[name=artifact][value=latest]').check();
+    await page.locator('#confirm-save').click();
+    await page.locator('#save-dialog').waitFor({state:'hidden'});
     assert.equal((await (await page.request.get(url+'/api/experiments')).json()).length,1);
     const archive=await (await page.request.get(url+'/api/v2/experiment?id=EXP-0001')).json();
     assert.equal(archive.runs.length,2);
@@ -118,14 +116,16 @@ async function stop(service) {
     await page.locator('#run-inference').click();
     await page.locator('audio#estimate-FL').waitFor({state:'attached'});
     assert.equal((await page.request.get(new URL(await page.locator('audio#estimate-FL').getAttribute('src'),url).href)).status(),200);
+    await page.goto(url+'/experiments?id=EXP-0001&stage='+encodeURIComponent(resumed));
+    const evaluation=page.locator('#experiment-eval');
+    await evaluation.locator('select[name=snapshot] option').first().waitFor({state:'attached'});
+    await evaluation.locator('input[name=limit]').fill('1');
+    await evaluation.locator('input[name=metric][value=stoi]').uncheck();
+    await evaluation.locator('input[name=metric][value=pesq_wb]').uncheck();
+    await evaluation.locator('[data-eval-run]').click();
+    await evaluation.locator('[data-eval-result]').getByRole('cell',{name:'mvdr',exact:true}).waitFor();
     await page.goto(url+'/training');
-    await page.locator('#job-select').selectOption(resumed);
-    await page.locator('#eval-limit').fill('1');
-    await page.locator('#eval-job').click();
-    await waitText('#job-detail','验证评测');
-    await waitText('#job-result','mvdr');
-    await page.locator('#discard-job').click();
-    await waitText('#job-detail','已丢弃');
+    await page.waitForFunction(()=>document.querySelector('#job-select')?.options.length===2);
     await page.goto(url+'/system');
     await page.locator('#inventory-run').click();
     await waitText('#inventory-results','模型检查点');
@@ -134,7 +134,7 @@ async function stop(service) {
     await page.locator('#cache-clean').click();
     await waitText('#storage-message','已清理');
     assert.deepEqual(errors,[]);
-    console.log('PASS CPU 训练、刷新与服务重启、停止、续训、正式保存、试听、评测、丢弃、缓存清理');
+    console.log('PASS CPU 训练、刷新与服务重启、停止、续训、首次保存、自动追加、试听、归属评测、缓存清理');
   } finally {
     await browser.close();
   }

@@ -73,10 +73,18 @@ class Results:
                     meta = run["metadata"]
                     publication(meta, run.get("statistics.json") or {},
                                 f'{entry["experiment_id"]}/{meta["run_id"]}')
+                from zonepick.experiments.evaluations import EvaluationArchive
+                archive = EvaluationArchive(self.wb.archive, entry["experiment_id"])
+                for evaluation in archive.all_latest():
+                    evaluation_id = evaluation["evaluation_id"]
+                    for revision in archive.revisions(evaluation_id):
+                        add(revision["checkpoint_id"], f'{entry["experiment_id"]}/{evaluation_id}')
         for job in self.jobs.list():
             if job["status"] != "discarded":
                 add(job["config"].get("resume"), job["run_id"])
-                if job.get("source_run"):
+                if job.get("evaluation"):
+                    add(job["evaluation"]["checkpoint_id"], job["run_id"])
+                elif job.get("source_run"):
                     add(job["source_run"] + ".best.pt", job["run_id"])
         # 旧 CLI 运行也可能保存权重引用。只读直接运行目录下的正式导出包。
         for path in self.jobs.root.glob("*/publication/metadata.json"):
@@ -153,6 +161,14 @@ class Results:
             job = read(directory / "job.json")
             if job["status"] == "archived":
                 return dict(experiment_id=job["experiment_id"])
+            if job["kind"] == "evaluate" and job.get("source_run") and job["status"] == "pending":
+                owner = self.jobs.get(job["source_run"]).get("experiment_id")
+                if owner:
+                    from zonepick.workbench.evaluations import import_legacy
+                    record = import_legacy(self.jobs, owner, run_id)
+                    dump(directory / "job.json", dict(job, status="archived", experiment_id=owner,
+                         evaluation_id=record["evaluation_id"]))
+                    return dict(experiment_id=owner)
             preview = self.preview(run_id, options)
             cfg = job["config"]
             dataset_slug = re.sub(r"[^a-z0-9]+", "-", cfg["dataset"].lower()).strip("-")[:40]
@@ -185,9 +201,10 @@ class Results:
                     stats.update(training_series_id=series["id"], training_series_stage=series["stage"],
                                  ending_checkpoint_sha256=stats.get("latest_checkpoint_sha256"))
                 if job["kind"] == "train":
-                    meta["checkpoint"] = None
-                    for key in ("best_checkpoint_id", "latest_checkpoint_id", "latest_checkpoint_sha256"):
-                        stats.pop(key, None)
+                    # 轻量阶段保留真实快照标识。附加权重选项单独创建受保护别名。
+                    best = meta.get("checkpoint")
+                    if best and stats.get("best_checkpoint_id") == best["id"]:
+                        stats["best_checkpoint_sha256"] = best["sha256"]
                     for role in ("best", "latest"):
                         if role not in options:
                             continue
@@ -237,14 +254,88 @@ class Results:
                 if "audio" in options:
                     note = (note + f"\n\n试听场景 `{scene}`，PCM 统一增益 0.25。").strip()
                 review = Path(tmp) / "review.md"
-                review.write_text(f"# {title.strip()}\n\n## 实验目的\n\n{purpose}\n\n## 备注\n\n{note}\n",
-                                  encoding="utf-8")
+                text = f"# {title.strip()}\n\n## 实验目的\n\n{purpose}\n\n## 备注\n\n{note}"
+                review.write_text(text.rstrip() + "\n", encoding="utf-8")
                 output = export_run(staged, self.wb.archive, category, slug, review,
                                     experiment_id=experiment_id, figures="figures" in options, visibility=visibility,
                                     stage_review=series is not None)
+            job.pop("archive_failure", None)
             job.update(status="archived", experiment_id=output.name.split("_", 1)[0], saved=options, archive_note=note)
             dump(directory / "job.json", job)
+        owner = job["experiment_id"]
+        if job["kind"] == "train":
+            for child in self.jobs.list():
+                if child.get("source_run") == run_id and child["status"] == "pending":
+                    self.jobs.finish_legacy_evaluation(child["run_id"], owner)
+        return dict(experiment_id=owner)
+
+    def add_attachments(self, run_id, options, scene="val-000000"):
+        if not isinstance(scene, str) or not re.fullmatch(r"val-[0-9]{6,}", scene):
+            raise ValueError("试听场景须为验证集场景 ID")
+        if not isinstance(options, list) or not options or any(option not in OPTIONAL - {"full_metrics"} for option in options):
+            raise ValueError("请选择有效的附件")
+        with lock(self.jobs.root / ".jobs.lock"):
+            directory = self.jobs.directory(run_id)
+            job_path = directory / "job.json"
+            job = read(job_path)
+            if job["kind"] != "train" or job["status"] != "archived":
+                raise ValueError("仅可添加已归档训练阶段的附件")
+            self.preview(run_id, options)
+            attachment = local_child(self.jobs.root, f"artifacts-{run_id}")
+            publication = directory / "publication"
+            meta, stats = read(publication / "metadata.json"), read(publication / "statistics.json")
+            with tempfile.TemporaryDirectory(prefix=".attachments-", dir=directory) as temp:
+                stage = Path(temp)
+                if "log" in options:
+                    shutil.copyfile(directory / "console.log", stage / "console.log")
+                if "figures" in options:
+                    from zonepick.experiments.figures import render
+                    source = stage / "figures-input"
+                    source.mkdir()
+                    for path, _ in files(publication):
+                        if path.parent == publication:
+                            shutil.copyfile(path, source / path.name)
+                    for image in render(source):
+                        image.replace(stage / image.name)
+                if "audio" in options:
+                    from zonepick.regions.car_zones import ZONE_ORDER
+                    cfg = job["config"]
+                    args = cfg["dataset"], "val", scene, cfg["mic_count"], cfg["model_name"], f"{run_id}.best.pt"
+                    sample = self.wb.scene(*args, render=True)
+                    tracks = [("mixture", sample["reference_channel"])] + [
+                        (kind, zone) for kind in ("reference", "estimate") for zone in ZONE_ORDER]
+                    for kind, channel in tracks:
+                        (stage / f"{kind}-{channel}.wav").write_bytes(self.wb.audio(*args, kind, channel))
+                for role in ("best", "latest"):
+                    if role not in options:
+                        continue
+                    source = local_child(self.checkpoint_dir(run_id), f"{role}.pt")
+                    expected = (meta.get("checkpoint") or {}).get("sha256") if role == "best" else stats.get("latest_checkpoint_sha256")
+                    if not expected or hashlib.sha256(source.read_bytes()).hexdigest() != expected:
+                        raise ValueError("权重内容与原始运行不一致")
+                    target_dir = local_child(self.wb.project / "checkpoints", f"archived-{run_id}")
+                    target_dir.mkdir(exist_ok=True)
+                    target = local_child(target_dir, f"{role}.pt")
+                    if target.exists():
+                        if hashlib.sha256(target.read_bytes()).hexdigest() != expected:
+                            raise ValueError("既有权重附件与原始运行不一致")
+                    else:
+                        os.link(source, target)
+                for path in stage.iterdir():
+                    if path.is_file():
+                        attachment.mkdir(exist_ok=True)
+                        path.replace(local_child(attachment, path.name))
+            dump(job_path, dict(job, saved=sorted(set(job.get("saved", [])) | set(options))))
             return dict(experiment_id=job["experiment_id"])
+
+    def auto_append(self, run_id):
+        stage = self.series_stage(run_id)
+        if not stage or not stage["parent_experiment"]:
+            return None
+        parent = read_archive(self.wb.archive, stage["parent_experiment"])["experiment"]
+        return self.save(run_id, title=f"Stage {stage['stage']:02d} · {run_id}",
+                         purpose="连续训练阶段自动追加", category=parent["category"],
+                         options=[], join_series=True)
 
     def cache_candidates(self, days=7, gib=5):
         if type(days) is not int or type(gib) not in (int, float) or not 0 <= days <= 365 or not 0 <= gib <= 1000:

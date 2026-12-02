@@ -120,6 +120,8 @@ class Jobs:
         view = dict(job)
         view.pop("nonce", None)
         view.pop("project", None)
+        view.pop("archive", None)
+        view.pop("scenes", None)
         progress = directory / "progress.json"
         if progress.is_file():
             view["progress"] = read(progress)
@@ -284,6 +286,38 @@ class Jobs:
                 dump(job_file, dict(kind="train", config=data, run_id=directory.name, status="pending",
                      started_at=time.time() - result["elapsed_s"], date=datetime.now(ZoneInfo(TIMEZONE)).isoformat(),
                      result=result))
+        self.finish_stage(directory.name)
+
+    def _results(self):
+        from zonepick.web.workbench import Workbench
+
+        return Workbench(self.project, self.root, lambda: {}, archive=self.archive, scenes=self.scenes).results
+
+    def finish_stage(self, run_id):
+        try:
+            self._results().auto_append(run_id)
+        except (OSError, ValueError, KeyError) as error:
+            path = self.directory(run_id) / "job.json"
+            with lock(self.root / ".jobs.lock"):
+                job = read(path)
+                if job["status"] == "pending":
+                    dump(path, dict(job, archive_failure=str(error)))
+
+    def finish_legacy_evaluation(self, run_id, experiment):
+        from zonepick.workbench.evaluations import import_legacy
+
+        with lock(self.root / ".jobs.lock"):
+            path = self.directory(run_id) / "job.json"
+            job = read(path)
+            if job["status"] != "pending":
+                return
+            try:
+                record = import_legacy(self, experiment, run_id)
+            except (OSError, ValueError, KeyError) as error:
+                dump(path, dict(job, archive_failure=str(error)))
+                return
+            dump(path, dict(job, status="archived", experiment_id=experiment,
+                            evaluation_id=record["evaluation_id"]))
 
     def settings(self):
         path = self.root / ".training-presets.json"
@@ -344,6 +378,10 @@ class Jobs:
     def evaluate(self, run_id, limit, perceptual=False):
         if type(limit) is not int or not 1 <= limit <= 1000 or type(perceptual) is not bool:
             raise ValueError("验证场景数须在 1–1000 内")
+        source = self.get(run_id)
+        if source.get("experiment_id") and source["kind"] == "train":
+            return self.evaluate_experiment(source["experiment_id"], run_id, "best", "val", 0, limit,
+                                            ["stoi", "pesq_wb"] if perceptual else [])
         with lock(self.root / ".jobs.lock"):
             source = self.get(run_id)
             if source["kind"] != "train" or source["status"] not in ("pending", "archived"):
@@ -357,13 +395,36 @@ class Jobs:
             return self._spawn("evaluate", dict(config=config, resolved=dict(dataset=str(dataset),
                 checkpoint=str(path), limit=limit, perceptual=perceptual), source_run=run_id))
 
+    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False):
+        from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
+        from zonepick.workbench.evaluations import build_plan
+
+        plan = build_plan(self, experiment, stage, role, split, start, limit, metrics, force)
+        identity = plan["identity"]
+        identifier = evaluation_id(identity)
+        with lock(self.root / ".jobs.lock"):
+            archive = EvaluationArchive(self.archive, experiment)
+            prior = archive.latest(identifier)
+            if not force and prior and all(set(metrics) <= set(part["metrics"]) for part in prior["parts"].values()):
+                return dict(status="reused", evaluation_id=identifier, experiment_id=experiment)
+            existing = next((job for job in self.list() if job.get("evaluation_id") == identifier
+                             and job["status"] == "running"), None)
+            if existing:
+                return existing
+            return self._spawn("evaluate", dict(
+                config=dict(dataset=identity["dataset"], model_name=identity["model"].get("name", "neural_baseline_v0"),
+                            mic_count=identity["mic_count"]), resolved=dict(limit=len(identity["scene_ids"])),
+                source_run=stage, experiment_id=experiment, evaluation_id=identifier, evaluation=plan))
+
     def _spawn(self, kind, plan, gpu_fd=None):
         from uuid import uuid4
         cfg = plan["config"]
-        budget = f'{plan["planned_steps"]}steps' if kind == "train" else f'{plan["resolved"]["limit"]}val'
+        budget = (f'{plan["planned_steps"]}steps' if kind == "train" else
+                  f'{plan["resolved"]["limit"]}{plan.get("evaluation", {}).get("identity", {}).get("split", "val")}')
         directory = self.directory(run_name(cfg["model_name"], cfg["mic_count"], cfg["dataset"], budget))
         directory.mkdir()
-        job = dict(plan, kind=kind, project=str(self.project), run_id=directory.name, nonce=uuid4().hex,
+        job = dict(plan, kind=kind, project=str(self.project), archive=str(self.archive), scenes=str(self.scenes),
+                   run_id=directory.name, nonce=uuid4().hex,
                    status="running", started_at=time.time(), date=datetime.now(ZoneInfo(TIMEZONE)).isoformat())
         dump(directory / "job.json", job)
         env = os.environ.copy()
@@ -414,6 +475,7 @@ def worker(directory, nonce):
         marker = directory / "stop.json"
         return stopped or (marker.is_file() and read(marker).get("nonce") == nonce)
 
+    manager = Jobs(job["project"], directory.parent, archive=job.get("archive"), scenes=job.get("scenes"))
     try:
         resolved = job["resolved"]
         if job["kind"] == "train":
@@ -422,16 +484,26 @@ def worker(directory, nonce):
             if config.device == "cuda:0" and not poll_stop():
                 verify_cuda_mapping()
             result = train(config.dataset, **config.kwargs(), managed_run=directory, poll_stop=poll_stop)
+        elif job.get("evaluation"):
+            from zonepick.workbench.evaluations import perform
+            record = perform(manager, job["evaluation"], job["run_id"])
+            result = dict(evaluation_id=record["evaluation_id"], revision=record["revision"])
         else:
             from zonepick.evaluation.benchmark import evaluate
             result = evaluate(**resolved, split="val", mic_counts=(job["config"]["mic_count"],),
                               workers=2, publication_run=directory)
-        job.update(status="pending", result=result)
+        job.update(status="archived" if job.get("evaluation") else "pending", result=result)
     except Exception as error:
         job.update(status="failed", failure=str(error))
         raise
     finally:
         dump(path, job)
+    if job["kind"] == "train":
+        manager.finish_stage(job["run_id"])
+    elif not job.get("evaluation"):
+        source = manager.get(job["source_run"])
+        if source.get("experiment_id"):
+            manager.finish_legacy_evaluation(job["run_id"], source["experiment_id"])
 
 
 if __name__ == "__main__":

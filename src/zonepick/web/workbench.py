@@ -293,6 +293,39 @@ class Workbench:
             raise FileNotFoundError("本地诊断试听不存在")
         return path.read_bytes()
 
+    def evaluations(self, experiment):
+        from zonepick.experiments.evaluations import EvaluationArchive
+        from zonepick.workbench.evaluations import available_snapshots
+
+        archive = EvaluationArchive(self.archive, experiment)
+        snapshots = available_snapshots(self.jobs, experiment)
+        for snapshot in snapshots:
+            try:
+                _, dataset = self.jobs.dataset(snapshot["dataset"])
+                snapshot["counts"] = dataset["config"]["counts"]
+            except (OSError, ValueError):
+                snapshot["counts"] = {}
+        records = []
+        for item in archive.all_latest():
+            record = archive.describe(item)
+            record["revisions"] = [{name: revision[name] for name in ("revision", "run_id", "note", "provenance")}
+                                   for revision in archive.revisions(item["evaluation_id"])]
+            records.append(record)
+        tasks = [{key: job.get(key) for key in ("run_id", "source_run", "evaluation_id", "status", "failure")}
+                 for job in self.jobs.list() if job["kind"] == "evaluate" and job.get("experiment_id") == experiment]
+        return dict(snapshots=snapshots, records=records, tasks=tasks)
+
+    def evaluation_rows(self, experiment, identifier, revision, algorithm, page):
+        from zonepick.experiments.evaluations import EvaluationArchive
+
+        archive = EvaluationArchive(self.archive, experiment)
+        records = archive.revisions(identifier)
+        item = next((item for item in records if item["revision"] == revision), None) if revision else archive.latest(identifier)
+        if not item or algorithm not in item["parts"] or page < 1:
+            raise ValueError("无效的评测修订、算法或页码")
+        rows = archive.rows(item, algorithm)
+        return dict(rows=rows[(page-1)*30:page*30], total=len(rows), timing=item["parts"][algorithm]["timing"])
+
     def scene_metrics(self, identifier, run, page, algorithm):
         import csv
 
@@ -336,8 +369,9 @@ class Workbench:
 
     @staticmethod
     def _attachment_name(name):
-        return name in ("console.log", "per_scene_metrics.csv") or re.fullmatch(
-            r"(mixture-M[0-9]|(?:estimate|reference)-(?:FL|FR|RL|RR))\.wav", name)
+        return (name in ("console.log", "per_scene_metrics.csv") or
+                re.fullmatch(r"(mixture-M[0-9]|(?:estimate|reference)-(?:FL|FR|RL|RR))\.wav", name) or
+                re.fullmatch(r"[a-zA-Z0-9_-]{1,96}\.(?:png|svg)", name))
 
     def attachment(self, experiment, run, name):
         from zonepick.workbench.jobs import local_child

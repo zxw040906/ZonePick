@@ -52,8 +52,9 @@ def training_series(jobs, *, history=True):
         parent_id = resume.partition(".")[0].removeprefix("archived-") if resume else None
         parent = stages.get(parent_id)
         checkpoint_sha = statistics.get("resume_checkpoint_sha256") or job.get("resume_sha256")
-        continuous = bool(parent and start == parent["end_step"] and checkpoint_sha and
-                          resume.endswith(".latest.pt") and checkpoint_sha == parent["latest"]["sha256"])
+        role = next((name for name in ("latest", "best") if resume and resume.endswith(f".{name}.pt")), None)
+        continuous = bool(parent and role and start == parent["end_step"] and checkpoint_sha and
+                          checkpoint_sha == parent[role]["sha256"])
         series_id = parent["series_id"] if continuous else (job.get("series_id") or names.get(run_id, run_id))
         group = groups.get(series_id)
         if group and group["stages"][-1] is not parent:

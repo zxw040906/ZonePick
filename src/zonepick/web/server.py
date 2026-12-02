@@ -25,7 +25,7 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js"}
+STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js"}
 PAGES = {"/", "/scene", "/experiments", "/training", "/datasets", "/system"}
 
 
@@ -377,11 +377,22 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 directory = workbench.jobs.directory(params["id"])
                 with (directory / "training_history.csv").open() as stream:
                     self._send_json(200, list(csv.DictReader(stream))[-2000:])
+            elif route == "experiment-evaluations":
+                self._send_json(200, workbench.evaluations(params["id"]))
+            elif route == "evaluation-rows":
+                self._send_json(200, workbench.evaluation_rows(params["id"], params["evaluation"],
+                     int(params.get("revision", 0)), params["algorithm"], int(params.get("page", 1))))
             elif route == "evaluation-summary":
                 import csv
-                directory = workbench.jobs.directory(params["id"]) / "publication"
-                with (directory / "summary.csv").open() as stream:
-                    self._send_json(200, list(csv.DictReader(stream)))
+                job = workbench.jobs.get(params["id"])
+                if job.get("evaluation_id") and job["status"] == "archived":
+                    from zonepick.experiments.evaluations import EvaluationArchive
+                    archive = EvaluationArchive(workbench.archive, job["experiment_id"])
+                    self._send_json(200, archive.describe(archive.latest(job["evaluation_id"]))["summary"])
+                else:
+                    directory = workbench.jobs.directory(params["id"]) / "publication"
+                    with (directory / "summary.csv").open() as stream:
+                        self._send_json(200, list(csv.DictReader(stream)))
             elif route == "storage":
                 self._send_json(200, workbench.results.inventory())
             elif route == "datasets":
@@ -398,7 +409,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 if file.suffix == ".wav":
                     self._audio(file.read_bytes())
                 else:
-                    self._send(200, file.read_bytes(), "text/plain; charset=utf-8")
+                    self._send(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or "text/plain; charset=utf-8")
             elif route == "export":
                 file = workbench.export(params["id"], params["run"], params["file"])
                 self._send(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or "application/octet-stream")
@@ -488,6 +499,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                     self._audio(audio.read_bytes())
                     return
                 self._send_error(404, "接口不存在")
+            except (BrokenPipeError, ConnectionResetError):
+                return
             except FileNotFoundError as error:
                 self._send_error(404, error)
             except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
@@ -520,6 +533,10 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 "training-stop": lambda: jobs.stop(data["id"]),
                 "training-preset": lambda: jobs.preset(data["name"], data["config"]),
                 "training-evaluate": lambda: jobs.evaluate(data["id"], data["limit"], data.get("perceptual", False)),
+                "experiment-evaluate": lambda: jobs.evaluate_experiment(
+                    data["id"], data["stage"], data["role"], data["split"], data["start"], data["limit"],
+                    data["metrics"], data.get("force", False)),
+                "training-attachments": lambda: results.add_attachments(data["id"], data["options"], data.get("scene", "val-000000")),
                 "training-save-preview": lambda: results.preview(data["id"], data["options"]),
                 "training-save": lambda: results.save(data["id"], **{k: v for k, v in data.items() if k != "id"}),
                 "training-discard": lambda: results.discard(data["id"], data.get("confirm")),
@@ -533,9 +550,11 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
 
         def do_POST(self):
             path = urlsplit(self.path).path
-            if path.startswith(("/api/v2/training-", "/api/v2/storage-")):
+            if path == "/api/v2/experiment-evaluate" or path.startswith(("/api/v2/training-", "/api/v2/storage-")):
                 try:
                     self._local_action(path.rsplit("/", 1)[-1])
+                except (BrokenPipeError, ConnectionResetError):
+                    return
                 except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
                     self._send_error(400, error)
                 return

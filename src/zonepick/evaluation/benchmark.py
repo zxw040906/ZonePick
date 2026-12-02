@@ -5,13 +5,14 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 from time import perf_counter
 
 import h5py
 import numpy as np
 
 from zonepick.algorithms import AlgorithmInput, Region, get_algorithm
-from zonepick.evaluation.metrics import aggregate as metric_distribution
+from zonepick.evaluation.metrics import aggregate as metric_distribution, perceptual_scores
 from zonepick.datasets.generate import create_run
 from zonepick.evaluation import si_sdr
 from zonepick.regions.car_zones import ZONE_ORDER
@@ -44,7 +45,12 @@ def classical_estimates(algorithm, mixture, geometry, layout, rate, *, align=Tru
 
 
 def _records(task):
-    path, rate, algorithms, mic_counts, limit, checkpoint, perceptual, native = task
+    path, rate, algorithms, mic_counts, limit, checkpoint, perceptual, native, *extra = task
+    settings = extra[0] if extra else {}
+    metrics = settings.get("metrics", ("stoi", "pesq_wb") if perceptual else ())
+    cached = settings.get("cache")
+    only = settings.get("only")
+    baselines = settings.get("baselines", {})
     plugins = {name: get_algorithm(name, **params) for name, params in algorithms.items()}
     if any(plugin.kind == "oracle" for plugin in plugins.values()):
         raise ValueError("Oracle cannot enter the ordinary benchmark")
@@ -54,12 +60,9 @@ def _records(task):
         torch.set_num_threads(1)
         model, state = load_model(checkpoint)
         model_name = state["model_config"].get("name", "neural_baseline_v0")
-    if perceptual:
-        from pesq import pesq
-        from pystoi import stoi
     output = []
     with h5py.File(path) as store:
-        for index in range(min(len(store["metadata"]), limit)):
+        for index in settings.get("indices", range(min(len(store["metadata"]), limit))):
             metadata = json.loads(store["metadata"][index])
             geometry = geometry_for_scene(metadata)
             master = store["mixture"][index]
@@ -72,27 +75,53 @@ def _records(task):
             for count in mic_counts:
                 layout = geometry.layout(count)
                 mix = layout.select(master)
-                baseline = classical_estimates(plugins["identity"], mix, geometry, layout, rate, align=not native)
+                scene = metadata["scene_id"]
+                base_scores = baselines.get(scene)
+                if base_scores is None:
+                    baseline = classical_estimates(plugins["identity"], mix, geometry, layout, rate, align=not native)
+                    base_scores = [si_sdr(baseline[k], target[k]) for k in range(len(ZONE_ORDER))]
                 for name in [*plugins, *([model_name] if checkpoint else [])]:
+                    if only is not None and name not in only:
+                        continue
                     plugin = plugins.get(name)
                     start = perf_counter()
                     error = None
                     try:
-                        if plugin is None:
-                            with torch.inference_mode():
-                                estimates = model(torch.from_numpy(mix[None]))[0].numpy()
-                            if not np.isfinite(estimates).all():
-                                raise ValueError("Nonfinite neural output")
-                        else:
-                            estimates = classical_estimates(plugin, mix, geometry, layout, rate, align=not native)
+                        key = settings.get("prediction_keys", {}).get(name)
+                        cache_path = Path(cached) / (hashlib.sha256(f"{key}:{scene}:{count}".encode()).hexdigest() + ".npy") if cached and key else None
+                        estimates = None
+                        if cache_path and settings.get("reuse_predictions") and not cache_path.is_symlink():
+                            try:
+                                estimates = np.load(cache_path, allow_pickle=False)
+                                if estimates.shape != target.shape or not np.isfinite(estimates).all():
+                                    estimates = None
+                            except (OSError, ValueError):
+                                pass
+                        hit = estimates is not None
+                        if not hit:
+                            if plugin is None:
+                                with torch.inference_mode():
+                                    estimates = model(torch.from_numpy(mix[None]))[0].numpy()
+                            else:
+                                estimates = classical_estimates(plugin, mix, geometry, layout, rate, align=not native)
+                            if estimates.shape != target.shape or not np.isfinite(estimates).all():
+                                raise ValueError("Invalid estimate")
+                        elapsed = perf_counter() - start
+                        if cache_path and not hit:
+                            cache_path.parent.mkdir(parents=True, exist_ok=True)
+                            with tempfile.TemporaryDirectory(dir=cache_path.parent) as tmp:
+                                staged = Path(tmp) / "prediction.npy"
+                                np.save(staged, estimates, allow_pickle=False)
+                                staged.replace(cache_path)
                     except (ValueError, RuntimeError, ArithmeticError, np.linalg.LinAlgError) as exc:
                         error = type(exc).__name__
                         estimates = [None] * 4
-                    elapsed = perf_counter() - start
+                        elapsed = perf_counter() - start
+                        hit = False
                     for k, zone in enumerate(ZONE_ORDER):
                         estimate = estimates[k]
                         score, gain, residual, coupling = None, None, None, [None] * 4
-                        wideband_pesq, intelligibility, multi_sir, perceptual_error = None, None, None, None
+                        multi_sir = None
                         if estimate is not None:
                             score = si_sdr(estimate, target[k])
                             centered = estimate - estimate.mean()
@@ -106,21 +135,19 @@ def _records(task):
                             interference_power = np.dot(interference, interference)
                             if min(target_power, interference_power) > 0:
                                 multi_sir = float(10 * np.log10(target_power / interference_power))
-                            if perceptual and target[k].any() and estimate.any():
-                                try:
-                                    intelligibility = float(stoi(target[k], estimate, rate))
-                                    wideband_pesq = float(pesq(rate, target[k], estimate, "wb"))
-                                except (ValueError, RuntimeError, ArithmeticError) as exc:
-                                    perceptual_error = type(exc).__name__
-                        base = si_sdr(baseline[k], target[k])
+                        extra_scores = perceptual_scores(metrics, target[k], estimate, rate)
+                        if perceptual:
+                            extra_scores["perceptual_error"] = next(
+                                (extra_scores[f"{metric}_error"] for metric in metrics
+                                 if f"{metric}_error" in extra_scores), None)
+                        base = base_scores[k]
                         output.append(dict(
                             scene_id=metadata["scene_id"], zone=zone, algorithm=name, mic_count=count,
                             snr_db=metadata["snr_db"], si_sdr_db=score,
                             si_sdri_db=score-base if score is not None and base is not None else None,
-                            rtf=elapsed * rate / mix.shape[-1], target_gain=gain,
+                            rtf=None if hit else elapsed * rate / mix.shape[-1], target_gain=gain,
                             empty_power=residual, multi_sir_db=multi_sir, failure=error,
-                            **({"stoi": intelligibility, "pesq_wb": wideband_pesq,
-                                "perceptual_error": perceptual_error} if perceptual else {}),
+                            **extra_scores,
                             **{f"coupling_{z}": val for z, val in zip(ZONE_ORDER, coupling)},
                         ))
     return output
@@ -171,12 +198,33 @@ def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algor
     if not rows:
         raise ValueError("No evaluation measurements")
 
+    summary, zones, matrix, paired = summarize(rows, algorithms, mic_counts,
+                                               ("stoi", "pesq_wb") if perceptual else ())
+    config = dict(config, dataset_code_commit=config["code_commit"],
+                  code_commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+                  evaluation_protocol="four-zone-native-M9-v1" if native else "four-zone-development-v1",
+                  reference="physical-M9-reverberant-v1" if native else config["evaluation_protocol"],
+                  evaluation_split=split, evaluation_limit=limit, workers=workers,
+                  alignment="native" if native else "representative_point_tdoa", resolved_algorithms=algorithms, perceptual=perceptual)
+    stats = dict(scenes=len({row["scene_id"] for row in rows}), failed_rows=sum(bool(row["failure"]) for row in rows))
+    stats["paired_scene_si_sdr_differences_db"] = paired
+    tables = {"summary.csv": summary, "per_zone_metrics.csv": zones, "per_scene_metrics.csv": rows}
+    location = create_run(config, "evaluation", algorithms, statistics=stats, tables=tables,
+                          mic_counts=mic_counts, crosstalk=matrix, model=model_info,
+                          checkpoint=checkpoint_info, environment=environment, publication_run=publication_run)
+    return {"run": str(location), **stats, "summary": summary}
+
+
+def summarize(rows, algorithms, mic_counts, metrics=()):
     def aggregate(group):
         result = dict(rows=len(group), failures=sum(row["failure"] is not None for row in group))
         fields = ("si_sdr_db", "si_sdri_db", "rtf", "target_gain", "empty_power", "multi_sir_db")
-        for field in (*fields, *(("stoi", "pesq_wb") if perceptual else ())):
-            data = [row[field] for row in group if row[field] is not None]
+        for field in (*fields, *metrics):
+            data = [row[field] for row in group if row.get(field) is not None]
             result[field] = float(np.mean(data)) if data else None
+            if field in metrics:
+                for state in ("ok", "not_applicable", "failed", "missing"):
+                    result[f"{field}_{state}"] = sum(row.get(f"{field}_status", "missing") == state for row in group)
             if field in ("si_sdr_db", "si_sdri_db"):
                 result[f"{field}_median"] = float(np.median(data)) if data else None
                 result[f"{field}_count"] = len(data)
@@ -209,16 +257,4 @@ def evaluate(dataset, *, split="test", workers=1, mic_counts=LAYOUT_SIZES, algor
                     values.append(np.mean(usable, axis=0).tolist())
             if len(values) == 4:
                 matrix[f"{name}_{count}MIC"] = dict(metric="mean_squared_projection_coefficient", values=values)
-    config = dict(config, dataset_code_commit=config["code_commit"],
-                  code_commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
-                  evaluation_protocol="four-zone-native-M9-v1" if native else "four-zone-development-v1",
-                  reference="physical-M9-reverberant-v1" if native else config["evaluation_protocol"],
-                  evaluation_split=split, evaluation_limit=limit, workers=workers,
-                  alignment="native" if native else "representative_point_tdoa", resolved_algorithms=algorithms, perceptual=perceptual)
-    stats = dict(scenes=len({row["scene_id"] for row in rows}), failed_rows=sum(bool(row["failure"]) for row in rows))
-    stats["paired_scene_si_sdr_differences_db"] = paired
-    tables = {"summary.csv": summary, "per_zone_metrics.csv": zones, "per_scene_metrics.csv": rows}
-    location = create_run(config, "evaluation", algorithms, statistics=stats, tables=tables,
-                          mic_counts=mic_counts, crosstalk=matrix, model=model_info,
-                          checkpoint=checkpoint_info, environment=environment, publication_run=publication_run)
-    return {"run": str(location), **stats, "summary": summary}
+    return summary, zones, matrix, paired
