@@ -84,30 +84,52 @@ def test_configuration_cli_roundtrip_and_budget(tmp_path):
 
 
 def test_gpu_mapping_busy_and_lock(tmp_path, monkeypatch):
-    free = f"0, {jobs.GPU_BUS}, {jobs.GPU_UUID}, 1, 0"
-    monkeypatch.setattr(jobs.subprocess, "check_output", lambda *a, **kw: free)
-    assert jobs.allowed_gpu()["uuid"] == jobs.GPU_UUID
     from types import SimpleNamespace
+
     import torch
-    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
-    props = SimpleNamespace(uuid=jobs.GPU_UUID[4:], pci_bus_id=0x81, pci_device_id=0, pci_domain_id=0)
-    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _index: props)
-    jobs.verify_cuda_mapping()
-    props.pci_bus_id = 0xC1
-    with pytest.raises(ValueError, match="映射"):
-        jobs.verify_cuda_mapping()
+    from zonepick.workbench import devices
 
     wb = fixture_workbench(tmp_path)
-    monkeypatch.setattr(wb.jobs, "_spawn", lambda *args: {"started": True})
+    config = tmp_path / "configs/local/gpu.json"
+    config.parent.mkdir()
+    uuid = "GPU-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    bus = "00000000:81:00.0"
+    config.write_text(json.dumps({"allowed": [{"uuid": uuid, "bus": bus}]}))
+    free = f"0, RTX, {uuid}, {bus}, 1, 24576, 24575, 0"
+    other = "1, RTX, GPU-ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee, 00000000:C1:00.0, 1, 24576, 24575, 0"
+    host = [f"{free}\n{other}"]
+    monkeypatch.setattr(devices.subprocess, "check_output", lambda *a, **kw: host[0])
+    gpu = devices.select(tmp_path, "cuda:0", require_idle=True)
+    assert gpu["uuid"] == uuid and gpu["authorized"]
+    assert len(wb.jobs.settings()["gpus"]) == 2
+    with pytest.raises(ValueError, match="未授权"):
+        wb.jobs.start(dict(dataset="pilot_v2", device="cuda:1", steps=1))
+
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    props = SimpleNamespace(uuid=uuid[4:], pci_bus_id=0x81, pci_device_id=0, pci_domain_id=0)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _index: props)
+    devices.verify_mapping(gpu)
+    props.pci_bus_id = 0xC1
+    with pytest.raises(ValueError, match="逻辑 CUDA"):
+        devices.verify_mapping(gpu)
+
+    monkeypatch.setattr(wb.jobs, "_spawn", lambda _kind, plan, _fd: plan)
     cfg = dict(dataset="pilot_v2", device="cuda:0", steps=1)
-    with jobs.lock(tmp_path / "checkpoints/.gpu-81.lock", blocking=False):
+    with jobs.lock(devices.lock_path(tmp_path, gpu), blocking=False):
         with pytest.raises(ValueError, match="单卡任务"):
             wb.jobs.start(cfg)
-    assert wb.jobs.start(cfg)["started"]
-    for status in (free.replace("81:00.0", "C1:00.0"), free.replace(", 1, 0", ", 200, 99")):
-        monkeypatch.setattr(jobs.subprocess, "check_output", lambda *a, **kw: status)
+    assert wb.jobs.start(cfg)["physical_gpu"]["uuid"] == uuid
+    assert wb.jobs.start(cfg)["resolved"]["device"] == "cuda:0"
+    for row in (free.replace("81:00.0", "C1:00.0"), free.replace(", 1, 24576", ", 200, 24576")):
+        host[0] = row
         with pytest.raises(ValueError):
             wb.jobs.start(cfg)
+    host[0] = other
+    config.write_text(json.dumps({"allowed": [{"uuid": other.split(", ")[2], "bus": "00000000:C1:00.0"}]}))
+    plan = wb.jobs.start(cfg | {"device": "cuda:1"})
+    assert plan["physical_gpu"]["index"] == 1 and plan["resolved"]["device"] == "cuda:0"
+    props.uuid = plan["physical_gpu"]["uuid"][4:]
+    devices.verify_mapping(plan["physical_gpu"])
 
 
 def test_detached_cpu_stop_resume_and_idempotent_archive(tmp_path):

@@ -1,4 +1,4 @@
-import { $, api, esc, icon, note, preferredDataset, request } from './ui.js';
+import { $, api, esc, icon, note, preferredDataset } from './ui.js';
 import { dashboard, datasets, experiments, system, training } from './pages.js';
 import { scene } from './scene.js';
 
@@ -17,14 +17,14 @@ function navigation(path) {
   $('#sidebar').innerHTML = `<a class="brand" href="/" data-nav aria-label="ZonePick 首页">${icon('wave')}<span><b>ZonePick</b><small>车载区域拾音科研平台</small></span></a><nav>${Object.entries(pages).map(([href,[name,cn,en]])=>`<a data-nav href="${href}" aria-label="${cn}" title="${cn}" ${path===href?'class="active" aria-current="page"':''}>${icon(name)}<span><strong>${cn}</strong><small>${en}</small></span></a>`).join('')}</nav><footer>ZonePick · Web 2.0</footer>`;
 }
 async function topbar() {
-  const results = await Promise.allSettled([api('system'),api('datasets'),request('/api/experiments')]);
+  const results = await Promise.allSettled([api('system'),api('datasets'),api('research')]);
   const [system, data, archive] = results.map(r=>r.value);
   const dataset = data ? preferredDataset(data.versions) : null;
   const train = system?.training;
   $('#topbar').innerHTML = [
     ['folder',`Git ${system?.git || '不可读取'}`],
     ['db',`数据集 ${dataset?.id || '暂无'}`],
-    ['flask',`最近实验 ${archive?.at(-1)?.experiment_id || '暂无'}`],
+    ['flask',`最近实验 ${archive?.experiments.at(-1)?.number || '暂无'}`],
     ['layers',train?.status==='running' ? `训练 ${train.step}/${train.target_step}` : system ? 'ZonePick 训练未检测到活动任务' : '训练状态不可用'],
     ['cpu',`物理 GPU ${system?.gpu.length ?? '—'} 张`]
   ].map(([name,value])=>`<span class="chip">${icon(name)}${esc(value)}</span>`).join('');

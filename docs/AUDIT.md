@@ -413,3 +413,12 @@ M9 与 M8 位于中轴，可观测到同一排左右镜像点的距离和传播�
 
 - TensorBoard 原始事件文件为 36,716,536 字节，读取到 55 个验证节点。末步标量与 CSV 在 TensorBoard 单精度范围内一致。原始末步 Train Loss −21.505400、Val Loss −19.815842、Train SI-SDR 21.524501 dB、Val SI-SDR 19.744168 dB、Val SI-SDRi 26.763072 dB、空区功率 0.000406758、学习率 0.0007397004、CUDA 峰值分配 9,196,405,248 字节。两份权重各含 294 个 Adam 参数状态，BF16 的 scaler 字典为空，scheduler 分别在 Epoch 30 和 29。恢复副本通过清单复核，8 份当前运行权重的清理预览均为受保护。
 - 验收通过 97 个 Python 测试，覆盖 120k/360k 合成历史、连续阶段、发布与归档失败重试、摘要去重、异常记录和检查点保护。通用六页、隔离 CPU 训练控制台及真实 B14 Chromium 验收通过。B14 检查 79 个验证节点、100 行明细分页、best/latest、续训计划和四路 WAV。补充评测所选单场景的活跃区 SI-SDR 为 29.7296 dB、SI-SDRi 为 14.7109 dB。
+
+## 2026-12-03 B15 科研实验目录
+
+- 基线为 `e9c4d4b6e6ed0417acf33b17d8ac2ea881d7511c`。重新 fetch 后 `main...feat/web-v0.1-b` 的左右差为 35／0，旧分支可直接整理，无需合并。终端 HTTPS 缺少写凭据。指定的 Planning with Files、Hindsight Coding Agent、Anti Defensive Writing、Shuorenhua 在可用技能及本机路径中未找到。已读取 NVIDIA Skill Finder，CLI 查询未取得条目，改用 NVIDIA live catalog 查阅，使用项目的设备识别逻辑完成权限控制。
+- 以正式科研情况复核 17 项历史档案，9 项进入可编辑科研目录，8 项开发验证集中见 DEVELOPMENT。文章与历史索引保留原内部编号。验证结果、配置、分割哈希和权重均沿用原档案。移除旧 EXP-0017 总说明与首阶段说明中的整段机器字典，迁移副本存于本地 B15 恢复目录。
+- 本机 8000 实测仍在服务旧版 ZonePick，其 health 缺少控制台能力，`training-settings` 与 `training-attachments` 均返回 404。新前端由文件实时加载时与这套驻留后端不匹配。B15 启动选择 8001 并在 health 报告版本。Browser/Network 的历史断连没有完整日志，未将其归因于未经复现的 SSH 断线。真实最佳和最新权重在新工作台通过 CPU 推理、WAV 分段读取、播放与五类附件保存。
+- GPU 实测发现两张 RTX 3090，GPU 0 经 PCI 与 UUID 授权，GPU 1 显示为未授权。模拟环境核查映射和互斥，未启动 GPU 训练。B15 缓存清理仅处理核验后可重建的 44 个单链接数组，释放 118,452,224 字节。
+- Python 全量回归通过 101 项。通用 Chromium 六页与隔离 CPU 训练控制台通过。真实 B14 曲线的累计步轴为 0、20k、40k、60k、80k、100k、120k，保留 79 个去重验证点，支持 Epoch、阶段、步数及阶段日期范围。真实权重输出和保存后别名的 SHA-256 与 B14 清单一致。
+- 终端执行旧分支删除被 GitHub HTTPS 认证阻止。当前连接器缺少删除 Git 引用的接口，因此保留该远端分支。

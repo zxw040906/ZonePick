@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "tags": {
+    "identity": "Identity",
+    "das": "DAS",
+    "mvdr": "MVDR",
+    "lcmv": "LCMV",
+    "gsc": "GSC",
+    "doa": "DOA",
+    "music": "MUSIC",
+    "array": "阵列布局",
+    "mask_mvdr": "Mask-MVDR",
+    "neural_bf": "神经波束形成",
+    "neural_cov": "神经协方差估计",
+    "spatial_features": "空间特征融合",
+    "cnn": "CNN",
+    "spatialnet": "SpatialNet",
+    "attention": "Attention",
+    "transformer": "Transformer",
+    "loss": "损失函数",
+    "few_mics": "少麦克风",
+    "lightweight": "模型轻量化",
+    "data": "数据集建设",
+    "acoustics": "声学仿真",
+    "quality": "数据质量",
+    "comparison": "算法对比",
+    "generalization": "泛化",
+    "convergence": "收敛分析"
+  },
+  "records": {
+    "EXP-0001": {
+      "number": "EXP-0001",
+      "title": "车厢声学仿真与 RIR 验证",
+      "route": "",
+      "tags": [
+        "acoustics",
+        "array"
+      ],
+      "question": "模拟时延与多源卷积能否复现车厢几何？",
+      "purpose": "确认直接路径时延、反射叠加和缓存可以支撑后续数据生成。",
+      "design": "16 kHz、声速 343 m/s。四座位与 M0–M9 共 40 条直达路径对比自由场和零阶鞋盒；以四阶鞋盒验证反射下的缓存与线性叠加。",
+      "analysis": "两后端峰值最大偏差 0.496 采样点。反射条件下逐源卷积加性误差为零，缓存重建逐值一致。",
+      "conclusion": "时延和线性叠加通过当前几何验证，实际车厢衰减时间尚待测量。",
+      "status": "completed",
+      "revision": 0,
+      "created_at": "2026-11-29",
+      "principle": "以几何传播时间校验模拟冲激响应，再用同一组 RIR 检查独立声源的卷积叠加。"
+    },
+    "EXP-0004": {
+      "number": "EXP-0002",
+      "title": "五种麦克风布局传统算法对比",
+      "route": "traditional",
+      "tags": [
+        "identity",
+        "das",
+        "mvdr",
+        "array",
+        "comparison"
+      ],
+      "question": "缩减麦克风数量会怎样影响固定四区拾音？",
+      "purpose": "建立覆盖五种阵列配置的受控传统信号处理基准。",
+      "design": "Pilot V1 测试集全部 100 个配对场景，对比 8、6、4、3、2 MIC 原始混合、DAS、MVDR。公共 M0 混响目标，2 MIC 采用公开几何时差补偿。",
+      "analysis": "6,000 个区域评分行，失败 0。DAS 平均 SI-SDRi −3.91 至 −2.21 dB，MVDR −7.50 至 −1.41 dB。另有 2 场景的独立感知指标复跑。",
+      "conclusion": "现有固定导向后端未在该协议下超过原始混合。需要分别检验导向误差与混响目标失配。",
+      "status": "completed",
+      "revision": 0,
+      "created_at": "2026-11-29",
+      "principle": "DAS 根据几何时差对齐通道。MVDR 用观测协方差抑制干扰，保留设定方向的响应。"
+    },
+    "EXP-0008": {
+      "number": "EXP-0003",
+      "title": "Pilot V2 数据集质量验证",
+      "route": "",
+      "tags": [
+        "data",
+        "quality",
+        "acoustics"
+      ],
+      "question": "Pilot V2 场景生成、回读与可复现性是否满足实验需求？",
+      "purpose": "为 V2 训练和传统算法评测提供版本固定、质量可核查的场景集。",
+      "design": "生成后复核全部真实分片，统计位置、说话人数、语种、材料、活动与吸声分布。",
+      "analysis": "1,000 场景，5,597,938,568 字节。质量图的坐标使用固定抽样；完整分布来自质量统计。",
+      "conclusion": "当前版本可用于 V2 开发评测及训练，数据描述和分片校验值可追溯。",
+      "status": "completed",
+      "revision": 0,
+      "created_at": "2026-11-29",
+      "principle": "用固定随机种子和划分生成带逐场景几何的音频分片。通过元数据和分布统计对照生成配置。"
+    },
+    "EXP-0009": {
+      "number": "EXP-0004",
+      "title": "车厢空间声学与镜像声源诊断",
+      "route": "traditional",
+      "tags": [
+        "acoustics",
+        "few_mics",
+        "das",
+        "mvdr"
+      ],
+      "question": "在受控模型下两麦布局是否存在镜像不可辨性？",
+      "purpose": "分离阵列几何歧义、混响和噪声对区域提取的影响。",
+      "design": "用固定种子的独立宽带信号构建六组条件，覆盖自由场、混响、噪声和区域边界。多麦评分用公开代表点导向，两麦另对比镜像输入。",
+      "analysis": "标准两麦自由场下镜像响应逐值相同，麦克风微扰可打破精确对称。已知噪声的 Oracle 对照独立记录。",
+      "conclusion": "对称条件下存在几何歧义，真实车厢的左右分离能力仍需单独评测。",
+      "status": "completed",
+      "revision": 0,
+      "created_at": "2026-11-29",
+      "principle": "对称阵列的镜像点可能具有相同的传播距离和阵列响应。几何扰动改变时差条件。"
+    },
+    "EXP-0011": {
+      "number": "EXP-0005",
+      "title": "Pilot V2 传统算法基线评测",
+      "route": "traditional",
+      "tags": [
+        "identity",
+        "das",
+        "mvdr",
+        "comparison"
+      ],
+      "question": "V2 场景下传统算法相对原始混合的表现如何？",
+      "purpose": "建立可与后续神经模型使用相同参考通道的传统基线。",
+      "design": "Pilot V2 验证集前 12 场景，8/2 MIC，共用 M0 目标参考。",
+      "analysis": "8 MIC 的原始混合／DAS／MVDR 平均 SI-SDR 为 −2.43／−9.18／−10.60 dB，2 MIC 为 −10.39／−12.61／−11.38 dB。",
+      "conclusion": "这 12 个场景中的传统定向输出未改善平均 SI-SDR。与 V1 对比仅用于描述两版本结果。",
+      "status": "completed",
+      "revision": 0,
+      "created_at": "2026-11-29",
+      "principle": "三种算法共享配对输入和同一目标，依据固定区域对应关系计算 SI-SDR。"
+    },
+    "EXP-0012": {
+      "number": "EXP-0006",
+      "title": "双麦克风原生参考通道评测",
+      "route": "traditional",
+      "tags": [
+        "identity",
+        "das",
+        "mvdr",
+        "few_mics"
+      ],
+      "question": "以阵列物理 M9 为原生目标时，双麦基线表现如何？",
+      "purpose": "量化双麦阵列在物理原生参考下的可比性能。",
+      "design": "选取 Pilot V2 同一批 12 个验证场景，在 2 MIC 原生 M9 协议下比较三个基线。",
+      "analysis": "原始混合／DAS／MVDR 平均 SI-SDR 为 −0.88／−8.14／−7.61 dB。",
+      "conclusion": "原生 M9 结果应按独立参考协议解读。与 M0 的差异包含目标变化。",
+      "status": "completed",
+      "revision": 0,
+      "created_at": "2026-11-29",
+      "principle": "公共 M0 与原生 M9 在区域和场景定义一致时仍代表不同物理位置的目标混响。"
+    },
+    "EXP-0014": {
+      "number": "EXP-0007",
+      "title": "Small V2 数据集质量验证",
+      "route": "",
+      "tags": [
+        "data",
+        "quality"
+      ],
+      "question": "扩大到一万场景后，分片能否完整回读并复用？",
+      "purpose": "确认千级开发版本扩展到万级场景时仍可恢复生成和复核。",
+      "design": "8,000/1,000/1,000 场景，首批八 worker，后续四 worker 续跑。保留物理 M0 参考和活动标签。",
+      "analysis": "独立全量回读复用 500 个分片，共 47,145,078,069 字节。",
+      "conclusion": "数据集完整性满足 Small V2 训练与固定划分验证。",
+      "status": "completed",
+      "revision": 0,
+      "created_at": "2026-11-29",
+      "principle": "续生成复用已有分片，独立回读检验采样率、形状、有限性和已登记场景数。"
+    },
+    "EXP-0016": {
+      "number": "EXP-0008",
+      "title": "SpatialNet 区域拾音可行性验证",
+      "route": "neural",
+      "tags": [
+        "spatialnet",
+        "comparison",
+        "convergence"
+      ],
+      "question": "固定四区 SpatialNet 能否从仿真多通道观测学习语音分区？",
+      "purpose": "观察模型在短程优化中的学习进展，并用完整场景核对裁剪验证趋势。",
+      "design": "Pilot V2，8 MIC。沿用 NBSS SpatialNet-small 架构，输入归一化复谱，输出固定 FL/FR/RL/RR，监督为物理 M0 完整混响。4 秒裁剪，BF16，累计 100、400、800 步。",
+      "analysis": "CPU 完整场景评测\n\n- 100 步 best，12 个验证场景：SI-SDR -6.06 dB，SI-SDRi -3.62 dB，STOI 0.620，PESQ 1.236，空区功率 0.048786。\n- 400 步 best，12 个验证场景：SI-SDR -2.87 dB，SI-SDRi -0.44 dB，STOI 0.666，PESQ 1.402，空区功率 0.017104。\n- 800 步 latest，12 个验证场景：SI-SDR 1.58 dB，SI-SDRi 4.02 dB，STOI 0.725，PESQ 1.425，空区功率 0.011269。\n\n同批 12 场景中，原始混合／DAS／MVDR 的 SI-SDR 为 −2.43／−9.18／−10.60 dB，STOI 为 0.610／0.693／0.616，PESQ 为 1.488／1.368／1.168。",
+      "conclusion": "800 步的 12 场景完整推理已超过相同场景原始混合的平均 SI-SDR 与 STOI。宽带 PESQ 仍低于原始混合，空区功率也高于 DAS、MVDR。",
+      "status": "completed",
+      "revision": 0,
+      "created_at": "2026-12-02",
+      "procedure": "训练内固定裁剪验证\n\n- 0–100 步：Val Loss 5.496，SI-SDR -5.91 dB，SI-SDRi 0.00 dB，空区功率 0.024510。\n- 100–400 步：Val Loss 1.460，SI-SDR -1.92 dB，SI-SDRi 4.00 dB，空区功率 0.009170。\n- 400–800 步：Val Loss -2.899，SI-SDR 2.58 dB，SI-SDRi 8.49 dB，空区功率 0.005723。",
+      "next_steps": "扩大场景数量，检查收敛、感知质量和空区抑制。",
+      "principle": "SpatialNet 使用窄带与跨带处理估计四区复谱，逆变换得到固定区域波形。"
+    },
+    "EXP-0017": {
+      "number": "EXP-0009",
+      "title": "SpatialNet 基线模型训练与收敛分析",
+      "route": "neural",
+      "tags": [
+        "spatialnet",
+        "convergence",
+        "loss"
+      ],
+      "question": "由 Pilot 扩展到 Small V2 后，固定四区模型如何收敛？",
+      "purpose": "评估数据规模与长时间优化下的收敛、空区抑制及幅度问题。",
+      "design": "Small V2 8,000/1,000/1,000 场景，8 MIC、4 秒裁剪、batch 2、BF16，验证固定 128 个片段。连续四阶段至 4000、8000、12000、120000 步。",
+      "analysis": "CPU 完整场景评测\n\n- 4000 步 best，12 个验证场景：SI-SDR 10.77 dB，SI-SDRi 13.21 dB，STOI 0.836，PESQ 2.065，空区功率 0.001631。\n- 4000 步 best，128 个验证场景：SI-SDR 10.71 dB，SI-SDRi 16.12 dB，STOI 0.842，PESQ 1.991，空区功率 0.000980。\n- 120000 步 latest，1 个验证场景：SI-SDR 29.73 dB，SI-SDRi 14.71 dB，STOI 未评测，PESQ 未评测，空区功率 0.000011。\n\n8000、12000 和 116000 步权重尚无完整场景评测。120000 步的实测仅覆盖单场景。另对固定索引前 16 个验证场景作 CPU 幅度诊断，活跃区 RMS 中位比 21.0×、24.1×、24.8×、29.2×。",
+      "conclusion": "累计 30 Epoch。终点验证 SI-SDR 19.74 dB；按验证 Loss 选取的 best 在 116000 步。高投影增益与 FR、RR 反极性已在原始浮点输出诊断中确认。",
+      "status": "completed",
+      "revision": 0,
+      "created_at": "2026-12-02",
+      "procedure": "训练内固定裁剪验证\n\n- 0–4000 步：Val Loss -9.721，SI-SDR 9.68 dB，SI-SDRi 16.70 dB，空区功率 0.001188。\n- 4000–8000 步：Val Loss -12.196，SI-SDR 12.11 dB，SI-SDRi 19.13 dB，空区功率 0.000618。\n- 8000–12000 步：Val Loss -13.878，SI-SDR 13.80 dB，SI-SDRi 20.82 dB，空区功率 0.000426。\n- 12000–120000 步：Val Loss -19.816，SI-SDR 19.74 dB，SI-SDRi 26.76 dB，空区功率 0.000407。",
+      "next_steps": "研究幅度约束与保极性损失，后续在同一完整场景集合上评测不同权重。",
+      "principle": "在固定验证片段上追踪累计优化步，按 Val Loss 保存 best 并独立保存最后一步 latest。"
+    }
+  }
+}

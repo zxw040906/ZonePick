@@ -247,7 +247,7 @@ def _review_note(path):
     return data
 
 
-def export_run(source, root, category, slug, note=None, experiment_id=None, *, figures=False, visibility=None, stage_review=False):
+def export_run(source, root, category, slug, note=None, experiment_id=None, *, figures=False, visibility=None, stage_review=False, managed=False, allow_comparison=False):
     """归档一条不可覆盖的运行记录。指定已有实验编号可添加复跑。"""
     if visibility not in (None, "research", "development"):
         raise ValueError("Unknown experiment visibility")
@@ -262,10 +262,10 @@ def export_run(source, root, category, slug, note=None, experiment_id=None, *, f
     run_id = meta["run_id"]
     with (root / ".archive.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        rows = _index(root)
+        rows = _index(root) if (root / "INDEX.csv").is_file() else {}
         archives = {}
-        for item in root.glob("**/EXP-*"):
-            match = re.fullmatch(r"(EXP-\d{4,})_.+", item.name)
+        for item in [*root.glob("**/EXP-*"), *root.glob("**/R-*")]:
+            match = re.fullmatch(r"(EXP-\d{4,}|R-[a-f0-9]{32})_.+", item.name)
             if match and item.is_dir():
                 key = match[1]
                 if key in archives or item.is_symlink():
@@ -285,9 +285,9 @@ def export_run(source, root, category, slug, note=None, experiment_id=None, *, f
         if key is None:
             if note is None:
                 raise ValueError("A new experiment requires a reviewed Markdown note")
-            last = max((int(item[4:]) for item in rows.keys() | archives.keys()), default=0)
+            last = max((int(item[4:]) for item in rows.keys() | archives.keys() if item.startswith("EXP-")), default=0)
             key = f"EXP-{last + 1:04d}"
-        elif key not in archives:
+        elif key not in archives and not (managed and re.fullmatch(r"R-[a-f0-9]{32}", key)):
             raise ValueError("Unknown experiment ID")
         relative = Path(category) / f"{key}_{slug}"
         directory = root / relative
@@ -304,7 +304,7 @@ def export_run(source, root, category, slug, note=None, experiment_id=None, *, f
             before = [_json(_read(path, "metadata.json")) for path in sorted(repetitions.iterdir())
                       if path.is_dir() and not path.name.startswith(".")]
         invariants = ("dataset_version", "split_hash", "evaluation_protocol", "development_validation")
-        if any(any(old[field] != meta[field] for field in invariants) for old in before):
+        if not allow_comparison and any(any(old[field] != meta[field] for field in invariants) for old in before):
             raise ValueError("Repeated runs must use the same dataset, split and protocol")
         destination = repetitions / run_id
         if not destination.exists():

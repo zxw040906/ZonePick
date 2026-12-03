@@ -173,6 +173,7 @@ def main(root, argv=None):
 
 def _serve(root, config, datasets, runs, override, build_handler):
     from zonepick.web.workbench import Workbench
+    from zonepick.web.server import WORKBENCH_REVISION
 
     web, paths = config["web"], config["paths"]
     host, port = web["host"], web["port"]
@@ -196,9 +197,12 @@ def _serve(root, config, datasets, runs, override, build_handler):
                 raise
             health = _get(address + "/api/v2/health")
             if (isinstance(health, dict) and health.get("identity") == identity
-                    and health.get("training_console") is True):
+                    and health.get("revision") == WORKBENCH_REVISION):
                 break
-            print(f"Web 端口 {candidate} 被其他服务占用。", flush=True)
+            if isinstance(health, dict) and health.get("identity") == identity:
+                print(f"Web 端口 {candidate} 正在运行旧版 ZonePick，尝试备用端口。", flush=True)
+            else:
+                print(f"Web 端口 {candidate} 被其他服务占用。", flush=True)
     else:
         raise ValueError("Web 端口不可用，请用 --port 指定其他端口")
     thread = threading.Thread(target=server.serve_forever, daemon=True) if server else None

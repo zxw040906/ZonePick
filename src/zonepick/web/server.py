@@ -25,7 +25,8 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js"}
+STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js"}
+WORKBENCH_REVISION = "B15"
 PAGES = {"/", "/scene", "/experiments", "/training", "/datasets", "/system"}
 
 
@@ -352,13 +353,33 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             scene_args = lambda: [int(params[k]) if k == "mic" else params.get(k, "") for k in names]
             if route == "health":
                 self._send_json(200, {"service": "ZonePick", "identity": identity, "version": 2,
-                                      "training_console": hasattr(workbench, "jobs")})
+                                      "training_console": hasattr(workbench, "jobs"), "revision": WORKBENCH_REVISION})
             elif route == "scene":
                 self._send_json(200, workbench.scene(*scene_args()))
             elif route == "audio":
                 self._audio(workbench.audio(*scene_args(), params["kind"], params["channel"]))
             elif route == "diagnostic-audio":
                 self._audio(workbench.diagnostic_audio(params["id"], params["run"], params["name"]))
+            elif route == "research":
+                catalog = workbench.jobs.research()
+                self._send_json(200, dict(experiments=catalog.entries(trash=params.get("trash") == "1"),
+                                          tags=catalog.state()["tags"]))
+            elif route == "research-impact":
+                owner = workbench.jobs.research().get(params["id"], include_deleted=True)
+                if owner is None:
+                    raise FileNotFoundError("实验不存在")
+                details = workbench.experiment(params["id"])
+                runs = [{
+                    "stage": run["metadata"]["run_id"], "checkpoint": run["metadata"].get("checkpoint"),
+                    "latest": (run.get("statistics.json") or {}).get("latest_checkpoint_id"),
+                    "attachments": run["attachments"],
+                } for run in details["runs"]]
+                from zonepick.experiments.evaluations import EvaluationArchive
+                evaluations = EvaluationArchive(workbench.archive, params["id"]).all_latest() if runs else []
+                self._send_json(200, dict(runs=runs, evaluations=len(evaluations)))
+            elif route == "action-status":
+                from zonepick.workbench.actions import status
+                self._send_json(200, status(workbench, params["id"]))
             elif route == "training-settings":
                 self._send_json(200, workbench.jobs.settings())
             elif route == "training-series":
@@ -532,7 +553,13 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             if not isinstance(data, dict):
                 raise ValueError("请求体须为 JSON 对象")
             jobs, results = workbench.jobs, workbench.results
+            from zonepick.workbench.actions import start
+
+            background = data.pop("background", False)
+            attachment_args = lambda: [data["id"], data["options"], data.get("scene", "val-000000")]
             actions = {
+                "research-edit": lambda: jobs.research().mutate(data),
+                "research-evaluate": lambda: jobs.evaluate_classical(data["id"], data["dataset"], data["mic"], data["limit"]),
                 "training-plan": lambda: jobs.resolve(data),
                 "training-start": lambda: jobs.start(data),
                 "training-stop": lambda: jobs.stop(data["id"]),
@@ -541,9 +568,9 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 "experiment-evaluate": lambda: jobs.evaluate_experiment(
                     data["id"], data["stage"], data["role"], data["split"], data["start"], data["limit"],
                     data["metrics"], data.get("force", False)),
-                "training-attachments": lambda: results.add_attachments(data["id"], data["options"], data.get("scene", "val-000000")),
+                "training-attachments": lambda: start(workbench, "attachments", attachment_args()) if background else results.add_attachments(*attachment_args()),
                 "training-save-preview": lambda: results.preview(data["id"], data["options"]),
-                "training-save": lambda: results.save(data["id"], **{k: v for k, v in data.items() if k != "id"}),
+                "training-save": lambda: start(workbench, "save", data) if background else results.save(data["id"], **{k: v for k, v in data.items() if k != "id"}),
                 "training-republish": lambda: workbench.jobs.retry_publication(data["id"]),
                 "training-discard": lambda: results.discard(data["id"], data.get("confirm")),
                 "storage-cache": lambda: results.cleanup(data.get("days", 7), data.get("gib", 5), data.get("expected")),
@@ -556,7 +583,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
 
         def do_POST(self):
             path = urlsplit(self.path).path
-            if path == "/api/v2/experiment-evaluate" or path.startswith(("/api/v2/training-", "/api/v2/storage-")):
+            if path == "/api/v2/experiment-evaluate" or path.startswith(("/api/v2/training-", "/api/v2/storage-", "/api/v2/research-")):
                 try:
                     self._local_action(path.rsplit("/", 1)[-1])
                 except (BrokenPipeError, ConnectionResetError):
@@ -590,9 +617,13 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                     if not 0 < length <= 4096:
                         raise ValueError("无效请求体")
                     data = json.loads(self.rfile.read(length))
-                    self._send_json(200, workbench.scene(
-                        data["dataset"], data["split"], data["scene"], int(data["mic"]),
-                        data["algorithm"], data.get("checkpoint", ""), render=True))
+                    args = [data["dataset"], data["split"], data["scene"], int(data["mic"]),
+                            data["algorithm"], data.get("checkpoint", "")]
+                    if data.get("background"):
+                        from zonepick.workbench.actions import start
+                        self._send_json(200, start(workbench, "scene", args))
+                    else:
+                        self._send_json(200, workbench.scene(*args, render=True))
                 except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
                     self._send_error(400, error)
                 return

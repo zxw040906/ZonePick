@@ -341,7 +341,15 @@ class Workbench:
         return {"rows": rows[(page - 1) * size:page * size], "total": len(rows), "page_size": size}
 
     def experiment(self, identifier):
-        result = read_archive(self.archive, identifier)
+        research = self.jobs.research().get(identifier, include_deleted=True)
+        try:
+            result = read_archive(self.archive, identifier)
+        except FileNotFoundError:
+            if not research:
+                raise
+            return {"experiment": research, "description": "", "runs": []}
+        if research:
+            result["experiment"].update(research)
         root = self.archive / result["experiment"]["result_path"]
         result["description"] = (root / "README.md").read_text(encoding="utf-8")
         for run in result["runs"]:
@@ -371,7 +379,7 @@ class Workbench:
 
     @staticmethod
     def _attachment_name(name):
-        return (name in ("console.log", "per_scene_metrics.csv") or
+        return (name in ("console.log", "per_scene_metrics.csv", "audio.json") or
                 re.fullmatch(r"(mixture-M[0-9]|(?:estimate|reference)-(?:FL|FR|RL|RR))\.wav", name) or
                 re.fullmatch(r"[a-zA-Z0-9_-]{1,96}\.(?:png|svg)", name))
 
@@ -408,10 +416,9 @@ def system_status(project, time_slot):
         except (subprocess.SubprocessError, OSError):
             return ""
 
-    gpu = command("nvidia-smi", "--query-gpu=index,name,memory.used,memory.total,utilization.gpu",
-                  "--format=csv,noheader,nounits")
-    devices = [dict(zip(("index", "name", "used", "total", "utilization"), map(str.strip, row.split(","))))
-               for row in gpu.splitlines()]
+    from zonepick.workbench.devices import inventory
+
+    devices = inventory(Path(project))
     packages = {}
     for name in ("torch", "pyroomacoustics", "tensorboard", "h5py"):
         try:

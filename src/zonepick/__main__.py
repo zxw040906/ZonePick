@@ -96,18 +96,22 @@ def main():
         elif args.command == "train":
             from zonepick.training.config import TrainingConfig
             config = TrainingConfig.parse({key: value for key, value in vars(args).items() if key != "command"})
-            if config.device.startswith("cuda") and int(os.environ.get("WORLD_SIZE", "1")) == 1:
-                from zonepick.workbench.jobs import GPU_UUID, allowed_gpu, lock, verify_cuda_mapping
-                if config.device not in ("cuda", "cuda:0"):
-                    raise ValueError("单卡入口只允许获准设备映射到 cuda:0")
-                with lock(Path("checkpoints/.gpu-81.lock"), blocking=False):
-                    allowed_gpu()
-                    os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=GPU_UUID)
-                    verify_cuda_mapping()
-                    from zonepick.training.train import train
-                    report = train(config.dataset, **config.kwargs())
+            from zonepick.training.train import train
+            if config.device.startswith("cuda"):
+                from zonepick.workbench import devices
+                from zonepick.workbench.jobs import lock
+                if int(os.environ.get("WORLD_SIZE", "1")) != 1:
+                    raise ValueError("训练入口只允许单张获准 GPU")
+                project = Path.cwd()
+                gpu = devices.select(project, config.device)
+                with lock(devices.lock_path(project, gpu), blocking=False):
+                    current = devices.select(project, config.device, require_idle=True)
+                    if (current["uuid"], current["bus"]) != (gpu["uuid"], gpu["bus"]):
+                        raise ValueError("物理设备映射在启动前变化")
+                    os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=gpu["uuid"])
+                    devices.verify_mapping(gpu)
+                    report = train(config.dataset, **(config.kwargs() | {"device": "cuda:0"}))
             else:
-                from zonepick.training.train import train
                 report = train(config.dataset, **config.kwargs())
             if report is None:
                 return

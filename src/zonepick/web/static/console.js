@@ -1,4 +1,4 @@
-import {$, api, chart, esc, note, num, options, panel, table, units, uri} from './ui.js';
+import { waitAction,$, api, chart, esc, note, num, options, panel, table, units, uri} from './ui.js';
 
 const post = (route, data) => api(route, null, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
 const numeric = [
@@ -30,12 +30,13 @@ function progress(job) {
                [['metric','指标'],['value','实测 / 进度']]);
 }
 
-export async function trainingConsole(container, onSaved) {
-  const settings = await api('training-settings');
+export async function trainingConsole(container, onSaved, owner = "", selectedRun = "") {
+  const [settings,catalog] = await Promise.all([api("training-settings"),api("research")]);
   if (!settings.datasets.length) {
     container.innerHTML = note('缺少可用的训练和验证分片。');
     return () => {};
   }
+  const identityLabel = id => catalog.experiments.find(item=>item.experiment_id===id)?.number || id;
   const nameOptions = Object.keys(settings.models).map(name=>[name, name==='spatialnet_small'?'SpatialNet-small':'四区 CNN']);
   container.innerHTML = panel('layers','配置训练','',`
     <form id="train-config">
@@ -45,7 +46,7 @@ export async function trainingConsole(container, onSaved) {
         <label>模型 <select name="model_name">${options(nameOptions)}</select></label>
         <label>数据集 <select name="dataset">${options(settings.datasets.map(x=>[x.id,x.id]))}</select></label>
         <label>阵列 <select name="mic_count"></select></label>
-        <label>设备 <select name="device">${options([['cuda:0','GPU 0 · 81:00.0'],['cpu','CPU']])}</select></label>
+        <label>所属实验 <select name="experiment_id">${options([['','快速训练'],...catalog.experiments.filter(e=>e.status!=='invalidated').map(e=>[e.experiment_id,`${e.number} · ${e.title}`])],owner)}</select></label><label>设备 <select name="device">${settings.gpus.map(g=>`<option value="cuda:${g.index}" ${g.authorized?'':'disabled'} title="${esc(g.authorized?g.name:'未授权')}">GPU ${g.index}</option>`).join('')}${options([['cpu','CPU']],'cpu')}</select></label>
         <label>初始化 <select name="resume">${options([['','新训练'], ...settings.resumes.map(x=>[x.id,x.id])])}</select></label>
         ${numeric.map(([key,label,step])=>`<label>${label} <input type="number" name="${key}" step="${step||1}"></label>`).join('')}
       </div>
@@ -62,7 +63,7 @@ export async function trainingConsole(container, onSaved) {
   const el = selector => $(selector, container);
   const form = el('#train-config');
   const field = name => form.elements.namedItem(name);
-  let runs = [], selected, timer, disposed = false, ready = false, planSerial = 0;
+  let runs = [], selected = selectedRun, timer, disposed = false, ready = false, planSerial = 0;
   const message = (selector, value) => {el(selector).textContent=value;};
   const syncMic = number => {
     field('mic_count').innerHTML=options(settings.models[field('model_name').value].map(n=>[n,`${n} MIC`]),number);
@@ -71,11 +72,13 @@ export async function trainingConsole(container, onSaved) {
     const value={...defaults,...config};
     field('model_name').value=value.model_name || 'neural_baseline_v0';
     field('dataset').value=settings.datasets.some(x=>x.id===value.dataset)?value.dataset:settings.datasets[0].id;
-    field('device').value=value.device;
+    const device=field('device');
+    device.value=Array.from(device.options).some(option=>option.value===value.device&&!option.disabled)?value.device:'cpu';
     field('resume').value=value.resume || '';
     syncMic(value.mic_count || 8);
     numeric.forEach(([name])=>{field(name).value=value[name]??'';});
     booleans.forEach(([name])=>{field(name).checked=Boolean(value[name]);});
+    if(device.value==='cpu')field('amp').checked=false;
   }
   function payload() {
     const result={};
@@ -131,7 +134,7 @@ export async function trainingConsole(container, onSaved) {
     if(!ready||submitting)return;
     submitting=true;el('#start-train').disabled=true;
     try {
-      const job=await post('training-start',payload());
+      const job=await post('training-start',{...payload(),experiment_id:field('experiment_id').value});
       selected=job.run_id;
       message('#train-message',`已启动 ${selected}`);
       await refresh();
@@ -171,9 +174,12 @@ export async function trainingConsole(container, onSaved) {
         const fields=Object.fromEntries(new FormData(entry));
         delete fields.artifact;
         fields.join_series=entry.elements.join_series?.checked ?? false;
-        const saved=await post(already?'training-attachments':'training-save',{id:job.run_id,...fields,options:chosen()});
+        const ticket=await post(already?'training-attachments':'training-save',{id:job.run_id,...fields,options:chosen(),background:true});
+        $('#save-message',dialog).textContent='正在后台准备归档和附件…';
+        const saved=await waitAction(ticket.task,()=>disposed);
+        if(!saved)return;
         dialog.close();
-        message('#job-message',`已保存 ${saved.experiment_id}`);
+        message('#job-message',`已保存 ${identityLabel(saved.experiment_id)}`);
         await refresh();
         await onSaved?.();
       }catch(error){$('#save-message',dialog).textContent=error.message;}
@@ -205,7 +211,7 @@ export async function trainingConsole(container, onSaved) {
           ${job.status==='pending'&&r.run?'<button id="save-job">保存正式实验</button>':''}
           ${job.status==='archived'&&job.kind==='train'?'<button id="attach-job">保存可选附件</button>':''}
           ${['pending','failed'].includes(job.status)&&!r.latest_checkpoint_id?'<button id="discard-job">丢弃运行…</button>':''}
-          ${job.experiment_id?`<a data-nav href="${esc(uri('/experiments',{id:job.experiment_id}))}">${esc(job.experiment_id)}</a>`:''}
+          ${job.experiment_id?`<a data-nav href="${esc(uri('/experiments',{id:job.experiment_id}))}">${esc(identityLabel(job.experiment_id))}</a>`:''}
         </div>`;
       const act=(selector,fn)=>{
         const button=el(selector);if(!button)return;
@@ -271,7 +277,9 @@ export async function trainingConsole(container, onSaved) {
   el('#job-select').onchange=event=>{selected=event.target.value;safeRefresh();};
   el('#job-refresh').onclick=safeRefresh;
   el('#job-logs').ontoggle=safeRefresh;
-  apply(settings.presets.Pilot);
+  const experiment=catalog.experiments.find(e=>e.experiment_id===owner);
+  apply({...settings.presets.Pilot,...(experiment?.plan||{}),
+    ...(settings.gpus.some(g=>g.authorized)?{}:{device:'cpu',amp:false})});
   await Promise.all([plan(),safeRefresh()]);
   timer=setInterval(safeRefresh,2500);
   return ()=>{disposed=true;clearInterval(timer);};

@@ -12,6 +12,15 @@ export async function request(path, params, options) {
   return response.json();
 }
 export const api = (route, params, options) => request(`/api/v2/${route}`, params, options);
+export const post = (route,data) => api(route,null,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+export async function waitAction(task, cancelled = () => false) {
+  while (!cancelled()) {
+    const result = await api('action-status',{id:task});
+    if (result.status==='completed') return result.result;
+    if (result.status==='failed') throw Error(result.error);
+    await new Promise(resolve=>setTimeout(resolve,800));
+  }
+}
 const paths = {
  home:'M3 10l9-7 9 7v10h-6v-6H9v6H3z', wave:'M3 11v2m4-6v10m5-14v18m5-14v10m4-6v2',
  flask:'M9 3h6m-5 0v7L4 20h16l-6-10V3M8 15h8',
@@ -22,7 +31,7 @@ const paths = {
  folder:'M3 6h7l2 2h9v11H3z', target:'M20 11a8 8 0 1 1-7-7m4 0 2 2 3 0-5 5-3 0-2 2'
 };
 export const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name] || paths.chart}"/></svg>`;
-export const badge = status => `<span class="badge ${({completed:'good',failed:'bad',running:'warn',invalidated:'bad'})[status] || ''}">${esc(({completed:'已完成',failed:'失败',running:'运行中',planned:'计划中',invalidated:'已失效'})[status] || status)}</span>`;
+export const badge = status => `<span class="badge ${({completed:'good',failed:'bad',running:'warn',invalidated:'bad'})[status] || ''}">${esc(({completed:'已完成',failed:'失败',running:'运行中',planned:'计划中',paused:'暂停',invalidated:'已失效'})[status] || status)}</span>`;
 export function hero(title, english, intro, dashboard = false) {
   return `<section class="hero ${dashboard ? 'dashboard' : ''}"><div><h1>${esc(title)} <small>${esc(english)}</small></h1><p>${esc(intro)}</p></div>
   <svg class="hero-art" viewBox="0 0 370 105" aria-hidden="true"><defs><linearGradient id="car-ink"><stop stop-color="#becfff"/><stop offset="1" stop-color="#637bc9"/></linearGradient></defs>
@@ -40,13 +49,13 @@ export const options = (items, selected) => items.map(item => {
 }).join('');
 export const table = (rows, columns) => rows.length ? `<div class="table-wrap"><table><thead><tr>${columns.map(([,label])=>`<th>${esc(label)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${columns.map(([key,,format])=>`<td>${esc(format ? format(row[key]) : row[key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : note('暂无记录');
 const colors = ['#3768f7','#8858f4','#1f9d77','#d58123','#74839e'];
-export function chart(rows, {x='mic_count', y='si_sdr_db', group='algorithm', label='MIC 数量', unit='SI-SDR (dB)'} = {}) {
+export function chart(rows, {x='mic_count', y='si_sdr_db', group='algorithm', label='MIC 数量', unit='SI-SDR (dB)', numeric=false, breakBy=null, domain=null} = {}) {
   const points = rows.filter(row => num(row[x]) !== '—' && num(row[y]) !== '—');
   if (!points.length) return note('此运行未记录该指标');
   const names = [...new Set(points.map(row=>row[group] || unit))];
   const xs = points.map(row=>Number(row[x])), ys = points.map(row=>Number(row[y]));
   const left = 52, right = 567, top = 23, bottom = 177;
-  const xmin = Math.min(...xs), xmax = Math.max(...xs);
+  const [xmin,xmax] = domain || [Math.min(...xs),Math.max(...xs)];
   const smallest = Math.min(...ys), largest = Math.max(...ys);
   const spread = largest-smallest;
   const tickSize = spread ? 10**Math.floor(Math.log10(spread)) : 1;
@@ -55,14 +64,29 @@ export function chart(rows, {x='mic_count', y='si_sdr_db', group='algorithm', la
   const digits = spread ? Math.min(5,Math.max(1,1-Math.floor(Math.log10(spread)))) : 2;
   const xp = value => xmin === xmax ? (left+right)/2 : left + (value-xmin)/(xmax-xmin)*(right-left);
   const yp = value => ymin === ymax ? (top+bottom)/2 : bottom - (value-ymin)/(ymax-ymin)*(bottom-top);
-  const xticks = [...new Set(xs)].sort((a,b)=>a-b);
+  const range=xmax-xmin;
+  const power=range?10**Math.floor(Math.log10(range/6)):1;
+  const step=([1,2,2.5,5,10].find(n=>n*power>=range/6)||10)*power;
+  const first=Math.ceil(xmin/step)*step;
+  const xticks = numeric&&range
+    ? Array.from({length:Math.max(0,Math.floor((xmax-first)/step+1e-9)+1)},(_,i)=>first+i*step)
+    : [...new Set(xs)].sort((a,b)=>a-b);
+  const tickText=value=>Math.abs(value)>=1000?`${Number((value/1000).toFixed(2))}k`:Number(value.toFixed(4));
   const yticks = ymin === ymax ? [ymin] : Array.from({length:5},(_,i)=> ymin+(ymax-ymin)*i/4);
   return `<svg class="chart" viewBox="0 0 590 217" role="img" aria-label="${esc(unit)}">${yticks.map(y=>`<line x1="${left}" x2="${right}" y1="${yp(y)}" y2="${yp(y)}"/><text x="45" y="${yp(y)+4}" text-anchor="end">${num(y,digits)}</text>`).join('')}
-  ${xticks.filter((_,i)=>xticks.length<=9 || i % Math.ceil(xticks.length/8) === 0).map(x=>`<line x1="${xp(x)}" x2="${xp(x)}" y1="${top}" y2="${bottom}"/><text x="${xp(x)}" y="195" text-anchor="middle">${x}</text>`).join('')}
+  ${xticks.filter((_,i)=>xticks.length<=9 || i % Math.ceil(xticks.length/8) === 0).map(x=>`<line x1="${xp(x)}" x2="${xp(x)}" y1="${top}" y2="${bottom}"/><text x="${xp(x)}" y="195" text-anchor="middle">${numeric?tickText(x):x}</text>`).join('')}
   <text x="10" y="12">${esc(unit)}</text><text x="310" y="213" text-anchor="middle">${esc(label)}</text>
   ${names.map((name,i)=>{
     const values=points.filter(p=>(p[group] || unit)===name).sort((a,b)=>a[x]-b[x]), color=colors[i%colors.length];
-    return `<polyline fill="none" stroke="${color}" stroke-width="2" points="${values.map(p=>`${xp(p[x])},${yp(p[y])}`).join(' ')}"/>${values.map(p=>`<circle cx="${xp(p[x])}" cy="${yp(p[y])}" r="3" fill="white" stroke="${color}" stroke-width="2"><title>${esc(name)} · ${esc(p[x])} · ${num(p[y])}</title></circle>`).join('')}`;
+    const spans=[];
+    for(const point of values){
+      const span=spans.at(-1), previous=span?.at(-1);
+      if(!previous || (breakBy && point[breakBy]!==previous[breakBy]) ||
+        (point.window_start && previous.window_start && Number(point.window_start)>Number(previous.step)+1) ||
+        (point.split==='raw' && point.step>previous.step+1))spans.push([point]);
+      else span.push(point);
+    }
+    return `${spans.map(span=>`<polyline fill="none" stroke="${color}" stroke-width="2" points="${span.map(p=>`${xp(p[x])},${yp(p[y])}`).join(' ')}"/>`).join('')}${values.map(p=>`<circle cx="${xp(p[x])}" cy="${yp(p[y])}" r="3" fill="white" stroke="${color}" stroke-width="2"><title>${esc(name)} · ${esc(p[x])} · ${num(p[y])}</title></circle>`).join('')}`;
   }).join('')}</svg><div class="chart-legend">${names.map((name,i)=>`<span style="color:${colors[i%colors.length]}">● ${esc(name)}</span>`).join('')}</div>`;
 }
 

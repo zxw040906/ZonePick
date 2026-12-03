@@ -19,10 +19,8 @@ from pathlib import Path
 import sys
 from zonepick.web.server import build_handler
 from zonepick.web.workbench import Workbench
-from zonepick.workbench import jobs
-def cpu_only():
-    raise ValueError("Browser acceptance is CPU-only")
-jobs.allowed_gpu = cpu_only
+from zonepick.workbench import devices
+devices.inventory = lambda _project: []
 root = Path(sys.argv[1])
 wb = Workbench(root, root / "runs", lambda: {})
 with ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), build_handler(wb.runs, workbench=wb,
@@ -126,6 +124,32 @@ async function stop(service) {
     await evaluation.locator('[data-eval-result]').getByRole('cell',{name:'mvdr',exact:true}).waitFor();
     await page.goto(url+'/training');
     await page.waitForFunction(()=>document.querySelector('#job-select')?.options.length===2);
+    await page.goto(url+'/experiments');
+    await page.locator('#research-tags').click();
+    await page.locator('#new-tag').fill('浏览器验收');
+    await page.locator('[data-action=add]').click();
+    await page.locator('#filter-tags option').first().waitFor();
+    await page.locator('#research-new').click();
+    await page.locator('dialog input[name=title]').fill('B15 计划');
+    await page.locator('dialog input[name=dataset]').fill('pilot_v2');
+    await page.locator('dialog input[name=tags]').check();
+    await page.locator('dialog select[name=model_name]').selectOption('neural_baseline_v0');
+    await page.locator('dialog button.primary').click();
+    await waitText('#experiment-detail','B15 计划');
+    const owner=new URL(page.url()).searchParams.get('id');
+    assert(owner.startsWith('R-'));
+    await page.locator('#research-edit').click();
+    await page.locator('dialog input[name=title]').fill('B15 已更新');
+    await page.locator('dialog button.primary').click();
+    await waitText('#experiment-detail','B15 已更新');
+    await page.locator('#research-trash').click();
+    await page.locator('[data-trash]').click();
+    await page.getByRole('link',{name:'回收站',exact:true}).click();
+    await waitText('#experiment-detail','B15 已更新');
+    await page.locator('#research-restore').click();
+    await page.getByRole('link',{name:'配置训练',exact:true}).click();
+    await page.waitForFunction(owner=>document.querySelector('select[name=experiment_id]')?.value===owner,owner);
+    assert.equal(await page.locator('select[name=device]').inputValue(),'cpu');
     await page.goto(url+'/system');
     await page.locator('#inventory-run').click();
     await waitText('#inventory-results','模型检查点');

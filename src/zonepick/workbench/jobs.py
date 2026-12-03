@@ -21,9 +21,8 @@ from zonepick.training.config import MODELS, TIMEZONE, TrainingConfig, run_name
 from zonepick.training.progress import process_started
 from zonepick.training.publication import COMPLETION
 from zonepick.datasets.generate import dump
+from zonepick.workbench import devices
 
-GPU_BUS = "00000000:81:00.0"
-GPU_UUID = "GPU-7f040569-721e-9aa7-4212-bac3dbad1823"
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 BUILTINS = {
     name: dict(dataset=dataset, model_name="spatialnet_small", device="cuda:0", amp=True,
@@ -64,31 +63,6 @@ def lock(path, *, blocking=True):
         yield fd
     finally:
         os.close(fd)
-
-
-def allowed_gpu():
-    fields = subprocess.check_output(
-        ["nvidia-smi", "-i", GPU_UUID, "--query-gpu=index,pci.bus_id,uuid,memory.used,utilization.gpu",
-         "--format=csv,noheader,nounits"], text=True, timeout=8,
-    ).strip().split(",")
-    if len(fields) != 5:
-        raise ValueError("无法验证获准 GPU")
-    index, bus, uuid, used, util = (value.strip() for value in fields)
-    if (index, bus.upper(), uuid) != ("0", GPU_BUS, GPU_UUID):
-        raise ValueError("物理 GPU 0 的 UUID 或 PCI 地址不匹配")
-    if not (0 <= int(used) <= 10 and int(util) == 0):
-        raise ValueError("物理 GPU 0 当前有负载，请等待空闲")
-    return dict(uuid=uuid, bus=bus, used_mib=int(used), utilization=int(util))
-
-
-def verify_cuda_mapping():
-    import torch
-    if torch.cuda.device_count() != 1:
-        raise ValueError("训练仅允许一张可见的 CUDA 设备")
-    props = torch.cuda.get_device_properties(0)
-    if (f"GPU-{props.uuid}".lower() != GPU_UUID.lower() or props.pci_bus_id != 0x81
-            or props.pci_device_id != 0 or props.pci_domain_id != 0):
-        raise ValueError("逻辑 CUDA 0 未映射到获准设备")
 
 
 def live(job, directory):
@@ -190,8 +164,7 @@ class Jobs:
         config = TrainingConfig.parse(payload)
         directory, info = self.dataset(config.dataset)
         cfg = info["config"]
-        if config.device not in ("cpu", "cuda:0"):
-            raise ValueError("工作台支持 CPU 或获准的单卡 CUDA")
+        gpu = devices.select(self.project, config.device) if config.device != "cpu" else None
         if config.crop_seconds is not None and not 0 < round(config.crop_seconds * cfg["sample_rate"]) <= cfg["samples"]:
             raise ValueError("片段长度超出场景长度")
         if config.model_name == "spatialnet_small" and config.crop_seconds is None and cfg["samples"] < 64000:
@@ -229,11 +202,12 @@ class Jobs:
         previous_updates = consumed // config.batch_size
         samples = samples_after(previous_updates + steps) - samples_after(previous_updates)
         cli_config = asdict(config) | dict(dataset=str(directory), resume=str(resume_path) if resume_path else None)
-        env = ["CUDA_DEVICE_ORDER=PCI_BUS_ID", f"CUDA_VISIBLE_DEVICES={GPU_UUID if config.device == 'cuda:0' else ''}", "PYTHONPATH=src"]
+        env = ["CUDA_DEVICE_ORDER=PCI_BUS_ID", f"CUDA_VISIBLE_DEVICES={gpu['uuid'] if gpu else ''}", "PYTHONPATH=src"]
+        resolved = dict(cli_config, device="cuda:0") if gpu else cli_config
         # 管理式等效命令接受同一 JSON，仍执行设备核对和任务互斥。
         command = ("PYTHONPATH=src python -m zonepick train-config /dev/stdin <<'ZONEPICK_CONFIG'\n"
                    + json.dumps(asdict(config), ensure_ascii=False, indent=2) + "\nZONEPICK_CONFIG")
-        return dict(config=asdict(config), resolved=cli_config, command=command,
+        return dict(config=asdict(config), resolved=resolved, physical_gpu=gpu, command=command,
                     direct_command=shlex.join([*env, "python", "-m", "zonepick", *TrainingConfig(**cli_config).argv()]),
                     samples=samples, train_scenes=scene_count, dataset_bytes=info.get("quality", {}).get("bytes"),
                     steps_per_epoch=per_epoch, planned_steps=steps, initial_step=resumed,
@@ -390,7 +364,7 @@ class Jobs:
                     continue
                 resumes.append(dict(id=identifier, config=job["config"]))
         resumes.extend(self._historical_resumes({item["id"] for item in resumes}))
-        return dict(models=MODELS, datasets=datasets, presets=BUILTINS | user, resumes=resumes)
+        return dict(models=MODELS, datasets=datasets, presets=BUILTINS | user, resumes=resumes, gpus=devices.inventory(self.project))
 
     def preset(self, name, payload):
         if not isinstance(name, str) or not name.strip() or len(name) > 48 or name in BUILTINS:
@@ -404,24 +378,40 @@ class Jobs:
             dump(path, saved)
         return self.settings()
 
+    def research(self):
+        from zonepick.workbench.research import Research
+
+        return Research(self)
+
     def start(self, payload):
         with lock(self.root / ".jobs.lock"):
-            plan = self.resolve(payload)
+            fields = dict(payload)
+            identifier = fields.pop("experiment_id", None)
+            plan = self.resolve(fields)
+            if identifier:
+                owner = self.research().get(identifier)
+                if owner is None or owner["status"] == "invalidated":
+                    raise ValueError("所属科研实验不可用")
+                plan["experiment_id"] = identifier
             config = plan["config"]
             if any(job["kind"] == "train" and job["status"] == "running" and job["config"] == config
                    for job in self.list()):
                 raise ValueError("此配置已有运行中的训练")
-            gpu = config["device"] == "cuda:0"
+            gpu = plan["physical_gpu"]
             if gpu:
                 # 旧 CLI GPU 任务亦通过设备占用或工作台快照识别。
                 for path in self.root.glob("*/progress.json"):
                     data = read(path)
                     if (data.get("status") == "running" and str(data.get("device")).startswith("cuda")
                             and data.get("pid") and data.get("process_started")
-                            and process_started(data["pid"]) == data["process_started"]):
+                            and process_started(data["pid"]) == data["process_started"]
+                            and (not data.get("gpu_uuid") or str(data["gpu_uuid"]).lower().removeprefix("gpu-")
+                                 == gpu["uuid"].lower().removeprefix("gpu-"))):
                         raise ValueError("已有 ZonePick GPU 训练")
-                with lock(self.project / "checkpoints/.gpu-81.lock", blocking=False) as fd:
-                    allowed_gpu()
+                with lock(devices.lock_path(self.project, gpu), blocking=False) as fd:
+                    current = devices.select(self.project, config["device"], require_idle=True)
+                    if (current["uuid"], current["bus"]) != (gpu["uuid"], gpu["bus"]):
+                        raise ValueError("物理设备映射在启动前变化")
                     return self._spawn("train", plan, fd)
             return self._spawn("train", plan)
 
@@ -429,7 +419,7 @@ class Jobs:
         if type(limit) is not int or not 1 <= limit <= 1000 or type(perceptual) is not bool:
             raise ValueError("验证场景数须在 1–1000 内")
         source = self.get(run_id)
-        if source.get("experiment_id") and source["kind"] == "train":
+        if source.get("experiment_id") and source["kind"] == "train" and source["status"] == "archived":
             return self.evaluate_experiment(source["experiment_id"], run_id, "best", "val", 0, limit,
                                             ["stoi", "pesq_wb"] if perceptual else [])
         with lock(self.root / ".jobs.lock"):
@@ -445,10 +435,25 @@ class Jobs:
             return self._spawn("evaluate", dict(config=config, resolved=dict(dataset=str(dataset),
                 checkpoint=str(path), limit=limit, perceptual=perceptual), source_run=run_id))
 
+    def evaluate_classical(self, identifier, dataset, mic, limit):
+        if type(mic) is not int or mic not in (2, 3, 4, 6, 8) or type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("无效的阵列或场景数")
+        with lock(self.root / ".jobs.lock"):
+            owner = self.research().get(identifier)
+            if owner is None or owner["status"] == "invalidated":
+                raise ValueError("所属科研实验不可用")
+            directory, _ = self.dataset(dataset)
+            return self._spawn("evaluate", dict(experiment_id=identifier, classical=True,
+                config=dict(dataset=dataset, model_name="identity", mic_count=mic),
+                resolved=dict(dataset=str(directory), limit=limit)))
+
     def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False):
         from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
         from zonepick.workbench.evaluations import build_plan
 
+        owner = self.research().get(experiment, include_deleted=True)
+        if owner and (owner.get("deleted_at") or owner["status"] == "invalidated"):
+            raise ValueError("所属实验处于回收站或已失效")
         plan = build_plan(self, experiment, stage, role, split, start, limit, metrics, force)
         identity = plan["identity"]
         identifier = evaluation_id(identity)
@@ -481,7 +486,7 @@ class Jobs:
         for name in ("WORLD_SIZE", "LOCAL_RANK", "RANK", "MASTER_ADDR", "MASTER_PORT"):
             env.pop(name, None)
         env.update(PYTHONPATH=str(Path(__file__).resolve().parents[2]), CUDA_DEVICE_ORDER="PCI_BUS_ID",
-                   CUDA_VISIBLE_DEVICES=GPU_UUID if gpu_fd is not None else "",
+                   CUDA_VISIBLE_DEVICES=plan["physical_gpu"]["uuid"] if gpu_fd is not None else "",
                    OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
         try:
             with (directory / "console.log").open("wb") as stream:
@@ -532,7 +537,7 @@ def worker(directory, nonce):
             from zonepick.training.train import train
             config = TrainingConfig.parse(resolved)
             if config.device == "cuda:0" and not poll_stop():
-                verify_cuda_mapping()
+                devices.verify_mapping(job["physical_gpu"])
             result = train(config.dataset, **config.kwargs(), managed_run=directory, poll_stop=poll_stop)
         elif job.get("evaluation"):
             from zonepick.workbench.evaluations import perform
@@ -555,9 +560,11 @@ def worker(directory, nonce):
     if job["kind"] == "train":
         if job["status"] == "pending":
             manager.finish_stage(job["run_id"])
+    elif job.get("classical"):
+        manager.finish_stage(job["run_id"])
     elif not job.get("evaluation"):
         source = manager.get(job["source_run"])
-        if source.get("experiment_id"):
+        if source.get("experiment_id") and source["status"] == "archived":
             manager.finish_legacy_evaluation(job["run_id"], source["experiment_id"])
 
 

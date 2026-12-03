@@ -1,4 +1,4 @@
-import { $, api, esc, hero, note, num, options, panel, preferredDataset, table, uri } from './ui.js';
+import { post, waitAction, $, api, esc, hero, note, num, options, panel, preferredDataset, table, uri } from './ui.js';
 
 const names = {FL:'主驾驶', FR:'副驾驶', RL:'后排左', RR:'后排右'};
 const algorithms = [['identity','Identity'], ['das','DAS'], ['mvdr','MVDR'], ['neural_baseline_v0','CNN · neural_baseline_v0'], ['spatialnet_small','SpatialNet-small（需训练检查点）']];
@@ -310,7 +310,9 @@ export async function scene(view, query) {
     if(render && message){message.textContent='正在执行 CPU 推理…';el('#run-inference').disabled=true;}
     else results.innerHTML=note('正在读取场景…');
     try {
-      const next=await api('scene',render?null:state,render?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(state)}:undefined);
+      const next=render
+        ? await waitAction((await post('scene',{...state,background:true})).task,()=>current!==token)
+        : await api('scene',state);
       if(current!==token)return;
       detail=next;
       if (!detail.estimate_available && abKind==='estimate') abKind='mixture';

@@ -34,3 +34,11 @@
 .cabin-mic.active .mic-label {fill:#1746ae}
 .mic-ref {fill:#6d3384;font-size:11px}
 #mic-info {display:block;margin-top:6px;overflow-wrap:anywhere}
+
+.research-dialog { width: min(48rem, 94vw); max-height: 88vh; overflow: auto; padding: 1.5rem; }
+.research-dialog form { display: grid; gap: .8rem; }
+.research-dialog textarea { display: block; width: 100%; resize: vertical; }
+.research-dialog fieldset label { display: inline-flex; gap: .3rem; margin-right: .55rem; }
+.chart-dialog { width: min(72rem, 96vw); }
+.chart-dialog svg { width: 100%; display: block; }
+.training-plot .row { flex-wrap: wrap; }

@@ -80,6 +80,10 @@ class Results:
                     evaluation_id = evaluation["evaluation_id"]
                     for revision in archive.revisions(evaluation_id):
                         add(revision["checkpoint_id"], f'{entry["experiment_id"]}/{evaluation_id}')
+        for experiment, record in self.jobs.research().state()["records"].items():
+            for run in record.get("linked_runs", []):
+                for role in ("best", "latest"):
+                    add(f"{run}.{role}.pt", experiment)
         for job in self.jobs.list():
             if job["status"] != "discarded":
                 add(job["config"].get("resume"), job["run_id"])
@@ -109,6 +113,20 @@ class Results:
                             "visibility": series["visibility"]}
         return None
 
+    def snapshot(self, publication, role):
+        meta = read(local_child(publication, "metadata.json"))
+        stats = read(local_child(publication, "statistics.json"))
+        check = meta.get("checkpoint") if role == "best" else {
+            "id": stats.get("latest_checkpoint_id"), "sha256": stats.get("latest_checkpoint_sha256")}
+        if not check or not check["id"] or not check["sha256"]:
+            raise ValueError("没有对应检查点")
+        from zonepick.evaluation.incremental import file_sha
+
+        path = self.jobs.checkpoint(check["id"])
+        if file_sha(path) != check["sha256"]:
+            raise ValueError("权重内容与原始运行不一致")
+        return check, path
+
     def preview(self, run_id, options):
         if not isinstance(options, list) or any(option not in OPTIONAL for option in options):
             raise ValueError("无效的保存选项")
@@ -118,10 +136,16 @@ class Results:
             raise ValueError("此运行没有可归档的完整结果")
         publication = directory / "publication"
         core = sum(info.st_size for path, info in files(publication) if path.name != "per_scene_metrics.csv")
-        checkpoints = self.checkpoint_dir(run_id)
         available = {}
-        for opt, path in (("best", checkpoints / "best.pt"), ("latest", checkpoints / "latest.pt"),
-                          ("log", directory / "console.log")):
+        paths = [("log", directory / "console.log")]
+        if job["kind"] == "train":
+            for role in ("best", "latest"):
+                try:
+                    _, path = self.snapshot(publication, role)
+                except (ValueError, OSError, KeyError):
+                    continue
+                paths.append((role, path))
+        for opt, path in paths:
             if path.is_file() and not path.is_symlink():
                 available[opt] = path.stat().st_size
         if "best" in available:
@@ -176,8 +200,21 @@ class Results:
             model_slug = cfg["model_name"].replace("_", "-")
             slug = f'{job["date"][:10]}-{model_slug}-{cfg["mic_count"]}mic-{dataset_slug}-{run_id[-8:]}'
             series = preview["series"]
-            experiment_id = None
-            if join_series:
+            experiment_id = job.get("experiment_id")
+            owner = self.jobs.research().get(experiment_id, include_deleted=True) if experiment_id else None
+            managed = bool(owner and owner["managed"])
+            if owner and owner["status"] == "invalidated":
+                raise ValueError("所属科研实验已失效")
+            if experiment_id:
+                try:
+                    existing = read_archive(self.wb.archive, experiment_id)["experiment"]
+                except FileNotFoundError:
+                    if not managed:
+                        raise
+                    category, slug, visibility = "neural", "research", "research"
+                else:
+                    category, slug, visibility = (existing[key] for key in ("category", "name", "visibility"))
+            if join_series and not experiment_id:
                 if not series or not series["parent_experiment"]:
                     raise ValueError("请先归档连续训练的上一阶段")
                 experiment_id = series["parent_experiment"]
@@ -209,7 +246,7 @@ class Results:
                     for role in ("best", "latest"):
                         if role not in options:
                             continue
-                        source = local_child(self.checkpoint_dir(run_id), f"{role}.pt")
+                        _, source = self.snapshot(original, role)
                         artifacts.mkdir(exist_ok=True)
                         target = local_child(artifacts, f"{role}.pt")
                         sha = hashlib.sha256(source.read_bytes()).hexdigest()
@@ -243,25 +280,25 @@ class Results:
                     shutil.copyfile(directory / "console.log", local_child(attachments, "console.log"))
                 if "audio" in options:
                     attachments.mkdir(exist_ok=True)
-                    identifier = f"{run_id}.best.pt"
+                    identifier = self.snapshot(original, "best")[0]["id"]
                     args = cfg["dataset"], "val", scene, cfg["mic_count"], cfg["model_name"], identifier
-                    scene = self.wb.scene(*args, render=True)
+                    scene_detail = self.wb.scene(*args, render=True)
                     from zonepick.regions.car_zones import ZONE_ORDER
-                    tracks = [("mixture", scene["reference_channel"])] + [
+                    tracks = [("mixture", scene_detail["reference_channel"])] + [
                         (kind, zone) for kind in ("reference", "estimate") for zone in ZONE_ORDER]
                     for kind, channel in tracks:
                         local_child(attachments, f"{kind}-{channel}.wav").write_bytes(
                             self.wb.audio(*args, kind, channel))
-                if "audio" in options:
-                    note = (note + f"\n\n试听场景 `{scene}`，PCM 统一增益 0.25。").strip()
                 review = Path(tmp) / "review.md"
                 text = f"# {title.strip()}\n\n## 实验目的\n\n{purpose}\n\n## 备注\n\n{note}"
                 review.write_text(text.rstrip() + "\n", encoding="utf-8")
                 output = export_run(staged, self.wb.archive, category, slug, review,
                                     experiment_id=experiment_id, figures="figures" in options, visibility=visibility,
-                                    stage_review=series is not None)
+                                    stage_review=series is not None, managed=managed, allow_comparison=owner is not None)
             job.pop("archive_failure", None)
             job.update(status="archived", experiment_id=output.name.split("_", 1)[0], saved=options, archive_note=note)
+            if "audio" in options:
+                dump(attachments / "audio.json", dict(scene_id=scene, checkpoint=identifier, gain=scene_detail["audio_gain"]))
             dump(directory / "job.json", job)
         owner = job["experiment_id"]
         if job["kind"] == "train":
@@ -275,8 +312,8 @@ class Results:
             raise ValueError("试听场景须为验证集场景 ID")
         if not isinstance(options, list) or not options or any(option not in OPTIONAL - {"full_metrics"} for option in options):
             raise ValueError("请选择有效的附件")
-        with lock(self.jobs.root / ".jobs.lock"):
-            directory = self.jobs.directory(run_id)
+        directory = self.jobs.directory(run_id)
+        with lock(directory / ".attachments.lock"):
             job_path = directory / "job.json"
             job = read(job_path)
             if job["kind"] != "train" or job["status"] != "archived":
@@ -284,7 +321,6 @@ class Results:
             self.preview(run_id, options)
             attachment = local_child(self.jobs.root, f"artifacts-{run_id}")
             publication = directory / "publication"
-            meta, stats = read(publication / "metadata.json"), read(publication / "statistics.json")
             with tempfile.TemporaryDirectory(prefix=".attachments-", dir=directory) as temp:
                 stage = Path(temp)
                 if "log" in options:
@@ -301,7 +337,7 @@ class Results:
                 if "audio" in options:
                     from zonepick.regions.car_zones import ZONE_ORDER
                     cfg = job["config"]
-                    args = cfg["dataset"], "val", scene, cfg["mic_count"], cfg["model_name"], f"{run_id}.best.pt"
+                    args = cfg["dataset"], "val", scene, cfg["mic_count"], cfg["model_name"], self.snapshot(publication, "best")[0]["id"]
                     sample = self.wb.scene(*args, render=True)
                     tracks = [("mixture", sample["reference_channel"])] + [
                         (kind, zone) for kind in ("reference", "estimate") for zone in ZONE_ORDER]
@@ -310,10 +346,8 @@ class Results:
                 for role in ("best", "latest"):
                     if role not in options:
                         continue
-                    source = local_child(self.checkpoint_dir(run_id), f"{role}.pt")
-                    expected = (meta.get("checkpoint") or {}).get("sha256") if role == "best" else stats.get("latest_checkpoint_sha256")
-                    if not expected or hashlib.sha256(source.read_bytes()).hexdigest() != expected:
-                        raise ValueError("权重内容与原始运行不一致")
+                    check, source = self.snapshot(publication, role)
+                    expected = check["sha256"]
                     target_dir = local_child(self.wb.project / "checkpoints", f"archived-{run_id}")
                     target_dir.mkdir(exist_ok=True)
                     target = local_child(target_dir, f"{role}.pt")
@@ -326,10 +360,19 @@ class Results:
                     if path.is_file():
                         attachment.mkdir(exist_ok=True)
                         path.replace(local_child(attachment, path.name))
-            dump(job_path, dict(job, saved=sorted(set(job.get("saved", [])) | set(options))))
+            if "audio" in options:
+                dump(attachment / "audio.json", dict(scene_id=scene, checkpoint=args[-1], gain=sample["audio_gain"]))
+            with lock(self.jobs.root / ".jobs.lock"):
+                current = read(job_path)
+                dump(job_path, dict(current, saved=sorted(set(current.get("saved", [])) | set(options))))
             return dict(experiment_id=job["experiment_id"])
 
     def auto_append(self, run_id):
+        job = self.jobs.get(run_id)
+        if job.get("experiment_id"):
+            owner = self.jobs.research().get(job["experiment_id"], include_deleted=True)
+            if owner and job["status"] == "pending":
+                return self.save(run_id, title=owner["title"], category=owner["category"], options=[])
         stage = self.series_stage(run_id)
         if not stage or not stage["parent_experiment"]:
             return None

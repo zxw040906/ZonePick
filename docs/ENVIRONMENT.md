@@ -210,3 +210,9 @@ PYTHONPATH=src python -m zonepick train-config settings.json
 ### B14 长训练恢复入口
 
 工作台「重新发布 / 恢复归档」从当前运行的 `training_complete.json` 和 `training_history.csv` 重建公开包，然后按父阶段摘要自动追加正式实验。完整证据保留在 Git 忽略的 `runs/` 和 `checkpoints/`。原始明细接口 `GET /api/v2/training-history` 支持 `id`、`start`、`end`、`offset` 和 `limit`，步数范围含端点。省略 `offset` 返回所选范围的最后一页。归档恢复不需要原 GPU 环境，本次实测使用原训练环境 `zxw` 在 CPU 上加载和验证。
+
+### B15 工作台版本与 GPU 授权
+
+启动日志输出实际 Web 地址。若 8000 仍运行旧版 ZonePick，B15 保留该进程并选择 8001。SSH 转发使用日志报告的端口。访问 `/api/v2/health` 可核对 `revision=B15`。
+
+Web 与 CLI 从 `configs/local/gpu.json` 读取本机放行列表，格式为 `{"allowed":[{"uuid":"GPU-…","bus":"00000000:xx:yy.z"}]}`。本机仅登记用户授权的物理 GPU 0。未配置或身份不匹配时 GPU 保持不可选，CPU 可用。界面显示物理编号。启动以 UUID 隔离单张 GPU，训练进程内校验逻辑 CUDA 0 的 UUID 和 PCI 地址，同时持有该卡的资源锁。设备空闲检测与授权分别校验。

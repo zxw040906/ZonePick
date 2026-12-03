@@ -14,11 +14,13 @@ def training_series(jobs, *, history=True):
     visibility = {entry["experiment_id"]: entry["visibility"] for entry in entries}
     local = {job["run_id"]: (job, jobs.directory(job["run_id"]) / "publication") for job in jobs.list()}
     for entry in entries:
-        if not entry["evaluation_protocol"].startswith("neural-training"):
+        if not entry["evaluation_protocol"].startswith("neural-training") and not entry["experiment_id"].startswith("R-"):
             continue
         experiment_id = entry["experiment_id"]
         for run in read_archive(jobs.archive, experiment_id)["runs"]:
             meta, stats = run["metadata"], run.get("statistics.json") or {}
+            if not meta["evaluation_protocol"].startswith("neural-training"):
+                continue
             run_id = meta["run_id"]
             if run_id in local or (run_id not in names and not stats.get("training_series_id")):
                 continue
@@ -53,7 +55,8 @@ def training_series(jobs, *, history=True):
         parent = stages.get(parent_id)
         checkpoint_sha = statistics.get("resume_checkpoint_sha256") or job.get("resume_sha256")
         role = next((name for name in ("latest", "best") if resume and resume.endswith(f".{name}.pt")), None)
-        continuous = bool(parent and role and start == parent["end_step"] and checkpoint_sha and
+        continuous = bool(parent and (not job.get("experiment_id") or not parent.get("experiment_id")
+                          or job["experiment_id"] == parent["experiment_id"]) and role and start == parent["end_step"] and checkpoint_sha and
                           checkpoint_sha == parent[role]["sha256"])
         series_id = parent["series_id"] if continuous else (job.get("series_id") or names.get(run_id, run_id))
         group = groups.get(series_id)

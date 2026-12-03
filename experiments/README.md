@@ -43,3 +43,21 @@ python -m zonepick experiment invalidate EXP-0001 runs/<run-id>/invalidation.md
 正式系列的后续连续阶段现可自动追加。实验内评测及指标补算进入 `evaluations/` 的不可覆盖修订，索引仍按研究问题分配编号。评测身份与历史导入约定见 [评测协议](../docs/EVALUATION.md#b13-评测身份补算和计时)。
 
 训练历史格式 v2 在 `statistics.json.training_history` 中声明来源 SHA-256、原始数据行数及统计窗口。公开 CSV 中的 `record_kind=observed` 对应实际记录，`record_kind=window_mean` 与 `split=train_mean` 表示算术窗口均值。验证节点全部保留，完整逐步文件存放在 `runs/<run-id>/training_history.csv`。旧实验表按原格式读取。
+
+### 正式科研目录与内部编号
+
+工作台用 [科研目录](catalog.json) 的连续编号和中文名称显示正式科研实验。下表左侧为历史文档、归档目录、评测身份及 URL 参数 `id` 使用的编号。右侧为工作台显示编号。旧文档沿用其原编号。
+
+| 内部编号 | 展示编号 | 实验 |
+| --- | --- | --- |
+| EXP-0001 | EXP-0001 | 车厢声学仿真与 RIR 验证 |
+| EXP-0004 | EXP-0002 | 五种麦克风布局传统算法对比 |
+| EXP-0008 | EXP-0003 | Pilot V2 数据集质量验证 |
+| EXP-0009 | EXP-0004 | 车厢空间声学与镜像声源诊断 |
+| EXP-0011 | EXP-0005 | Pilot V2 传统算法基线评测 |
+| EXP-0012 | EXP-0006 | 双麦克风原生参考通道评测 |
+| EXP-0014 | EXP-0007 | Small V2 数据集质量验证 |
+| EXP-0016 | EXP-0008 | SpatialNet 区域拾音可行性验证 |
+| EXP-0017 | EXP-0009 | SpatialNet 基线模型训练与收敛分析 |
+
+开发验证见 [开发验证说明](../docs/DEVELOPMENT.md)。应用可用同一目录版本重复启动，编号映射只读。用户编辑和回收记录存于本地运行区。
