@@ -26,7 +26,7 @@ SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
 STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js"}
-WORKBENCH_REVISION = "B15"
+WORKBENCH_REVISION = "B15.1"
 PAGES = {"/", "/scene", "/experiments", "/training", "/datasets", "/system"}
 
 
@@ -405,6 +405,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 self._send_json(200, [dict(row, step=str(row["step"])) for row in history])
             elif route == "experiment-evaluations":
                 self._send_json(200, workbench.evaluations(params["id"]))
+            elif route == "evaluation-tasks":
+                self._send_json(200, workbench.evaluation_tasks(params["id"]))
             elif route == "evaluation-rows":
                 self._send_json(200, workbench.evaluation_rows(params["id"], params["evaluation"],
                      int(params.get("revision", 0)), params["algorithm"], int(params.get("page", 1))))

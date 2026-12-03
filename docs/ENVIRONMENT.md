@@ -183,7 +183,7 @@ python -m zonepick experiment export "$TRAIN_PUBLICATION" \
 使用 Conda `zxw` 运行 `python main.py`。通过本机或 Remote-SSH 转发打开启动日志列出的 Web 地址，再进入「模型训练」。默认是 `http://127.0.0.1:8000/training`，遇到仍在运行的旧版服务时尝试 8001。训练和存储操作从本机工作台发起。页面刷新、关闭浏览器或重启工作台时，独立训练进程继续运行。
 
 1. **配置与启动**。在「模型训练」选择 Pilot、Small 或 GPU Smoke 预设，再按需要修改参数。SpatialNet-small 提供 8 MIC，四区 CNN 提供 8/6/4/3/2 MIC。Pilot 预设为 100 步、100 个固定验证场景、300 秒。Small 为 1000 步、128 个固定验证场景、6200 秒。两者用 batch 2、4 秒、4 个 worker、学习率 0.001、种子 42 和 BF16 自动混合精度。页面显示实际数据容量、每 Epoch 步数和计划样本数。参数可以保存为本地预设。
-2. **核对资源**。提交 CUDA 训练时，后端重新检查 GPU 0 的 PCI 地址、UUID 和占用。获准卡忙时等待空闲。选择 CPU 时关闭 AMP，可用少量步数和较短片段检查通路。训练开始后，查看实测 Loss、SI-SDR、空区功率、梯度范数、显存及吞吐。TensorBoard 仍通过 6006 访问。
+2. **核对资源**。提交 CUDA 训练时，后端重新检查所选物理 GPU 的 PCI 地址、UUID 和占用。获准卡忙时等待空闲。选择 CPU 时关闭 AMP，可用少量步数和较短片段检查通路。训练开始后，查看实测 Loss、SI-SDR、空区功率、梯度范数、显存及吞吐。TensorBoard 仍通过 6006 访问。
 3. **停止和继续**。选择运行并点「安全停止」，等待当前更新及检查点写入。点「载入续训配置」，保持模型、数据划分及关键参数，再填写本次新增步数。Epoch 上限以完成的 epoch 边界为准，达到步数、Epoch 或时间预算之一即停止。默认保留 `latest.pt` 和 `best.pt`。按需设置保留最近 N 个或每隔指定步数长期保留。
 4. **试听与评测**。待处理训练可以直接打开最佳权重的验证场景，也可在页面启动 CPU 验证评测。评测按同一批 M0 参考场景比较 Identity、DAS、MVDR 和当前模型。按需启用 STOI/PESQ。Scene Explorer 可播放混合、目标和估计，或下载相应 WAV。
 5. **保存实验**。运行结束进入「待处理」。可以稍后决定，也可填写标题、目的、类别和备注后正式归档。配置、版本和实际指标是基础材料。权重、图表、逐场景评测、验证试听及完整日志按选项保存。实验编号在保存时分配。选中的固定权重保存在 Git 忽略目录并记录 SHA-256。试听和完整日志保存在本地，可从实验详情下载。
@@ -211,8 +211,10 @@ PYTHONPATH=src python -m zonepick train-config settings.json
 
 工作台「重新发布 / 恢复归档」从当前运行的 `training_complete.json` 和 `training_history.csv` 重建公开包，然后按父阶段摘要自动追加正式实验。完整证据保留在 Git 忽略的 `runs/` 和 `checkpoints/`。原始明细接口 `GET /api/v2/training-history` 支持 `id`、`start`、`end`、`offset` 和 `limit`，步数范围含端点。省略 `offset` 返回所选范围的最后一页。归档恢复不需要原 GPU 环境，本次实测使用原训练环境 `zxw` 在 CPU 上加载和验证。
 
-### B15 工作台版本与 GPU 授权
+### B15.1 工作台版本与 GPU 授权
 
-启动日志输出实际 Web 地址。若 8000 仍运行旧版 ZonePick，B15 保留该进程并选择 8001。SSH 转发使用日志报告的端口。访问 `/api/v2/health` 可核对 `revision=B15`。
+启动日志输出实际 Web 地址。若 8000 仍运行旧版 ZonePick，B15.1 保留该进程并选择 8001。SSH 转发使用日志报告的端口。访问 `/api/v2/health` 可核对 `revision=B15.1`。
 
-Web 与 CLI 从 `configs/local/gpu.json` 读取本机放行列表，格式为 `{"allowed":[{"uuid":"GPU-…","bus":"00000000:xx:yy.z"}]}`。本机仅登记用户授权的物理 GPU 0。未配置或身份不匹配时 GPU 保持不可选，CPU 可用。界面显示物理编号。启动以 UUID 隔离单张 GPU，训练进程内校验逻辑 CUDA 0 的 UUID 和 PCI 地址，同时持有该卡的资源锁。设备空闲检测与授权分别校验。
+Web 与 CLI 从 `configs/local/gpu.json` 读取本机放行列表，格式为 `{"allowed":[{"uuid":"GPU-…","bus":"00000000:xx:yy.z"}]}`。本机登记已获用户授权的物理 GPU 0 和 GPU 1。训练设备可选 GPU 0、GPU 1 或 CPU。未配置或身份不匹配时 GPU 保持不可选，CPU 可用。界面显示物理编号。启动以 UUID 隔离单张 GPU，训练进程内校验逻辑 CUDA 0 的 UUID 和 PCI 地址，同时持有项目级 GPU 训练锁与该卡的资源锁。Web、`train-config` 和 `train` 共用这些锁。设备空闲检测与授权分别校验。
+
+实验评测按钮下方显示已提交任务的实际范围、完成场景、算法、阶段和预计剩余时间。场景上限输入框用于编辑下一次评测，历史结果在后台任务完成时自动更新。旧版任务若未写进度快照，页面仍显示已保存的实际范围和任务状态。

@@ -99,15 +99,11 @@ def main():
             from zonepick.training.train import train
             if config.device.startswith("cuda"):
                 from zonepick.workbench import devices
-                from zonepick.workbench.jobs import lock
+                from zonepick.workbench.jobs import gpu_training
                 if int(os.environ.get("WORLD_SIZE", "1")) != 1:
                     raise ValueError("训练入口只允许单张获准 GPU")
                 project = Path.cwd()
-                gpu = devices.select(project, config.device)
-                with lock(devices.lock_path(project, gpu), blocking=False):
-                    current = devices.select(project, config.device, require_idle=True)
-                    if (current["uuid"], current["bus"]) != (gpu["uuid"], gpu["bus"]):
-                        raise ValueError("物理设备映射在启动前变化")
+                with gpu_training(project, config.device) as (gpu, _):
                     os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=gpu["uuid"])
                     devices.verify_mapping(gpu)
                     report = train(config.dataset, **(config.kwargs() | {"device": "cuda:0"}))

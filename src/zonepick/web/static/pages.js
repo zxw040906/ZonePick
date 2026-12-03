@@ -336,7 +336,7 @@ export async function system(view) {
   const software=[{name:'Python',version:state.python},...Object.entries(state.packages).map(([name,version])=>({name,version}))];
   view.innerHTML=hero('运行环境','System','查看主机资源、软件依赖与工作区版本。')+
   `<div class="grid four">${card('cpu','处理器',state.cpu,'服务器 CPU')}${card('layers','内存',units(state.memory.MemTotal),`可用 ${units(state.memory.MemAvailable)}`)}${card('db','磁盘',units(state.disk.total),`可用 ${units(state.disk.free)}`)}${card('folder','Git',state.git,`${state.branch || '游离 HEAD'} · 本地跟踪 ${state.upstream || '无'}`)}</div>
-  <div class="grid two">${panel('cpu','物理 GPU','Host Resources',table(state.gpu,[['index','设备'],['name','型号'],['used','已用 MiB'],['free','剩余 MiB'],['total','总 MiB'],['utilization','利用率 %'],['authorized','训练授权',v=>v?'已授权':'未授权'],['bus','PCI'],['uuid','UUID']])+`<p class="muted">主机总占用包含其他任务。ZonePick 默认训练预算为单卡。项目当前任务：${esc(state.training?.run_id || '未检测到')}。</p>`)}
+  <div class="grid two">${panel('cpu','物理 GPU','Host Resources',table(state.gpu,[['index','设备'],['name','型号'],['used','已用 MiB'],['free','剩余 MiB'],['total','总 MiB'],['utilization','利用率 %'],['authorized','训练授权',v=>v?'已授权':'未授权'],['available','主机状态',v=>v?'空闲':'占用中'],['bus','PCI'],['uuid','UUID']])+`<p class="muted">主机总占用包含其他任务。ZonePick 默认训练预算为单卡。项目当前任务：${esc(state.training?.run_id || '未检测到')}。</p>`)}
   ${panel('layers','科研依赖','Runtime',table(software,[['name','包'],['version','已安装版本']]))}</div><div id="storage-console"></div>`;
   storageConsole($('#storage-console',view));
 }

@@ -210,3 +210,82 @@ def test_actual_exp0016_migration_matches_sealed_local_sources():
             for after in archive.describe(record)["summary"]:
                 for key in ("si_sdr_db", "si_sdri_db", "empty_power", "rtf"):
                     assert after[key] == float(before[after["algorithm"]][key])
+
+
+def test_evaluation_progress_real_work_and_reuse(trial):
+    from zonepick.workbench.evaluation_progress import EvaluationProgress
+    from zonepick.workbench.jobs import read
+
+    pytest.importorskip("pystoi")
+    pytest.importorskip("pesq")
+    wb, experiment = trial
+    evaluations.perform(wb.jobs, plan(wb, experiment, limit=2), "basic", workers=1)
+
+    requested = plan(wb, experiment, limit=2, metrics=("stoi", "pesq_wb"))
+    directory = wb.jobs.directory("progress-supplement")
+    directory.mkdir(parents=True)
+    progress = EvaluationProgress(directory, requested, 0)
+    snapshots = []
+    original = progress.save
+
+    def observe(**kwargs):
+        original(force=True)
+        snapshots.append(read(progress.path))
+
+    progress.save = observe
+    record = evaluations.perform(wb.jobs, requested, directory.name, workers=2, progress=progress)
+    final = snapshots[-1]
+    assert final["units_done"] == final["units_total"] == 2 * 4 * 2
+    assert final["scenes_done"] == final["scenes_total"] == 2
+    assert final["prediction_hits"] == 8 and final["prediction_misses"] == 0
+    assert sum(final["metrics"].values()) == 2 * 4 * 2 * 4
+    assert [item["percent"] for item in snapshots] == sorted(item["percent"] for item in snapshots)
+    assert {item["scenes_done"] for item in snapshots} == {0, 1, 2}
+    assert all(not item["base"] for item in final["algorithms"].values())
+    assert all(item["percent"] < 100 for item in snapshots if item["status"] == "running")
+    assert {"stoi", "pesq_wb", "summarizing", "archiving"} <= {item["phase"] for item in snapshots}
+
+    reused = wb.jobs.evaluate_experiment(experiment, "stage-100", "best", "val", 0, 2,
+                                         ["stoi", "pesq_wb"])
+    assert reused["status"] == "reused"
+    task = wb.evaluation_tasks(experiment)[0]
+    assert task["progress"]["percent"] == 100 and not task["progress"]["units_total"]
+    assert task["progress"]["revision"] == record["revision"]
+    assert all(item["status"] == "reused" for item in task["progress"]["algorithms"].values())
+
+    child = plan(wb, experiment, stage=400, limit=2)
+    evaluations.perform(wb.jobs, child, directory.name, workers=1, progress=EvaluationProgress(directory, child, 0))
+    final = read(progress.path)
+    assert all(final["algorithms"][name]["status"] == "reused" for name in CLASSICAL)
+    assert final["units_done"] == final["units_total"] == 2
+
+
+@pytest.mark.parametrize("archive_error", (False, True))
+def test_worker_retains_failed_progress(trial, monkeypatch, archive_error):
+    from zonepick.workbench import jobs
+
+    wb, experiment = trial
+    requested = plan(wb, experiment)
+    identity = requested["identity"]
+    wb.jobs.root.mkdir(exist_ok=True)
+    directory, job = wb.jobs._new_job("evaluate", dict(
+        config=dict(dataset=identity["dataset"], mic_count=8, model_name=identity["model"]["name"]),
+        resolved=dict(limit=1), evaluation=requested, experiment_id=experiment,
+        evaluation_id=evaluation_id(identity), source_run=identity["stage"]))
+    dump(directory / "job.json", job)
+    monkeypatch.chdir(wb.project)
+
+    def fail(*args, **kwargs):
+        raise OSError("isolated failure")
+
+    if archive_error:
+        monkeypatch.setattr(EvaluationArchive, "append", fail)
+    else:
+        monkeypatch.setattr(evaluations, "_metric_versions", fail)
+    with pytest.raises(OSError, match="isolated failure"):
+        jobs.worker(directory, job["nonce"])
+    task = wb.evaluation_tasks(experiment)[0]
+    assert task["status"] == ("archive_failed" if archive_error else "failed")
+    assert task["progress"]["failure"] == "isolated failure"
+    assert task["progress"]["percent"] < 100
+    assert task["progress"]["units_done"] == (4 if archive_error else 0)

@@ -68,7 +68,8 @@ def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, forc
     identity, _, neural = condition(jobs.project, dataset, config, split, start, limit, snapshot["mic"])
     identity.update(experiment=experiment, stage=stage, weight_sha256=snapshot["sha256"],
                     model=state["model_config"], neural_version=neural)
-    return dict(identity=identity, checkpoint_id=snapshot["checkpoint"], metrics=sorted(set(metrics)), force=force)
+    return dict(identity=identity, checkpoint_id=snapshot["checkpoint"], metrics=sorted(set(metrics)), force=force,
+                role=role, step=snapshot["step"])
 
 
 def _timing(run, workers):
@@ -92,7 +93,7 @@ def _metric_versions(metrics):
     return result
 
 
-def perform(jobs, plan, run, *, workers=2):
+def perform(jobs, plan, run, *, workers=2, progress=None):
     identity = plan["identity"]
     identifier = evaluation_id(identity)
     archive = EvaluationArchive(jobs.archive, identity["experiment"])
@@ -101,6 +102,9 @@ def perform(jobs, plan, run, *, workers=2):
         history = archive.revisions(identifier)
         replay = next((item for item in history if item["run_id"] == run), None)
         if replay:
+            if progress:
+                archive.describe(replay)
+                progress.finish(record=replay, reused=True)
             return replay
         prior = archive.latest(identifier)
         parts = archive.reusable(identity, prior)
@@ -128,14 +132,24 @@ def perform(jobs, plan, run, *, workers=2):
             missing = requested - set(parts.get(name, {}).get("metrics", []))
             if plan["force"] or name not in parts or missing:
                 wanted[name] = sorted(requested if plan["force"] or name not in parts else missing)
+        base = {name for name in wanted if name not in existing or plan["force"]}
+        if progress:
+            progress.plan(names, wanted, base)
         if not wanted and not changes and prior:
+            if progress:
+                archive.describe(prior)
+                progress.finish(record=prior, reused=True)
             return prior
         versions = _metric_versions({metric for group in wanted.values() for metric in group})
         dataset, info = jobs.dataset(identity["dataset"])
         checkpoint = jobs.checkpoint(plan["checkpoint_id"])
         cache = jobs.root / "web-v2-preview"
         args = jobs.project, dataset, info["config"], identity, checkpoint
-        measured = score(*args, wanted, existing, cache, workers=workers, force=plan["force"]) if wanted else {}
+        callbacks = {"progress": progress.event} if progress else {}
+        measured = score(*args, wanted, existing, cache, workers=workers, force=plan["force"],
+                         **callbacks) if wanted else {}
+        if progress:
+            progress.phase("summarizing")
         drift = []
         for name, rows in measured.items():
             timing = _timing(run, workers)
@@ -148,12 +162,23 @@ def perform(jobs, plan, run, *, workers=2):
                     drift.append(name)
                     union = sorted(set(parts[name]["metrics"]) | set(wanted[name]))
                     versions.update(_metric_versions(union))
-                    rows = score(*args, {name: union}, existing, cache, workers=workers, force=True)[name]
+                    if progress:
+                        progress.add_work({name: union}, {name})
+                    rows = score(*args, {name: union}, existing, cache, workers=workers, force=True,
+                                 **callbacks)[name]
+                    if progress:
+                        progress.phase("summarizing")
             changes[name] = (rows, timing)
         reason = "numeric_drift" if drift else "explicit_repeat" if plan["force"] else "supplement" if prior else "initial"
-        return archive.append(identity, run, parts, changes, note=reason, checkpoint_id=plan["checkpoint_id"],
+        if progress:
+            progress.phase("archiving")
+        record = archive.append(identity, run, parts, changes, note=reason, checkpoint_id=plan["checkpoint_id"],
                               provenance=dict(drift_algorithms=drift, metric_versions=versions,
                                               executed_algorithms=list(measured), reused_metric_objects=reused))
+        if progress:
+            archive.describe(record)
+            progress.finish(record=record, reused=not wanted)
+        return record
 
 
 def import_legacy(jobs, experiment, source_id):

@@ -1,5 +1,7 @@
 """固定评测身份与按需推理。评测归档由应用层管理。"""
 from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Manager
+from queue import Empty
 from contextlib import nullcontext
 from functools import lru_cache
 import hashlib
@@ -89,7 +91,33 @@ def prediction_keys(identity):
             for name in (*CLASSICAL, identity["model"].get("name", "neural_baseline_v0"))}
 
 
-def score(project, dataset, config, identity, checkpoint, wanted, existing, cache, *, workers, force):
+def _scored_batches(calls, workers, progress):
+    if not progress:
+        with (ProcessPoolExecutor(workers) if workers > 1 else nullcontext()) as pool:
+            yield from (pool.map(_records, calls) if pool else map(_records, calls))
+        return
+    if workers == 1:
+        from types import SimpleNamespace
+
+        for call in calls:
+            call[-1]["events"] = SimpleNamespace(put=lambda event: progress(*event))
+            yield _records(call)
+        return
+    with Manager() as manager, ProcessPoolExecutor(workers) as pool:
+        events = manager.Queue()
+        for call in calls:
+            call[-1]["events"] = events
+        tasks = [pool.submit(_records, call) for call in calls]
+        while True:
+            try:
+                progress(*events.get(timeout=0.2))
+            except Empty:
+                if all(task.done() for task in tasks):
+                    break
+        yield from (task.result() for task in tasks)
+
+
+def score(project, dataset, config, identity, checkpoint, wanted, existing, cache, *, workers, force, progress=None):
     bounds = [int(scene.rsplit("-", 1)[1]) for scene in identity["scene_ids"]]
     current, tasks, neural = condition(project, dataset, config, identity["split"], bounds[0],
                                        len(bounds), identity["mic_count"])
@@ -116,10 +144,9 @@ def score(project, dataset, config, identity, checkpoint, wanted, existing, cach
                   dict(indices=[i for i, _ in indices], only=algorithms, metrics=metrics,
                        baselines=bases, prediction_keys=keys, cache=cache, reuse_predictions=reuse))
                  for path, indices in tasks.items()]
-        with (ProcessPoolExecutor(workers) if workers > 1 else nullcontext()) as pool:
-            for batch in (pool.map(_records, calls) if pool else map(_records, calls)):
-                for row in batch:
-                    output.setdefault(row["algorithm"], []).append(row)
+        for batch in _scored_batches(calls, workers, progress):
+            for row in batch:
+                output.setdefault(row["algorithm"], []).append(row)
     if file_sha(checkpoint) != identity["weight_sha256"] or any(
         file_sha(path) != identity["shard_sha256"][pairs[0][1]] for path, pairs in tasks.items()
     ):

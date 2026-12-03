@@ -313,9 +313,27 @@ class Workbench:
             record["revisions"] = [{name: revision[name] for name in ("revision", "run_id", "note", "provenance")}
                                    for revision in archive.revisions(item["evaluation_id"])]
             records.append(record)
-        tasks = [{key: job.get(key) for key in ("run_id", "source_run", "evaluation_id", "status", "failure")}
-                 for job in self.jobs.list() if job["kind"] == "evaluate" and job.get("experiment_id") == experiment]
-        return dict(snapshots=snapshots, records=records, tasks=tasks)
+        return dict(snapshots=snapshots, records=records, tasks=self.evaluation_tasks(experiment))
+
+    def evaluation_tasks(self, experiment):
+        tasks = []
+        for job in self.jobs.list():
+            if job["kind"] != "evaluate" or job.get("experiment_id") != experiment:
+                continue
+            task = {key: job.get(key) for key in ("run_id", "source_run", "evaluation_id", "status", "failure")}
+            plan = job.get("evaluation")
+            if plan:
+                identity = plan["identity"]
+                task.update({key: identity[key] for key in ("dataset", "split", "weight_sha256")})
+                scenes = identity["scene_ids"]
+                task.update(scene_range=[scenes[0], scenes[-1]], scenes_total=len(scenes),
+                            role=plan.get("role") or plan["checkpoint_id"].rsplit(".", 2)[-2],
+                            step=plan.get("step"))
+                if job.get("progress"):
+                    task["progress"] = {key: value for key, value in job["progress"].items()
+                                        if key != "scene_ids"}
+            tasks.append(task)
+        return tasks
 
     def evaluation_rows(self, experiment, identifier, revision, algorithm, page):
         from zonepick.experiments.evaluations import EvaluationArchive

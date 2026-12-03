@@ -124,8 +124,16 @@ def test_gpu_mapping_busy_and_lock(tmp_path, monkeypatch):
         host[0] = row
         with pytest.raises(ValueError):
             wb.jobs.start(cfg)
-    host[0] = other
-    config.write_text(json.dumps({"allowed": [{"uuid": other.split(", ")[2], "bus": "00000000:C1:00.0"}]}))
+    host[0] = f"{free}\n{other}"
+    config.write_text(json.dumps({"allowed": [{"uuid": uuid, "bus": bus},
+                                              {"uuid": other.split(", ")[2], "bus": "00000000:C1:00.0"}]}))
+    assert all(row["authorized"] and row["available"] for row in devices.inventory(tmp_path))
+    with jobs.gpu_training(tmp_path, "cuda:0"):
+        with pytest.raises(ValueError, match="单卡任务"):
+            wb.jobs.start(cfg | {"device": "cuda:1"})
+        with pytest.raises(ValueError, match="单卡任务"):
+            with jobs.gpu_training(tmp_path, "cuda:1"):
+                pytest.fail("second GPU acquired the project lock")
     plan = wb.jobs.start(cfg | {"device": "cuda:1"})
     assert plan["physical_gpu"]["index"] == 1 and plan["resolved"]["device"] == "cuda:0"
     props.uuid = plan["physical_gpu"]["uuid"][4:]

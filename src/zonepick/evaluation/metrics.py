@@ -114,10 +114,12 @@ def evaluate_all(estimate, target, baseline, interference, processing_seconds, a
 OPTIONAL_METRICS = ("stoi", "pesq")
 
 
-def perceptual_scores(metrics, target, estimate, rate):
+def perceptual_scores(metrics, target, estimate, rate, *, on_metric=None):
     """分别登记每个感知指标的结果，保留未计算与不可评分的区别。"""
     result = {}
     for name in metrics:
+        if on_metric:
+            on_metric(name)
         value = None
         if estimate is None:
             status = "failed"

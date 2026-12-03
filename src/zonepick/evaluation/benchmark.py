@@ -48,6 +48,8 @@ def _records(task):
     path, rate, algorithms, mic_counts, limit, checkpoint, perceptual, native, *extra = task
     settings = extra[0] if extra else {}
     metrics = settings.get("metrics", ("stoi", "pesq_wb") if perceptual else ())
+    events = settings.get("events")
+    notify = events.put if events else None
     cached = settings.get("cache")
     only = settings.get("only")
     baselines = settings.get("baselines", {})
@@ -99,6 +101,8 @@ def _records(task):
                                 pass
                         hit = estimates is not None
                         if not hit:
+                            if notify:
+                                notify(("inference", name, scene, None))
                             if plugin is None:
                                 with torch.inference_mode():
                                     estimates = model(torch.from_numpy(mix[None]))[0].numpy()
@@ -118,6 +122,11 @@ def _records(task):
                         estimates = [None] * 4
                         elapsed = perf_counter() - start
                         hit = False
+                    if notify:
+                        notify(("base", name, scene, hit))
+                    def report_metric(metric):
+                        notify((metric, name, scene, None))
+
                     for k, zone in enumerate(ZONE_ORDER):
                         estimate = estimates[k]
                         score, gain, residual, coupling = None, None, None, [None] * 4
@@ -135,7 +144,8 @@ def _records(task):
                             interference_power = np.dot(interference, interference)
                             if min(target_power, interference_power) > 0:
                                 multi_sir = float(10 * np.log10(target_power / interference_power))
-                        extra_scores = perceptual_scores(metrics, target[k], estimate, rate)
+                        extra_scores = perceptual_scores(metrics, target[k], estimate, rate,
+                                                         on_metric=report_metric if notify and k == 0 else None)
                         if perceptual:
                             extra_scores["perceptual_error"] = next(
                                 (extra_scores[f"{metric}_error"] for metric in metrics
@@ -150,6 +160,8 @@ def _records(task):
                             **extra_scores,
                             **{f"coupling_{z}": val for z, val in zip(ZONE_ORDER, coupling)},
                         ))
+                    if notify:
+                        notify(("scored", name, scene, output[-len(ZONE_ORDER):]))
     return output
 
 

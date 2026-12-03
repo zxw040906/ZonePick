@@ -42,3 +42,16 @@
 .chart-dialog { width: min(72rem, 96vw); }
 .chart-dialog svg { width: 100%; display: block; }
 .training-plot .row { flex-wrap: wrap; }
+
+.evaluation-progress {
+  display:grid;
+  gap:7px;
+  padding:12px;
+  margin:8px 0 12px;
+  border:1px solid var(--line);
+  border-radius:9px;
+  background:#f9fbff;
+  overflow-wrap:anywhere;
+}
+.evaluation-progress .row { column-gap:18px }
+.evaluation-progress details > p { margin:5px 0 }

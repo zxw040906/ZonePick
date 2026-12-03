@@ -65,6 +65,24 @@ def lock(path, *, blocking=True):
         os.close(fd)
 
 
+@contextmanager
+def gpu_training(project, device):
+    gpu = devices.select(project, device)
+    with lock(project / "checkpoints" / ".gpu-training.lock", blocking=False) as project_fd:
+        # 兼容升级前启动、尚未持有项目级 GPU 锁的任务。
+        for path in (project / "runs").glob("*/progress.json"):
+            data = read(path)
+            if (data.get("status") == "running" and str(data.get("device")).startswith("cuda")
+                    and data.get("pid") and data.get("process_started")
+                    and process_started(data["pid"]) == data["process_started"]):
+                raise ValueError("已有 ZonePick GPU 训练")
+        with lock(devices.lock_path(project, gpu), blocking=False) as device_fd:
+            current = devices.select(project, device, require_idle=True)
+            if (current["uuid"], current["bus"]) != (gpu["uuid"], gpu["bus"]):
+                raise ValueError("物理设备映射在启动前变化")
+            yield current, (project_fd, device_fd)
+
+
 def live(job, directory):
     pid = job.get("pid")
     if type(pid) is not int or pid <= 1:
@@ -104,11 +122,16 @@ class Jobs:
         if job["status"] == "running" and not live(job, directory):
             if "pid" in job or time.time() - job["started_at"] > 30:
                 completed = local_child(directory, COMPLETION)
-                if job["kind"] == "train" and completed.is_file():
+                progress = view.get("progress", {})
+                if job.get("evaluation") and progress.get("status") in ("completed", "reused"):
+                    view.update(status="archived", result={key: progress[key] for key in ("evaluation_id", "revision")})
+                elif job["kind"] == "train" and completed.is_file():
                     view.update(status="publication_failed", result=read(completed)["result"],
                                 publication_failure="训练完成后进程退出，请重试发布")
                 else:
-                    view.update(status="failed", failure="任务进程异常退出，已写入的日志与检查点仍可检查")
+                    phase = view.get("progress", {}).get("phase")
+                    status = "archive_failed" if phase == "archiving" else "failed"
+                    view.update(status=status, failure="任务进程异常退出，已保留已写入的进度及日志")
         if job["kind"] == "train":
             status = view["status"]
             view["training_status"] = (
@@ -399,20 +422,10 @@ class Jobs:
                 raise ValueError("此配置已有运行中的训练")
             gpu = plan["physical_gpu"]
             if gpu:
-                # 旧 CLI GPU 任务亦通过设备占用或工作台快照识别。
-                for path in self.root.glob("*/progress.json"):
-                    data = read(path)
-                    if (data.get("status") == "running" and str(data.get("device")).startswith("cuda")
-                            and data.get("pid") and data.get("process_started")
-                            and process_started(data["pid"]) == data["process_started"]
-                            and (not data.get("gpu_uuid") or str(data["gpu_uuid"]).lower().removeprefix("gpu-")
-                                 == gpu["uuid"].lower().removeprefix("gpu-"))):
-                        raise ValueError("已有 ZonePick GPU 训练")
-                with lock(devices.lock_path(self.project, gpu), blocking=False) as fd:
-                    current = devices.select(self.project, config["device"], require_idle=True)
+                with gpu_training(self.project, config["device"]) as (current, fds):
                     if (current["uuid"], current["bus"]) != (gpu["uuid"], gpu["bus"]):
                         raise ValueError("物理设备映射在启动前变化")
-                    return self._spawn("train", plan, fd)
+                    return self._spawn("train", plan, fds)
             return self._spawn("train", plan)
 
     def evaluate(self, run_id, limit, perceptual=False):
@@ -458,20 +471,31 @@ class Jobs:
         identity = plan["identity"]
         identifier = evaluation_id(identity)
         with lock(self.root / ".jobs.lock"):
-            archive = EvaluationArchive(self.archive, experiment)
-            prior = archive.latest(identifier)
-            if not force and prior and all(set(metrics) <= set(part["metrics"]) for part in prior["parts"].values()):
-                return dict(status="reused", evaluation_id=identifier, experiment_id=experiment)
             existing = next((job for job in self.list() if job.get("evaluation_id") == identifier
                              and job["status"] == "running"), None)
             if existing:
                 return existing
-            return self._spawn("evaluate", dict(
+            submission = dict(
                 config=dict(dataset=identity["dataset"], model_name=identity["model"].get("name", "neural_baseline_v0"),
                             mic_count=identity["mic_count"]), resolved=dict(limit=len(identity["scene_ids"])),
-                source_run=stage, experiment_id=experiment, evaluation_id=identifier, evaluation=plan))
+                source_run=stage, experiment_id=experiment, evaluation_id=identifier, evaluation=plan)
+            if not force:
+                archive = EvaluationArchive(self.archive, experiment)
+                prior = archive.latest(identifier)
+                if prior and all(set(metrics) <= set(part["metrics"]) for part in prior["parts"].values()):
+                    from zonepick.workbench.evaluation_progress import EvaluationProgress
 
-    def _spawn(self, kind, plan, gpu_fd=None):
+                    archive.describe(prior)
+                    directory, job = self._new_job("evaluate", submission)
+                    progress = EvaluationProgress(directory, plan, job["started_at"])
+                    progress.plan(prior["parts"], {}, set())
+                    progress.finish(record=prior, reused=True)
+                    result = dict(evaluation_id=identifier, revision=prior["revision"])
+                    dump(directory / "job.json", dict(job, status="archived", result=result))
+                    return dict(self.get(job["run_id"]), status="reused")
+            return self._spawn("evaluate", submission)
+
+    def _new_job(self, kind, plan):
         from uuid import uuid4
         cfg = plan["config"]
         budget = (f'{plan["planned_steps"]}steps' if kind == "train" else
@@ -481,19 +505,23 @@ class Jobs:
         job = dict(plan, kind=kind, project=str(self.project), archive=str(self.archive), scenes=str(self.scenes),
                    run_id=directory.name, nonce=uuid4().hex,
                    status="running", started_at=time.time(), date=datetime.now(ZoneInfo(TIMEZONE)).isoformat())
+        return directory, job
+
+    def _spawn(self, kind, plan, gpu_fds=()):
+        directory, job = self._new_job(kind, plan)
         dump(directory / "job.json", job)
         env = os.environ.copy()
         for name in ("WORLD_SIZE", "LOCAL_RANK", "RANK", "MASTER_ADDR", "MASTER_PORT"):
             env.pop(name, None)
         env.update(PYTHONPATH=str(Path(__file__).resolve().parents[2]), CUDA_DEVICE_ORDER="PCI_BUS_ID",
-                   CUDA_VISIBLE_DEVICES=plan["physical_gpu"]["uuid"] if gpu_fd is not None else "",
+                   CUDA_VISIBLE_DEVICES=plan["physical_gpu"]["uuid"] if gpu_fds else "",
                    OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
         try:
             with (directory / "console.log").open("wb") as stream:
                 process = subprocess.Popen([sys.executable, "-m", __name__.replace("__main__", "zonepick.workbench.jobs"),
                                             str(directory), job["nonce"]], cwd=self.project, env=env,
                                            stdin=subprocess.DEVNULL, stdout=stream, stderr=stream, start_new_session=True,
-                                           pass_fds=(gpu_fd,) if gpu_fd is not None else ())
+                                           pass_fds=gpu_fds)
             # 仅回收退出状态。任务生命周期由磁盘记录和实际进程身份决定。
             from threading import Thread
             Thread(target=process.wait, daemon=True).start()
@@ -531,6 +559,7 @@ def worker(directory, nonce):
         return stopped or (marker.is_file() and read(marker).get("nonce") == nonce)
 
     manager = Jobs(job["project"], directory.parent, archive=job.get("archive"), scenes=job.get("scenes"))
+    progress = None
     try:
         resolved = job["resolved"]
         if job["kind"] == "train":
@@ -541,7 +570,10 @@ def worker(directory, nonce):
             result = train(config.dataset, **config.kwargs(), managed_run=directory, poll_stop=poll_stop)
         elif job.get("evaluation"):
             from zonepick.workbench.evaluations import perform
-            record = perform(manager, job["evaluation"], job["run_id"])
+            from zonepick.workbench.evaluation_progress import EvaluationProgress
+
+            progress = EvaluationProgress(directory, job["evaluation"], job["started_at"])
+            record = perform(manager, job["evaluation"], job["run_id"], progress=progress)
             result = dict(evaluation_id=record["evaluation_id"], revision=record["revision"])
         else:
             from zonepick.evaluation.benchmark import evaluate
@@ -554,6 +586,9 @@ def worker(directory, nonce):
         job.update(status=status, result=result)
     except Exception as error:
         job.update(status="failed", failure=str(error))
+        if progress:
+            progress.finish(error=error)
+            job["status"] = progress.data["status"]
         raise
     finally:
         dump(path, job)
