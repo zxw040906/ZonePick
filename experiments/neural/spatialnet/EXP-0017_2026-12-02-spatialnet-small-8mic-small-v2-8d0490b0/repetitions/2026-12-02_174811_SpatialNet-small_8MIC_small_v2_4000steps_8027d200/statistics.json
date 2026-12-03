@@ -1,0 +1,28 @@
+{
+  "start_step": 8000,
+  "end_step": 12000,
+  "elapsed_s": 1201.9113576819655,
+  "checkpoint_reloaded": true,
+  "best_val_loss": -13.87826532125473,
+  "last_val_loss": -13.87826532125473,
+  "train_steps": 4000,
+  "world_size": 1,
+  "ddp_parameters_identical": false,
+  "parameters": 1589688,
+  "reload_output_shape": [
+    1,
+    4,
+    64000
+  ],
+  "stop_reason": "steps",
+  "best_checkpoint_id": "2026-12-02_174811_SpatialNet-small_8MIC_small_v2_4000steps_8027d200.best.pt",
+  "latest_checkpoint_id": "2026-12-02_174811_SpatialNet-small_8MIC_small_v2_4000steps_8027d200.latest.pt",
+  "device_memory_peak_bytes": 9196405248,
+  "resume_checkpoint_id": "2026-12-02_171821_SpatialNet-small_8MIC_small_v2_4000steps_e75681e4.latest.pt",
+  "resume_checkpoint_sha256": "30a9e699823280268bb2318f6471bd225b6ff5355b656858e9b5b2d7db2259f2",
+  "latest_checkpoint_sha256": "dce7449dde6ac0350754c03149712c31680af26b878b391c5c64897dff33ca61",
+  "training_series_id": "2026-12-02_162325_SpatialNet-small_8MIC_small_v2_4000steps_8d0490b0",
+  "training_series_stage": 3,
+  "ending_checkpoint_sha256": "dce7449dde6ac0350754c03149712c31680af26b878b391c5c64897dff33ca61",
+  "best_checkpoint_sha256": "d6ec9625ddc3b510cf85fd58b8222fdc547124d6ff3107a2dfef48563e944c7a"
+}

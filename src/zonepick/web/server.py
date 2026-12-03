@@ -373,10 +373,15 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 self._send_json(200, {name: json.loads((directory / f"{name}.json").read_text())
                                       for name in ("metadata", "statistics")})
             elif route == "training-history":
-                import csv
+                from zonepick.experiments.history import page
+                from zonepick.workbench.jobs import local_child
+
                 directory = workbench.jobs.directory(params["id"])
-                with (directory / "training_history.csv").open() as stream:
-                    self._send_json(200, list(csv.DictReader(stream))[-2000:])
+                number = lambda key: int(params[key]) if key in params else None
+                history = page(local_child(directory, "training_history.csv"),
+                    start=number("start") or 0, end=number("end"), offset=number("offset"),
+                    limit=number("limit") if "limit" in params else 2000)
+                self._send_json(200, [dict(row, step=str(row["step"])) for row in history])
             elif route == "experiment-evaluations":
                 self._send_json(200, workbench.evaluations(params["id"]))
             elif route == "evaluation-rows":
@@ -539,6 +544,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 "training-attachments": lambda: results.add_attachments(data["id"], data["options"], data.get("scene", "val-000000")),
                 "training-save-preview": lambda: results.preview(data["id"], data["options"]),
                 "training-save": lambda: results.save(data["id"], **{k: v for k, v in data.items() if k != "id"}),
+                "training-republish": lambda: workbench.jobs.retry_publication(data["id"]),
                 "training-discard": lambda: results.discard(data["id"], data.get("confirm")),
                 "storage-cache": lambda: results.cleanup(data.get("days", 7), data.get("gib", 5), data.get("expected")),
                 "storage-checkpoints": lambda: results.historical_checkpoints(data.get("expected")),

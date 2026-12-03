@@ -87,7 +87,7 @@ async function stop(service) {
     await page.reload();
     await waitText('#job-detail','运行中');
     await page.locator('#stop-job').click();
-    await waitText('#job-detail','待处理');
+    await waitText('#job-detail','待归档');
     assert.equal(await page.locator('#job-select').inputValue(),id);
     assert.deepEqual(await (await page.request.get(url+'/api/experiments')).json(),[]);
     await page.locator('#job-logs summary').click();

@@ -137,11 +137,12 @@ class Workbench:
                         continue
                     path = child(root, directory, filename)
                     output[check["id"]] = dict(check, exists=path.is_file(), run_id=meta["run_id"],
-                                               step=meta.get("training_steps"), date=meta["date"], role=role)
+                                               step=stats.get("best_checkpoint_step", meta.get("training_steps")) if role == "best"
+                                               else meta.get("training_steps"), date=meta["date"], role=role)
         for job in self.jobs.list():
             cfg = job["config"]
             result = job.get("result") or {}
-            if (job["kind"] != "train" or job["status"] not in ("pending", "archived")
+            if (job["kind"] != "train" or job["status"] not in ("pending", "archived", "publication_failed")
                     or dataset and cfg["dataset"] != dataset or mic and cfg["mic_count"] != mic
                     or algorithm and cfg["model_name"] != algorithm):
                 continue
@@ -154,7 +155,8 @@ class Workbench:
                 except (OSError, ValueError):
                     continue
                 output[identifier] = dict(id=identifier, sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
-                                          exists=True, run_id=job["run_id"], step=result.get("end_step"),
+                                          exists=True, run_id=job["run_id"], step=result.get("best_checkpoint_step", result.get("end_step")) if role == "best"
+                                          else result.get("end_step"),
                                           date=job["date"], status=job["status"], role=role)
         return list(output.values())
 

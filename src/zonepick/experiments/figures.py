@@ -53,7 +53,12 @@ def render(directory):
                 values = sorted((float(row[x]), float(row[metric])) for row in series)
             except ValueError:
                 values = [(row[x], float(row[metric])) for row in series]
-            ax.plot(*zip(*values), marker="o", label=algorithm or metric)
+            series_label = "Training window mean" if label == "split" and algorithm == "train_mean" else algorithm
+            if label == "split" and algorithm == "train" and series[0].get("record_kind"):
+                series_label = "Observed training"
+            if label == "split" and algorithm == "val" and series[0].get("record_kind"):
+                series_label = "Observed validation"
+            ax.plot(*zip(*values), marker="o", label=series_label or metric)
         ax.set(xlabel=x, ylabel=metric)
         ax.legend()
         save(fig, f"{metric}_by_{x}{suffix}")

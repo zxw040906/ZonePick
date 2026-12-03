@@ -10,6 +10,7 @@ import time
 
 from zonepick.datasets.generate import dump
 from zonepick.experiments import CATEGORIES, export_run, read_archive, seal_run
+from zonepick.training.publication import COMPLETION
 from zonepick.workbench.jobs import local_child, lock, read
 
 CACHE_FILE = re.compile(r"[0-9a-f]{64}\.npy")
@@ -380,6 +381,8 @@ class Results:
             if any(ident.startswith(run_id + ".") and owners - {run_id}
                    for ident, owners in refs.items()):
                 raise ValueError("运行仍被续训、评测或正式档案引用")
+            if job.get("archive_failure") or (self.jobs.directory(run_id) / COMPLETION).exists():
+                raise ValueError("已完成训练的检查点受保护，请先归档")
             directory = self.jobs.directory(run_id)
             targets = [local_child(directory, name) for name in ("tensorboard", "publication", "training_history.csv",
                                                                   "per_scene_metrics.csv")]

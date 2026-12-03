@@ -341,6 +341,19 @@ def generate(roots, index, output, version, counts, seed, seconds, workers, shar
         return {"run": str(publication), "quality": quality}
 
 
+def publication_metadata(config, run_id, date, algorithms, environment, model, checkpoint,
+                         steps, status, mic_counts):
+    return dict(
+        run_id=run_id, date=date, code_commit=config["code_commit"],
+        dataset_version=config["dataset_version"], split_hash=config["split_hash"],
+        evaluation_protocol=config["evaluation_protocol"], mic_counts=list(mic_counts),
+        algorithms=algorithms, model=model or {}, checkpoint=checkpoint, seed=config["seed"],
+        environment={"python": platform.python_version(), "numpy": np.__version__, **(environment or {})},
+        training_steps=steps, splits=config["counts"], status=status,
+        development_validation=config["development_validation"],
+    )
+
+
 def create_run(config, stage, algorithms, *, statistics=None, environment=None, model=None,
                checkpoint=None, steps=None, status="completed", tables=None, crosstalk=None, mic_counts=(8, 6, 4, 3, 2), publication_run=None):
     from zoneinfo import ZoneInfo
@@ -350,15 +363,8 @@ def create_run(config, stage, algorithms, *, statistics=None, environment=None, 
         run_id = Path(publication_run).name
     output = Path(publication_run or Path("runs") / run_id) / "publication"
     output.mkdir(parents=True)
-    metadata = dict(
-        run_id=run_id, date=now.date().isoformat(), code_commit=config["code_commit"],
-        dataset_version=config["dataset_version"], split_hash=config["split_hash"],
-        evaluation_protocol=config["evaluation_protocol"], mic_counts=list(mic_counts),
-        algorithms=algorithms, model=model or {}, checkpoint=checkpoint, seed=config["seed"],
-        environment={"python": platform.python_version(), "numpy": np.__version__, **(environment or {})},
-        training_steps=steps, splits=config["counts"], status=status,
-        development_validation=config["development_validation"],
-    )
+    metadata = publication_metadata(config, run_id, now.date().isoformat(), algorithms, environment,
+                                    model, checkpoint, steps, status, mic_counts)
     for name, value in (("config", config), ("metadata", metadata),
                         ("crosstalk_matrix", crosstalk)):
         if value is not None:

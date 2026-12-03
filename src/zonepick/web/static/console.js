@@ -10,7 +10,7 @@ const numeric = [
 ];
 const booleans = [['amp','AMP（SpatialNet 优先 BF16）'], ['validate_initial','训练前验证']];
 const defaults = {batch_size:2, steps:12, lr:0.001, workers:0, seed:42, keep_recent:0, device:'cpu'};
-const labels = {running:'运行中', pending:'待处理', archived:'已归档', discarded:'已丢弃', failed:'失败', historical:'历史'};
+const labels = {running:'运行中', pending:'待归档', publication_failed:'训练完成，发布失败', archived:'已归档', discarded:'已丢弃', failed:'失败', historical:'历史'};
 const attachments = {best:'最佳权重',latest:'最新检查点',figures:'科研图表',audio:'代表性四区试听',log:'完整日志',full_metrics:'完整逐场景评测'};
 
 function progress(job) {
@@ -19,7 +19,7 @@ function progress(job) {
     ['步数', `${p.step ?? r.end_step ?? '—'} / ${p.target_step ?? ((job.initial_step || 0) + (job.planned_steps || 0))}`],
     ['Epoch',p.epoch], ['Train Loss',p.loss], ['Val Loss',p.validation_loss],
     ['Train SI-SDR (dB)',p.si_sdr_db], ['Val SI-SDR (dB)',p.val_si_sdr_db], ['Val SI-SDRi (dB)',p.val_si_sdri_db],
-    ['FL / FR / RL / RR 增益',['FL','FR','RL','RR'].map(k=>num(p['val_gain_'+k],3)).join(' / ')],
+    ['FL / FR / RL / RR 有符号投影系数（线性）',['FL','FR','RL','RR'].map(k=>num(p['val_gain_'+k],3)).join(' / ')],
     ['空区功率',num(p.val_empty_power,6)], ['学习率',num(p.lr,6)], ['梯度范数',p.gradient_norm],
     ['峰值显存',units(p.device_memory_peak_bytes)], ['吞吐 (step/s)',num(p.speed)], ['ETA (秒)',num(p.eta)],
     ['单步秒数',num(p.step_seconds,3)], ['设备',p.gpu_uuid || p.device], ['精度',p.precision],
@@ -194,16 +194,17 @@ export async function trainingConsole(container, onSaved) {
     const key=`${selected}/${job.status}/${Boolean(r.run)}/${job.progress?.updated??''}`;
     if(detailKey!==key) {
       detailKey=key;
-      el('#job-detail').innerHTML=`<p>${esc(labels[job.status])} · ${job.kind==='train'?'训练':'验证评测'} · ${esc(job.run_id)}</p>
-        ${job.failure||job.archive_failure?note(job.failure||job.archive_failure,true):''}${job.kind==='train'?progress(job):''}
+      el('#job-detail').innerHTML=`<p>${esc(job.archive_failure?'训练完成，归档失败':labels[job.status])} · ${job.kind==='train'?'训练':'验证评测'} · ${esc(job.run_id)}</p>
+        ${job.failure||job.archive_failure||job.publication_failure?note(job.publication_failure||job.archive_failure||job.failure,true):''}${job.kind==='train'?progress(job):''}
         <details><summary>实际配置和运行目录</summary><pre>${esc(JSON.stringify({directory:r.run||`runs/${job.run_id}`,...job.config},null,2))}</pre></details>
         <div class="row">
           ${job.status==='running'&&job.kind==='train'?'<button id="stop-job">安全停止</button>':''}
           ${r.latest_checkpoint_id?'<button id="resume-job">载入续训配置</button>':''}
           ${r.best_checkpoint_id?`<a data-nav href="${esc(uri('/scene',{dataset:job.config.dataset,split:'val',scene:'val-000000',mic:job.config.mic_count,algorithm:job.config.model_name,checkpoint:r.best_checkpoint_id}))}">验证场景试听</a>${job.experiment_id?`<a data-nav href="${esc(uri('/experiments',{id:job.experiment_id,stage:job.run_id}))}">查看 / 更新实验评测</a>`:'<label>验证场景数 <input id="eval-limit" type="number" min="1" max="1000" value="12"></label><label><input type="checkbox" id="eval-perceptual"> STOI/PESQ</label><button id="eval-job">运行 CPU 评测</button>'}`:''}
+          ${job.kind==='train'&&(job.status==='publication_failed'||job.archive_failure)?'<button id="republish-job">重新发布 / 恢复归档</button>':''}
           ${job.status==='pending'&&r.run?'<button id="save-job">保存正式实验</button>':''}
           ${job.status==='archived'&&job.kind==='train'?'<button id="attach-job">保存可选附件</button>':''}
-          ${['pending','failed'].includes(job.status)?'<button id="discard-job">丢弃运行…</button>':''}
+          ${['pending','failed'].includes(job.status)&&!r.latest_checkpoint_id?'<button id="discard-job">丢弃运行…</button>':''}
           ${job.experiment_id?`<a data-nav href="${esc(uri('/experiments',{id:job.experiment_id}))}">${esc(job.experiment_id)}</a>`:''}
         </div>`;
       const act=(selector,fn)=>{
@@ -221,6 +222,7 @@ export async function trainingConsole(container, onSaved) {
         const run=await post('training-evaluate',{id:selected,limit:Number(el('#eval-limit').value),perceptual:el('#eval-perceptual').checked});
         selected=run.run_id;await refresh();
       });
+      act('#republish-job',async()=>{await post('training-republish',{id:selected});detailKey='';await refresh();});
       act('#save-job',()=>saveDialog(job));
       act('#attach-job',()=>saveDialog(job));
       act('#discard-job',async()=>{
@@ -232,10 +234,32 @@ export async function trainingConsole(container, onSaved) {
       if(job.kind==='evaluate'&&r.run&&job.status!=='discarded') {
         const rows=await api('evaluation-summary',{id:selected});
         el('#job-result').innerHTML=table(rows,[['algorithm','算法'],['si_sdr_db','SI-SDR (dB)',num],['si_sdri_db','SI-SDRi (dB)',num],['empty_power','空区功率',v=>num(v,6)],['rtf','RTF',num]]);
-      } else if(job.kind==='train'&&r.run&&job.status!=='discarded') {
-        const rows=await api('training-history',{id:selected});
-        el('#job-result').innerHTML=chart(rows,{x:'step',y:'loss',group:'split',label:'更新步',unit:'Loss'})+
-          chart(rows,{x:'step',y:'si_sdr_db',group:'split',label:'更新步',unit:'SI-SDR (dB)'});
+      } else if(job.kind==='train'&&(r.run||r.latest_checkpoint_id)&&job.status!=='discarded') {
+        const runId=selected;
+        const result=el('#job-result');
+        result.innerHTML='<details><summary>原始逐步记录</summary><button data-prev>上一页</button> <button data-next>下一页</button><div data-history></div></details>';
+        const details=result.querySelector('details');
+        const target=result.querySelector('[data-history]');
+        const previous=result.querySelector('[data-prev]'), next=result.querySelector('[data-next]');
+        let offset=0;
+        async function loadHistory(change=0) {
+          const requested=offset+change;
+          previous.disabled=next.disabled=true;
+          try {
+            const rows=await api('training-history',{id:runId,offset:requested,limit:100});
+            if(rows.length||requested===0) {
+              offset=requested;
+              target.innerHTML=table(rows,[['step','累计步'],['split','记录'],['loss','Loss',num],['si_sdr_db','SI-SDR (dB)',num]]);
+            }
+            previous.disabled=offset===0;
+            next.disabled=rows.length<100;
+          } catch(error) {
+            target.innerHTML=note(error.message,true);
+          }
+        }
+        details.ontoggle=()=>{if(details.open&&!target.innerHTML)loadHistory();};
+        previous.onclick=()=>loadHistory(-100);
+        next.onclick=()=>loadHistory(100);
       } else el('#job-result').textContent='';
     }
     if(el('#job-logs').open) {

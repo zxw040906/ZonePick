@@ -230,3 +230,56 @@ def test_cache_preview_reuse_invalidation_and_path_protection(tmp_path):
     # 浏览器 JSON 往返后纳秒时间戳仍能精确比对。
     assert wb.results.historical_checkpoints(json.loads(json.dumps(candidates)))["removed"] == 1
     assert protected.read_bytes() == b"preserve this"
+
+
+def test_completed_training_publication_retry(tmp_path, monkeypatch):
+    from zonepick.training.config import TrainingConfig
+    from zonepick.training import publication
+    from zonepick.training.train import train
+
+    wb = fixture_workbench(tmp_path)
+    manager = wb.jobs
+    monkeypatch.chdir(tmp_path)
+    payload = dict(dataset=str(wb.scenes / "pilot_v2"), steps=2, validation_samples=1)
+    config = TrainingConfig.parse(payload)
+    first = train(config.dataset, **config.kwargs())
+    manager.record_cli_training(config, first)
+    owner = wb.results.save(first["run_id"], title="测试", category="neural", options=[])
+    config = TrainingConfig.parse(payload | dict(resume=first["checkpoint"], validate_initial=True))
+
+    def unavailable(_directory):
+        raise OSError("publication unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("zonepick.training.train.publish", unavailable)
+        result = train(config.dataset, **config.kwargs())
+    manager.record_cli_training(config, result)
+    run_id = result["run_id"]
+    assert result["end_step"] == 4
+    assert manager.get(run_id)["status"] == "publication_failed"
+    assert all(not item["eligible"] for item in wb.results.historical_checkpoints()
+               if item["id"].startswith(run_id))
+    with pytest.raises(ValueError):
+        wb.results.discard(run_id, confirm=True)
+    history = manager.directory(run_id) / "training_history.csv"
+    original = history.read_bytes()
+    history.unlink()
+    with pytest.raises(FileNotFoundError):
+        manager.retry_publication(run_id)
+    history.write_bytes(original)
+
+    append = wb.results.__class__.auto_append
+    def archive_failure(self, stage):
+        raise OSError("archive unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(wb.results.__class__, "auto_append", archive_failure)
+        job = manager.retry_publication(run_id)
+        assert job["status"] == "pending" and job["archive_failure"] == "archive unavailable"
+    assert wb.results.__class__.auto_append is append
+    assert manager.retry_publication(run_id)["experiment_id"] == owner["experiment_id"]
+    assert manager.retry_publication(run_id)["status"] == "archived"
+    assert len(read_archive(wb.archive, owner["experiment_id"])["runs"]) == 2
+    group, = training_series(manager)
+    assert len([row for row in group["history"] if row["split"] == "val" and row["step"] == 2]) == 1
+    assert publication.publish(manager.directory(run_id)).is_dir()

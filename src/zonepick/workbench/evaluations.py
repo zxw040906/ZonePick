@@ -33,7 +33,9 @@ def available_snapshots(jobs, experiment):
                 jobs.checkpoint(check["id"])
             except (OSError, ValueError):
                 usable = False
-            snapshots.append(dict(stage=stage, step=stats.get("end_step", meta["training_steps"]), role=role,
+            end_step = stats.get("end_step", meta["training_steps"])
+            snapshots.append(dict(stage=stage, step=stats.get("best_checkpoint_step", end_step)
+                                  if role == "best" else end_step, role=role,
                                   checkpoint=check["id"], sha256=check["sha256"], exists=usable,
                                   dataset=meta["dataset_version"], mic=meta["mic_counts"][0],
                                   split_hash=meta["split_hash"]))

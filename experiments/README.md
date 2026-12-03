@@ -41,3 +41,5 @@ python -m zonepick experiment invalidate EXP-0001 runs/<run-id>/invalidation.md
 续训以真实累计步数与父检查点 SHA-256 建立阶段关系。训练系列在本地运行完成后即可预览。保存时可将续训阶段追加到上一已归档阶段的实验编号，每阶段仍有独立的 `run_id`、配置、指标、选存权重与阶段说明。若上一阶段尚待归档，先保存上一阶段再确认追加。
 
 正式系列的后续连续阶段现可自动追加。实验内评测及指标补算进入 `evaluations/` 的不可覆盖修订，索引仍按研究问题分配编号。评测身份与历史导入约定见 [评测协议](../docs/EVALUATION.md#b13-评测身份补算和计时)。
+
+训练历史格式 v2 在 `statistics.json.training_history` 中声明来源 SHA-256、原始数据行数及统计窗口。公开 CSV 中的 `record_kind=observed` 对应实际记录，`record_kind=window_mean` 与 `split=train_mean` 表示算术窗口均值。验证节点全部保留，完整逐步文件存放在 `runs/<run-id>/training_history.csv`。旧实验表按原格式读取。

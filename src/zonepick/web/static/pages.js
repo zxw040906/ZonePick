@@ -178,7 +178,7 @@ export async function training(view) {
     const checkpoint=value=>value ? `<p>${esc(value.id)} <small>SHA-256 ${esc(value.sha256 || '—')}</small></p>` : '—';
     const validation=series.history.filter(row=>row.split==='val');
     seriesDetail.innerHTML=`<p><strong>${series.step} 累计步 · ${num(series.epoch,2)} Epoch</strong> · ${esc(series.dataset)} · ${series.mic_count} MIC</p>
-      <div class="grid two">${panel('chart','训练与验证损失','',chart(series.history,{x:'step',y:'loss',group:'split',label:'累计步数',unit:'Loss'}))}
+      <div class="grid two">${panel('chart','训练与验证损失','train_mean 为训练窗口均值，val 为实际验证。',chart(series.history,{x:'step',y:'loss',group:'split',label:'累计步数',unit:'Loss'}))}
       ${panel('chart','验证 SI-SDRi','',chart(validation,{x:'step',y:'si_sdri_db',group:'split',label:'累计步数',unit:'SI-SDRi (dB)'}))}</div>
       ${table(validation,[['step','累计步'],['loss','Val Loss',v=>num(v,5)],['si_sdr_db','SI-SDR (dB)',num],['si_sdri_db','SI-SDRi (dB)',num],['empty_power','空区功率',v=>num(v,6)]])}
       <details><summary>最佳与最新检查点</summary><strong>最佳（同验证样本）</strong>${checkpoint(series.best)}<strong>最新</strong>${checkpoint(series.latest)}</details>
@@ -227,7 +227,7 @@ export async function training(view) {
     const run=detail?.runs.find(r=>r.metadata.run_id===select.value), target=$('#training-content',view);
     if(!run){target.innerHTML=note('暂无历史训练');return;}
     const meta=run.metadata, stats=run['statistics.json']||{}, history=run.history||[];
-    const rows=detail.runs.filter(r=>r.metadata.checkpoint).map(r=>({id:r.metadata.checkpoint.id,step:r.metadata.training_steps,val:r['statistics.json']?.last_val_loss,date:r.metadata.date}));
+    const rows=detail.runs.filter(r=>r.metadata.checkpoint).map(r=>({id:r.metadata.checkpoint.id,step:r['statistics.json']?.best_checkpoint_step??r.metadata.training_steps,val:r['statistics.json']?.best_val_loss??r['statistics.json']?.last_val_loss,date:r.metadata.date}));
     target.innerHTML=`<div class="grid training-top">${card('folder','运行与状态',meta.run_id,meta.status)}${card('db','数据版本与布局',meta.dataset_version,`${meta.mic_counts.join('/')} MIC`)}${card('cpu','模型与设备',meta.model?.name||'—',meta.environment.gpu||meta.environment.device)}</div>
     <div class="grid two">${panel('chart','训练 / 验证损失','Train / Val Loss',chart(history,{x:'step',y:'loss',group:'split',label:'Optimizer Step',unit:'Loss'}))}
     ${panel('target','训练记录','Run Summary',table([

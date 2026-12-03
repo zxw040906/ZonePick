@@ -1,6 +1,6 @@
 """由真实续训检查点构建训练系列预览。"""
 import csv
-from math import isfinite
+from math import ceil, isfinite
 
 from zonepick.experiments import read_archive
 from zonepick.workbench.jobs import local_child, read
@@ -78,14 +78,15 @@ def training_series(jobs, *, history=True):
             per_epoch = (samples + batch - 1) // batch
         stage = dict(run_id=run_id, series_id=series_id, number=len(group["stages"])+1,
             start_step=start, end_step=end, steps_per_epoch=per_epoch, date=job["date"],
-            epoch=end/per_epoch if per_epoch else None, status=job["status"],
+            epoch=statistics.get("epoch", end/per_epoch if per_epoch else None), status=job["status"],
             experiment_id=job.get("experiment_id"), parent_run=parent_id, continuous=continuous,
             parent_checkpoint=resume, parent_sha256=checkpoint_sha, config=config,
             precision=meta.get("environment", {}).get("precision"),
             validation_indices=resolved.get("validation_indices"),
-            note=job.get("archive_note") or job.get("failure") or statistics.get("stop_reason"),
+            note=(job.get("archive_failure") or job.get("publication_failure") or job.get("archive_note")
+                  or job.get("failure") or statistics.get("stop_reason")),
             best=dict(id=statistics.get("best_checkpoint_id"), sha256=checkpoint.get("sha256"),
-                      loss=statistics.get("best_val_loss")),
+                      loss=statistics.get("best_val_loss"), step=statistics.get("best_checkpoint_step")),
             latest=dict(id=statistics.get("latest_checkpoint_id"), sha256=statistics.get("latest_checkpoint_sha256")
                         or statistics.get("ending_checkpoint_sha256")))
         stages[run_id] = stage
@@ -94,12 +95,17 @@ def training_series(jobs, *, history=True):
             path = local_child(publication, "training_history.csv")
             if not path.is_file() and publication.name == "publication":
                 path = local_child(publication.parent, "training_history.csv")
-            if path.is_file():
+            if path.is_file() and not path.is_symlink():
+                stride = max(1, ceil((end - start) / 1000))
                 with path.open(encoding="utf-8", newline="") as stream:
                     for row in csv.DictReader(stream):
                         step = int(row["step"])
-                        if start <= step <= end:
-                            group["history"].append(dict(row, step=step, run_id=run_id))
+                        if not start <= step <= end:
+                            continue
+                        if (row["split"] == "train" and not row.get("record_kind")
+                                and step not in (start + 1, end) and (step - start) % stride):
+                            continue
+                        group["history"].append(dict(row, step=step, run_id=run_id))
     for group in groups.values():
         last = group["stages"][-1]
         group.update(step=last["end_step"], epoch=last["epoch"])

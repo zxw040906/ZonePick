@@ -5,6 +5,7 @@ from datetime import datetime
 import fcntl
 import hashlib
 import json
+from csv import Error as CSVError
 import math
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 from zonepick.training.config import MODELS, TIMEZONE, TrainingConfig, run_name
 from zonepick.training.progress import process_started
+from zonepick.training.publication import COMPLETION
 from zonepick.datasets.generate import dump
 
 GPU_BUS = "00000000:81:00.0"
@@ -127,7 +129,20 @@ class Jobs:
             view["progress"] = read(progress)
         if job["status"] == "running" and not live(job, directory):
             if "pid" in job or time.time() - job["started_at"] > 30:
-                view.update(status="failed", failure="任务进程异常退出，已写入的日志与检查点仍可检查")
+                completed = local_child(directory, COMPLETION)
+                if job["kind"] == "train" and completed.is_file():
+                    view.update(status="publication_failed", result=read(completed)["result"],
+                                publication_failure="训练完成后进程退出，请重试发布")
+                else:
+                    view.update(status="failed", failure="任务进程异常退出，已写入的日志与检查点仍可检查")
+        if job["kind"] == "train":
+            status = view["status"]
+            view["training_status"] = (
+                "completed" if status in ("pending", "archived", "publication_failed") else status)
+            if view["training_status"] == "completed":
+                view["publication_status"] = "failed" if status == "publication_failed" else "published"
+                view["archive_status"] = (
+                    "archived" if status == "archived" else "failed" if view.get("archive_failure") else "pending")
         if "result" in view:
             view["result"] = {k: v for k, v in view["result"].items() if k != "summary"}
         return view
@@ -269,9 +284,10 @@ class Jobs:
     def record_cli_training(self, config, result):
         """让独立 CLI 的本地标准数据集运行也能进入待处理列表。"""
         dataset = Path(config.dataset).resolve()
-        if dataset.parent != self.scenes or not result.get("run"):
+        if dataset.parent != self.scenes or not (result.get("run") or result.get("publication_failure")):
             return
-        directory = Path(result["run"]).resolve().parent
+        directory = (Path(result["run"]).resolve().parent if result.get("run")
+                     else self.directory(result["run_id"]))
         if directory.parent != self.root or not directory.is_dir():
             return
         data = asdict(config)
@@ -283,15 +299,49 @@ class Jobs:
         job_file = local_child(directory, "job.json")
         with lock(self.root / ".jobs.lock"):
             if not job_file.exists():
-                dump(job_file, dict(kind="train", config=data, run_id=directory.name, status="pending",
+                dump(job_file, dict(kind="train", config=data, run_id=directory.name,
+                     status="publication_failed" if result.get("publication_failure") else "pending",
                      started_at=time.time() - result["elapsed_s"], date=datetime.now(ZoneInfo(TIMEZONE)).isoformat(),
-                     result=result))
-        self.finish_stage(directory.name)
+                     publication_failure=result.get("publication_failure"), result=result))
+        if result.get("run"):
+            self.finish_stage(directory.name)
 
     def _results(self):
         from zonepick.web.workbench import Workbench
 
         return Workbench(self.project, self.root, lambda: {}, archive=self.archive, scenes=self.scenes).results
+
+    def retry_publication(self, run_id):
+        from zonepick.training.publication import publish
+
+        directory = self.directory(run_id)
+        path = local_child(directory, "job.json")
+        with lock(self.root / ".jobs.lock"):
+            view = self.get(run_id)
+            if view["status"] == "archived":
+                return view
+            if view["kind"] != "train" or view["status"] not in ("publication_failed", "pending"):
+                raise ValueError("只有已完成训练的运行可以重试发布")
+            job = read(path)
+            result = dict(view.get("result") or {})
+            result.pop("publication_failure", None)
+            job.pop("publication_failure", None)
+            if view["status"] == "publication_failed":
+                try:
+                    from zonepick.evaluation.incremental import file_sha
+
+                    completion = read(local_child(directory, COMPLETION))
+                    for check in completion["statistics"]["checkpoint_snapshots"]:
+                        if file_sha(self.checkpoint(check["id"])) != check["sha256"]:
+                            raise ValueError("训练检查点与完成记录的校验值不一致")
+                    result["run"] = str(publish(directory))
+                except (OSError, ValueError, KeyError, CSVError) as error:
+                    dump(path, dict(job, status="publication_failed", result=result,
+                                    publication_failure=str(error)))
+                    raise
+            dump(path, dict(job, status="pending", result=result))
+        self.finish_stage(run_id)
+        return self.get(run_id)
 
     def finish_stage(self, run_id):
         try:
@@ -332,7 +382,7 @@ class Jobs:
                 datasets.append(dict(id=path.name, counts=info["config"]["counts"]))
         resumes = []
         for job in self.list():
-            if job["kind"] == "train" and job["status"] in ("pending", "archived", "failed"):
+            if job["kind"] == "train" and job["status"] in ("pending", "archived", "failed", "publication_failed"):
                 identifier = f'{job["run_id"]}.latest.pt'
                 try:
                     self.checkpoint(identifier)
@@ -384,7 +434,7 @@ class Jobs:
                                             ["stoi", "pesq_wb"] if perceptual else [])
         with lock(self.root / ".jobs.lock"):
             source = self.get(run_id)
-            if source["kind"] != "train" or source["status"] not in ("pending", "archived"):
+            if source["kind"] != "train" or source["status"] not in ("pending", "archived", "publication_failed"):
                 raise ValueError("训练结束后可启动验证评测")
             config = source["config"]
             check = (source.get("result") or {}).get("best_checkpoint_id")
@@ -492,14 +542,19 @@ def worker(directory, nonce):
             from zonepick.evaluation.benchmark import evaluate
             result = evaluate(**resolved, split="val", mic_counts=(job["config"]["mic_count"],),
                               workers=2, publication_run=directory)
-        job.update(status="archived" if job.get("evaluation") else "pending", result=result)
+        status = "archived" if job.get("evaluation") else "pending"
+        if result.get("publication_failure"):
+            status = "publication_failed"
+            job["publication_failure"] = result["publication_failure"]
+        job.update(status=status, result=result)
     except Exception as error:
         job.update(status="failed", failure=str(error))
         raise
     finally:
         dump(path, job)
     if job["kind"] == "train":
-        manager.finish_stage(job["run_id"])
+        if job["status"] == "pending":
+            manager.finish_stage(job["run_id"])
     elif not job.get("evaluation"):
         source = manager.get(job["source_run"])
         if source.get("experiment_id"):

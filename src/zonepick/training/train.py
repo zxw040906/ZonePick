@@ -1,4 +1,6 @@
 """在指定步数内训练固定四区基线，并支持从检查点续跑。"""
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from contextlib import contextmanager, nullcontext
 import csv
 import hashlib
@@ -20,7 +22,9 @@ from torch.nn.parallel import DistributedDataParallel
 from torch.utils.data import DataLoader, DistributedSampler
 from torch.utils.tensorboard import SummaryWriter
 
-from zonepick.datasets.generate import create_run
+from zonepick.datasets.generate import dump, publication_metadata
+from zonepick.experiments.history import FIELDS, HistoryWriter
+from zonepick.training.publication import COMPLETION, publish
 from zonepick.training.dataset import FourZoneDataset
 from zonepick.training.model import build_model
 from zonepick.training.progress import Progress
@@ -196,6 +200,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     run_key = run_dir.name
     checkpoint_dir = Path("checkpoints") / run_key
     start_epoch = epoch
+    start_consumed = consumed
     requested_steps = steps
     if epochs is not None:
         per_rank = math.ceil(len(train_set) / world)
@@ -207,7 +212,6 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
             best_checkpoint = str(checkpoint_dir / "best.pt")
         else:
             best_checkpoint, best = None, float("inf")
-    history = []
     validation_count = min(len(val_set), validation_samples or validation_batches * batch_size)
     validation_indices = (val_set.validation_indices(validation_count) if validation_samples is not None
                           else list(range(validation_count)))
@@ -224,6 +228,9 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
             dist.all_reduce(pair)
             return pair.tolist()
         return value, count
+
+    per_rank_samples = len(training_sampler) if training_sampler is not None else len(train_set)
+    steps_per_epoch = math.ceil(per_rank_samples / batch_size)
 
     def state_dict():
         return dict(model=model.state_dict(), optimizer=optimizer.state_dict(),
@@ -246,7 +253,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     progress = Progress(run_key, dataset=config["dataset_version"], device=device, mic_count=mic_count,
                         initial=start_step, total=start_step + steps, root=run_dir.parent) if rank == 0 else None
     logging = SummaryWriter(str(run_dir / "tensorboard")) if rank == 0 else nullcontext()
-    csv_log = (run_dir / "training_history.csv").open("w", newline="") if rank == 0 else nullcontext()
+    csv_log = (run_dir / "training_history.csv").open("w", encoding="utf-8", newline="") if rank == 0 else nullcontext()
     latest = checkpoint_dir / "latest.pt"
     parameters = sum(parameter.numel() for parameter in model.parameters())
     gpu_uuid = str(torch.cuda.get_device_properties(device).uuid) if device.type == "cuda" else None
@@ -257,11 +264,10 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
         progress.update(force=True, **details)
         print(f"{run_key} {details}", flush=True)
 
-    fields = ("step", "split", "loss", "si_sdr_db", "si_sdri_db", "empty_power",
-              "gain_FL", "gain_FR", "gain_RL", "gain_RR", "lr", "gradient_norm",
-              "step_seconds", "device_memory_peak_bytes")
+    fields = FIELDS
     with logging as writer, csv_log as stream:
-        csv_writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n") if stream else None
+        history_writer = HistoryWriter(stream) if stream else None
+        csv_writer = csv.DictWriter(history_writer, fieldnames=fields, lineterminator="\n") if stream else None
         if csv_writer:
             csv_writer.writeheader()
         last_flush = perf_counter()
@@ -274,7 +280,6 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                         writer.add_scalar(f"{split}/{name}", metric, step)
                 row = dict.fromkeys(fields)
                 row.update(step=step, split=split, loss=value, **metrics)
-                history.append(row)
                 csv_writer.writerow(row)
 
         def flush():
@@ -453,10 +458,33 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     checkpoint = {"id": f"{published_checkpoint.parent.name}.{published_checkpoint.name}",
                   "sha256": hashlib.sha256(published_checkpoint.read_bytes()).hexdigest()}
     stats["latest_checkpoint_sha256"] = sha
-    publication = create_run(resolved, "training", {model_name: {}}, statistics=stats,
-                             environment=environment, model={"name": model_name, **train_config},
-                             checkpoint=checkpoint, steps=step, tables={"training_history.csv": history},
-                             mic_counts=(mic_count,), publication_run=run_dir)
-    progress.update(force=True, status="completed", publication_run=publication.parent.name)
-    return {"run_id": run_key, "run": str(publication), "checkpoint": str(latest),
-            "best_checkpoint": best_checkpoint, **stats}
+    snapshots = []
+    for path in sorted(checkpoint_dir.glob("*.pt")):
+        if path == latest:
+            snapshot_step, snapshot_epoch = step, epoch
+        else:
+            saved = torch.load(path, map_location="cpu", weights_only=False)
+            snapshot_step, snapshot_epoch = saved["step"], saved["epoch"]
+        snapshots.append(dict(id=f"{run_key}.{path.name}", step=snapshot_step, epoch=snapshot_epoch,
+                              sha256=hashlib.sha256(path.read_bytes()).hexdigest(), bytes=path.stat().st_size))
+    stats.update(epoch=epoch, steps_per_epoch=steps_per_epoch,
+                 first_epoch_end=start_step + math.ceil((per_rank_samples - start_consumed) / batch_size),
+                 checkpoint_snapshots=snapshots)
+    if published_checkpoint != latest:
+        stats["best_checkpoint_step"] = torch.load(
+            published_checkpoint, map_location="cpu", weights_only=False)["step"]
+    else:
+        stats["best_checkpoint_step"] = step
+    metadata = publication_metadata(resolved, run_key, datetime.now(ZoneInfo(TIMEZONE)).date().isoformat(),
+                                    {model_name: {}}, environment, {"name": model_name, **train_config},
+                                    checkpoint, step, "completed", (mic_count,))
+    result = {"run_id": run_key, "checkpoint": str(latest), "best_checkpoint": best_checkpoint, **stats}
+    dump(run_dir / COMPLETION, dict(config=resolved, metadata=metadata, statistics=stats, result=result,
+                                   raw_sha256=history_writer.digest.hexdigest()))
+    progress.update(force=True, status="completed", step=step, epoch=epoch)
+    try:
+        publication = publish(run_dir)
+    except (ValueError, OSError, csv.Error) as error:
+        return dict(result, publication_failure=str(error))
+    progress.update(force=True, publication_run=publication.parent.name)
+    return dict(result, run=str(publication))
