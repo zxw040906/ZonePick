@@ -430,6 +430,10 @@ M9 与 M8 位于中轴，可观测到同一排左右镜像点的距离和传播�
 - EXP-0017 的 120000 步最新权重任务 `43faf9e6` 实际评测 Small V2 验证集 `val-000000` 至 `val-000127`，共 128 场景，修订 1 已成功归档和回读。116000 步最佳权重任务 `c355e892` 同样覆盖 128 场景。两份结果均包含 STOI 和 PESQ-WB。确认生产评测结束后重启 8001，8000 和既有 TensorBoard 保持运行。
 - 评测 worker 将实际场景事件汇入运行目录的原子进度文件。重复使用正式记录、预测缓存、指标补算、归档和异常均有独立记录。完整 Python 回归为 104 项通过，另有 11 项子测试通过。Chromium 使用隔离归档和 2、3 个真实 Small V2 场景，验证刷新恢复、历史范围与提交参数独立、完成自动选中和 100% 的归档边界。运行中与完成截图保存在本地 `runs/b15-1-verification/screenshots/`。
 
+## 2026-12-04 UI 设计规范
+
+- 安装社区维护的 `apple-design` Codex Skill，固定至上游提交 `0387580473df697d1de037987f7ca94c9564cf72`。安装后核对入口文件和配套参考资料与该版本一致。在 `AGENTS.md` 登记后续 ZonePick UI 设计及评审的使用约定，按 Web 工作台场景应用 Apple HIG。
+
 ## 2026-12-04 B16 工作台验收
 
 - 起点为 main `c93a105e7c420c924a465c19b56138dc116305d9`。工作区原有 AGENTS 和本文件的设计 Skill 登记。读取本机 Apple Design Skill 入口及指定参考资料，按 macOS 的长时桌面工作、侧栏导航、键盘输入和渐进披露应用到 Web。重新搜索 Planning with Files、Hindsight Coding Agent、Anti Defensive Writing 和 Shuorenhua，未在本机技能目录找到。该轮未更改 GPU 设备驱动或权限，未加入第三方前端依赖。
