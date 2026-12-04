@@ -101,7 +101,9 @@ small,.toolbar label,.toolbar .field,th { color:var(--muted) }
 td,th,.progress { border-color:var(--line) }
 .chart text { fill:var(--muted) }
 .chart line { stroke:var(--line) }
-.chart-legend span { color:var(--ink)!important }
+.chart-legend span { display:inline-flex; align-items:center; gap:5px; color:var(--ink) }
+.chart-legend span::before { content:""; width:15px; border-top:2px solid var(--series-color) }
+.chart-legend span.validation::before { border-top-style:dashed }
 .error,.badge.bad { color:var(--error); background:var(--error-fill) }
 .badge.warn { color:var(--warning); background:var(--warning-fill) }
 .badge.good { color:var(--success); background:var(--success-fill) }

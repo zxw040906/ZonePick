@@ -91,7 +91,7 @@ export function chart(rows, {x='mic_count', y='si_sdr_db', group='algorithm', la
       points="${span.map(p=>`${xp(p[x]).toFixed(2)},${yp(p[y]).toFixed(2)}`).join(' ')}"/>${
       (diagnostic || !numeric || span.length===1 ? span : []).map(p=>`<circle cx="${xp(p[x])}" cy="${yp(p[y])}" r="2.5" fill="var(--surface, white)" stroke="${color}" stroke-width="2"><title>${esc(name)} · ${esc(p[x])} · ${num(p[y])}</title></circle>`).join('')
     }`).join('');
-  }).join('')}</svg><div class="chart-legend">${names.map((name,i)=>`<span style="color:${colors[i%colors.length]}">● ${esc(name)}</span>`).join('')}</div>`;
+  }).join('')}</svg><div class="chart-legend">${names.map((name,i)=>`<span class="${name==='val'||name==='真实验证'?'validation':''}" style="--series-color:${colors[i%colors.length]}">${esc(name)}</span>`).join('')}</div>`;
 }
 
 export function preferredDataset(versions) {
