@@ -134,3 +134,10 @@ CUDA_VISIBLE_DEVICES="" PYTHONPATH=src OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 
 ```
 
 V2 接入官方 SpatialNet-small 的 8 MIC 固定四区适配，可用 `zonepick train --model spatialnet_small` 选用。模型已完成 CPU 通路验证和单卡 GPU Smoke，Pilot 与 Small 可在训练页面主动启动。等获得单卡使用权限后，使用明确分配给本项目的物理 GPU，进程侧映射为 `cuda:0`。 [架构与上游版本](docs/ARCHITECTURE.md) · [V2 数据协议](docs/DATASETS.md)
+
+### B16 工作台验收版本
+
+- 在 **科研实验 → 实验组** 建立对照条件，配置数据、模型、阵列、L1 权重、随机种子和预训练来源。已有运行的组可以修改说明或复制配置。从组内的 **配置训练** 进入训练计划。
+- **模型库** 从已有运行和档案读取检查点。可按实验、布局、损失权重等条件筛选，再进入验证集试听或预训练初始化。
+- **场景试听** 默认使用验证集。A、B 两侧独立选择检查点。**实验评测 → 同条件批量评测** 使用现有后台评测任务逐个处理所选模型。
+- 完整验收范围和本地证据见 [B16 审计记录](docs/AUDIT.md#2026-12-04-b16-工作台验收)。

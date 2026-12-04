@@ -218,3 +218,7 @@ PYTHONPATH=src python -m zonepick train-config settings.json
 Web 与 CLI 从 `configs/local/gpu.json` 读取本机放行列表，格式为 `{"allowed":[{"uuid":"GPU-…","bus":"00000000:xx:yy.z"}]}`。本机登记已获用户授权的物理 GPU 0 和 GPU 1。训练设备可选 GPU 0、GPU 1 或 CPU。未配置或身份不匹配时 GPU 保持不可选，CPU 可用。界面显示物理编号。启动以 UUID 隔离单张 GPU，训练进程内校验逻辑 CUDA 0 的 UUID 和 PCI 地址，同时持有项目级 GPU 训练锁与该卡的资源锁。Web、`train-config` 和 `train` 共用这些锁。设备空闲检测与授权分别校验。
 
 实验评测按钮下方显示已提交任务的实际范围、完成场景、算法、阶段和预计剩余时间。场景上限输入框用于编辑下一次评测，历史结果在后台任务完成时自动更新。旧版任务若未写进度快照，页面仍显示已保存的实际范围和任务状态。
+
+### B16 隔离验收
+
+在 `zxw` 环境运行 `PYTHONPATH=src python -m pytest -q`。允许 localhost 直连。使用 Chromium 验收时沿用 `tests/web_v2.cjs` 与 `tests/training_console_browser.cjs` 的环境配置。B16 本地证据放在 Git 忽略的 `runs/b16-verification/`。CLI 预训练初始化参数为 `--warm-start` 和 `--source-sha256`。SpatialNet 的 `--l1-weight` 默认值为 0.1。
