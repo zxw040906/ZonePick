@@ -25,9 +25,9 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js"}
-WORKBENCH_REVISION = "B15.1"
-PAGES = {"/", "/scene", "/experiments", "/training", "/datasets", "/system"}
+STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js"}
+WORKBENCH_REVISION = "B16"
+PAGES = {"/", "/scene", "/experiments", "/training", "/models", "/datasets", "/system"}
 
 
 def list_scenarios():
@@ -299,6 +299,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
 
     from zonepick.web.workbench import Workbench
     workbench = workbench or Workbench(PROJECT_ROOT, root, resolve_datasets)
+    assets = {name: (STATIC_ROOT / name).read_bytes() for name in STATIC_FILES}
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, text=True).strip()
     identity = identity or hashlib.sha256(str(PROJECT_ROOT).encode()).hexdigest()[:16]
 
     class ZonePickHandler(BaseHTTPRequestHandler):
@@ -353,7 +355,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             scene_args = lambda: [int(params[k]) if k == "mic" else params.get(k, "") for k in names]
             if route == "health":
                 self._send_json(200, {"service": "ZonePick", "identity": identity, "version": 2,
-                                      "training_console": hasattr(workbench, "jobs"), "revision": WORKBENCH_REVISION})
+                                      "training_console": hasattr(workbench, "jobs"), "revision": WORKBENCH_REVISION, "commit": commit})
             elif route == "scene":
                 self._send_json(200, workbench.scene(*scene_args()))
             elif route == "audio":
@@ -364,6 +366,12 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 catalog = workbench.jobs.research()
                 self._send_json(200, dict(experiments=catalog.entries(trash=params.get("trash") == "1"),
                                           tags=catalog.state()["tags"]))
+            elif route == "research-groups":
+                from zonepick.workbench.groups import Groups
+
+                self._send_json(200, Groups(workbench.jobs).list(params["id"]))
+            elif route == "models":
+                self._send_json(200, workbench.models())
             elif route == "research-impact":
                 owner = workbench.jobs.research().get(params["id"], include_deleted=True)
                 if owner is None:
@@ -377,6 +385,10 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 from zonepick.experiments.evaluations import EvaluationArchive
                 evaluations = EvaluationArchive(workbench.archive, params["id"]).all_latest() if runs else []
                 self._send_json(200, dict(runs=runs, evaluations=len(evaluations)))
+            elif route == "tasks":
+                from zonepick.workbench.actions import recent
+
+                self._send_json(200, {"jobs": workbench.jobs.list()[:30], "actions": recent(workbench)})
             elif route == "action-status":
                 from zonepick.workbench.actions import status
                 self._send_json(200, status(workbench, params["id"]))
@@ -398,8 +410,9 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 from zonepick.workbench.jobs import local_child
 
                 directory = workbench.jobs.directory(params["id"])
+                path = local_child(directory, "training_history.csv")
                 number = lambda key: int(params[key]) if key in params else None
-                history = page(local_child(directory, "training_history.csv"),
+                history = page(path,
                     start=number("start") or 0, end=number("end"), offset=number("offset"),
                     limit=number("limit") if "limit" in params else 2000)
                 self._send_json(200, [dict(row, step=str(row["step"])) for row in history])
@@ -461,7 +474,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                     if name not in STATIC_FILES:
                         self._send_error(404, "页面不存在")
                         return
-                    self._send(200, (STATIC_ROOT / name).read_bytes(),
+                    self._send(200, assets[name],
                                mimetypes.guess_type(name)[0] or "application/octet-stream")
                     return
                 if path == "/api/experiments" or path.startswith("/api/experiments/"):
@@ -559,17 +572,21 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
 
             background = data.pop("background", False)
             attachment_args = lambda: [data["id"], data["options"], data.get("scene", "val-000000")]
+            from zonepick.workbench.groups import Groups
+
             actions = {
+                "research-evaluate-batch": lambda: start(workbench, "evaluation-batch", data),
+                "research-groups": lambda: Groups(jobs).mutate(data),
                 "research-edit": lambda: jobs.research().mutate(data),
                 "research-evaluate": lambda: jobs.evaluate_classical(data["id"], data["dataset"], data["mic"], data["limit"]),
-                "training-plan": lambda: jobs.resolve(data),
+                "training-plan": lambda: jobs.preview(data),
                 "training-start": lambda: jobs.start(data),
                 "training-stop": lambda: jobs.stop(data["id"]),
                 "training-preset": lambda: jobs.preset(data["name"], data["config"]),
                 "training-evaluate": lambda: jobs.evaluate(data["id"], data["limit"], data.get("perceptual", False)),
                 "experiment-evaluate": lambda: jobs.evaluate_experiment(
                     data["id"], data["stage"], data["role"], data["split"], data["start"], data["limit"],
-                    data["metrics"], data.get("force", False)),
+                    data["metrics"], data.get("force", False), data.get("sha256")),
                 "training-attachments": lambda: start(workbench, "attachments", attachment_args()) if background else results.add_attachments(*attachment_args()),
                 "training-save-preview": lambda: results.preview(data["id"], data["options"]),
                 "training-save": lambda: start(workbench, "save", data) if background else results.save(data["id"], **{k: v for k, v in data.items() if k != "id"}),
@@ -621,6 +638,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                     data = json.loads(self.rfile.read(length))
                     args = [data["dataset"], data["split"], data["scene"], int(data["mic"]),
                             data["algorithm"], data.get("checkpoint", "")]
+                    if data.get("sha256") is not None:
+                        args.append(data["sha256"])
                     if data.get("background"):
                         from zonepick.workbench.actions import start
                         self._send_json(200, start(workbench, "scene", args))

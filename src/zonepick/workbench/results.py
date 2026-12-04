@@ -65,6 +65,7 @@ class Results:
 
         def publication(meta, stats, source):
             add((meta.get("checkpoint") or {}).get("id"), source)
+            add((stats.get("pretrained_source") or {}).get("id"), source)
             for key in ("resume_checkpoint_id", "best_checkpoint_id", "latest_checkpoint_id"):
                 add(stats.get(key), source)
 
@@ -84,8 +85,13 @@ class Results:
             for run in record.get("linked_runs", []):
                 for role in ("best", "latest"):
                     add(f"{run}.{role}.pt", experiment)
+        from zonepick.workbench.groups import Groups
+
+        for group_id, group in Groups(self.jobs).records().items():
+            add(group["config"].get("warm_start"), group_id)
         for job in self.jobs.list():
             if job["status"] != "discarded":
+                add(job["config"].get("warm_start"), job["run_id"])
                 add(job["config"].get("resume"), job["run_id"])
                 if job.get("evaluation"):
                     add(job["evaluation"]["checkpoint_id"], job["run_id"])

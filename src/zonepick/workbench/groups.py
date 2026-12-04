@@ -1,0 +1,85 @@
+"""正式实验组及其不可变运行条件。"""
+from dataclasses import asdict
+from uuid import uuid4
+
+from zonepick.datasets.generate import dump
+from zonepick.training.config import TrainingConfig
+from zonepick.workbench.jobs import lock, read
+
+# 续训允许调整本阶段预算和设备，科研条件从原组继承。
+CONDITIONS = ("dataset", "model_name", "mic_count", "seed", "l1_weight", "batch_size",
+              "crop_seconds", "lr", "lr_decay", "amp", "validation_samples")
+
+
+class Groups:
+    def __init__(self, jobs):
+        self.jobs = jobs
+        self.path = jobs.root / ".experimental-groups.json"
+
+    def records(self):
+        return read(self.path)["groups"] if self.path.is_file() else {}
+
+    def list(self, experiment):
+        return [dict(id=key, **row) for key, row in self.records().items()
+                if row["experiment_id"] == experiment]
+
+    def mutate(self, data):
+        with lock(self.jobs.root / ".jobs.lock"):
+            experiment = data["experiment_id"]
+            owner = self.jobs.research().get(experiment)
+            if owner is None or owner["status"] == "invalidated":
+                raise ValueError("所属科研实验不可用")
+            records = self.records()
+            action = data["action"]
+            identifier = data.get("id")
+            previous = records.get(identifier)
+            if action != "create" and (not previous or previous["experiment_id"] != experiment):
+                raise ValueError("实验组不存在")
+            if action == "archive":
+                records[identifier]["archived"] = True
+            elif action in {"create", "copy", "edit"}:
+                name = data.get("name", "").strip()
+                if not name or len(name) > 80:
+                    raise ValueError("请输入不超过 80 字的实验组名称")
+                role = data.get("role", "variant")
+                if role not in {"baseline", "variant", "control"}:
+                    raise ValueError("实验组角色不可用")
+                row = dict(previous or {}, experiment_id=experiment, name=name, role=role,
+                           note=data.get("note", ""))
+                config = data.get("config")
+                if config is not None:
+                    config = asdict(TrainingConfig.parse(config))
+                    if config["resume"]:
+                        raise ValueError("实验组配置不能指定续训阶段")
+                    if action == "edit" and previous.get("locked") and config != previous["config"]:
+                        raise ValueError("已运行的实验组配置已锁定，请复制为新组")
+                    row["config"] = config
+                if not row.get("config"):
+                    raise ValueError("实验组需要训练配置")
+                if action != "edit":
+                    identifier = "G-" + uuid4().hex
+                    row.update(locked=False, archived=False)
+                records[identifier] = row
+            else:
+                raise ValueError("不支持的实验组操作")
+            self.save(records)
+            return dict(id=identifier, **records[identifier])
+
+    def save(self, records):
+        dump(self.path, dict(version=1, groups=records))
+
+    def validate_start(self, records, identifier, experiment, config):
+        row = records.get(identifier)
+        if not row or row["experiment_id"] != experiment or row["archived"]:
+            raise ValueError("实验组不可用")
+        if any(row["config"][key] != config[key] for key in CONDITIONS):
+            raise ValueError("训练参数与实验组科研条件不一致")
+        if config["resume"]:
+            parent = config["resume"].partition(".")[0]
+            parent = parent.removeprefix("archived-")
+            if not any(job["run_id"] == parent and job.get("group_id") == identifier
+                       for job in self.jobs.list()):
+                raise ValueError("只能续训同一实验组的检查点")
+        elif any(row["config"][key] != config[key] for key in ("warm_start", "source_sha256")):
+            raise ValueError("训练初始化与实验组配置不一致")
+        return row

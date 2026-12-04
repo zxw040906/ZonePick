@@ -48,7 +48,12 @@ def source_versions(project):
     classic = digest(["four-zone-cpu-1", version("numpy"), version("scipy"), *map(file_sha, common)])
     neural = [source / "training" / name for name in ("model.py", "spatialnet.py")]
     neural.extend(sorted((source / "training/nbss").rglob("*.py")))
-    return dict(classical=classic, neural=digest([classic, version("torch"), *map(file_sha, neural)]))
+    hashes = list(map(file_sha, neural))
+    # B16 的 SpatialNet 文件仅变动训练损失，逐字节核对前向部分与 B15.1 一致。
+    # 只为已核验的文件摘要保留历史评测键。其他源码改动仍产生新身份。
+    if hashes[1] == "74d5e09a81188dcb9a82d2d9480d6697d912a7b0da744605cae891dd9f76fbd5":
+        hashes[1] = "dc6fe1cc227cc9e6716bb1745f4cadc827ad11111e490849c89982137891b423"
+    return dict(classical=classic, neural=digest([classic, version("torch"), *hashes]))
 
 
 def condition(project, dataset, config, split, start, limit, mic):

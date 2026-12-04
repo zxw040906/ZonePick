@@ -1,3 +1,5 @@
+import { envelope } from './time-series.js';
+
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const esc = value => String(value ?? '—').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 export const num = (value, digits = 2) => value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : Number(value).toFixed(digits);
@@ -33,14 +35,9 @@ const paths = {
 export const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name] || paths.chart}"/></svg>`;
 export const badge = status => `<span class="badge ${({completed:'good',failed:'bad',running:'warn',invalidated:'bad'})[status] || ''}">${esc(({completed:'已完成',failed:'失败',running:'运行中',planned:'计划中',paused:'暂停',invalidated:'已失效'})[status] || status)}</span>`;
 export function hero(title, english, intro, dashboard = false) {
-  return `<section class="hero ${dashboard ? 'dashboard' : ''}"><div><h1>${esc(title)} <small>${esc(english)}</small></h1><p>${esc(intro)}</p></div>
-  <svg class="hero-art" viewBox="0 0 370 105" aria-hidden="true"><defs><linearGradient id="car-ink"><stop stop-color="#becfff"/><stop offset="1" stop-color="#637bc9"/></linearGradient></defs>
-  <path d="M11 98 Q25 65 66 59 Q92 14 158 11 L248 11 Q301 14 331 60 Q352 73 366 98Z" fill="url(#car-ink)" opacity=".38"/>
-  <path d="M37 98 Q56 40 119 28 Q176 10 263 24 Q315 38 342 98 M77 91Q88 45 136 35 M315 93Q301 47 254 34M187 24v75" fill="none" stroke="#6a84cb" stroke-width="3"/>
-  <g fill="#5776cd" opacity=".53"><rect x="112" y="37" width="42" height="26" rx="10"/><rect x="105" y="60" width="57" height="37" rx="11"/><rect x="222" y="36" width="45" height="27" rx="10"/><rect x="215" y="60" width="58" height="37" rx="11"/></g>
-  <g stroke-width="2"><ellipse cx="137" cy="73" rx="50" ry="23" fill="#72b7ff" fill-opacity=".29" stroke="#72a8f7"/><ellipse cx="247" cy="70" rx="50" ry="23" fill="#a592f7" fill-opacity=".32" stroke="#a08ced"/><path d="M124 72v5m7-10v15m7-20v24m7-18v12m7-7v4 M234 70v5m7-10v15m7-20v24m7-18v12m7-7v4" stroke="white" stroke-linecap="round"/></g></svg></section>`;
+  return `<section class="hero"><div><h1>${esc(dashboard ? '项目总览' : title)}</h1><p>${esc(intro)}</p></div></section>`;
 }
-export const heading = (name, title, english = '') => `<h2><span class="accent">${icon(name)}</span>${esc(title)} <small>${esc(english)}</small></h2>`;
+export const heading = (name, title, english = '') => `<h2><span class="accent">${icon(name)}</span>${esc(title)}</h2>`;
 export const panel = (name,title,english,content) => `<section class="panel">${heading(name,title,english)}${content}</section>`;
 export const note = (message, error = false) => `<p class="notice${error ? ' error' : ''}">${esc(message)}</p>`;
 export const options = (items, selected) => items.map(item => {
@@ -49,14 +46,15 @@ export const options = (items, selected) => items.map(item => {
 }).join('');
 export const table = (rows, columns) => rows.length ? `<div class="table-wrap"><table><thead><tr>${columns.map(([,label])=>`<th>${esc(label)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${columns.map(([key,,format])=>`<td>${esc(format ? format(row[key]) : row[key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : note('暂无记录');
 const colors = ['#3768f7','#8858f4','#1f9d77','#d58123','#74839e'];
-export function chart(rows, {x='mic_count', y='si_sdr_db', group='algorithm', label='MIC 数量', unit='SI-SDR (dB)', numeric=false, breakBy=null, domain=null} = {}) {
+export function chart(rows, {x='mic_count', y='si_sdr_db', group='algorithm', label='MIC 数量', unit='SI-SDR (dB)', numeric=false, breakBy=null, domain=null, width=800} = {}) {
   const points = rows.filter(row => num(row[x]) !== '—' && num(row[y]) !== '—');
   if (!points.length) return note('此运行未记录该指标');
   const names = [...new Set(points.map(row=>row[group] || unit))];
   const xs = points.map(row=>Number(row[x])), ys = points.map(row=>Number(row[y]));
   const left = 52, right = 567, top = 23, bottom = 177;
-  const [xmin,xmax] = domain || [Math.min(...xs),Math.max(...xs)];
-  const smallest = Math.min(...ys), largest = Math.max(...ys);
+  const extent = values => values.reduce(([min,max],value)=>[Math.min(min,value),Math.max(max,value)],[Infinity,-Infinity]);
+  const [xmin,xmax] = domain || extent(xs);
+  const [smallest,largest] = extent(ys);
   const spread = largest-smallest;
   const tickSize = spread ? 10**Math.floor(Math.log10(spread)) : 1;
   const ymin = spread ? Math.floor(smallest/tickSize)*tickSize : smallest;
@@ -86,7 +84,13 @@ export function chart(rows, {x='mic_count', y='si_sdr_db', group='algorithm', la
         (point.split==='raw' && point.step>previous.step+1))spans.push([point]);
       else span.push(point);
     }
-    return `${spans.map(span=>`<polyline fill="none" stroke="${color}" stroke-width="2" points="${span.map(p=>`${xp(p[x])},${yp(p[y])}`).join(' ')}"/>`).join('')}${values.map(p=>`<circle cx="${xp(p[x])}" cy="${yp(p[y])}" r="3" fill="white" stroke="${color}" stroke-width="2"><title>${esc(name)} · ${esc(p[x])} · ${num(p[y])}</title></circle>`).join('')}`;
+    const diagnostic = name === '真实验证' || name === 'val';
+    const shown = spans.map(span=>diagnostic ? span : envelope(span,x,y,xmin,xmax,width));
+    return shown.map(span=>`<polyline fill="none" stroke="${color}" stroke-width="2"
+      ${diagnostic?'stroke-dasharray="5 3"':''}
+      points="${span.map(p=>`${xp(p[x]).toFixed(2)},${yp(p[y]).toFixed(2)}`).join(' ')}"/>${
+      (diagnostic || !numeric || span.length===1 ? span : []).map(p=>`<circle cx="${xp(p[x])}" cy="${yp(p[y])}" r="2.5" fill="var(--surface, white)" stroke="${color}" stroke-width="2"><title>${esc(name)} · ${esc(p[x])} · ${num(p[y])}</title></circle>`).join('')
+    }`).join('');
   }).join('')}</svg><div class="chart-legend">${names.map((name,i)=>`<span style="color:${colors[i%colors.length]}">● ${esc(name)}</span>`).join('')}</div>`;
 }
 

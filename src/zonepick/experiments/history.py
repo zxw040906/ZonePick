@@ -9,7 +9,8 @@ from collections import deque
 
 FIELDS = ("step", "split", "loss", "si_sdr_db", "si_sdri_db", "empty_power",
           "gain_FL", "gain_FR", "gain_RL", "gain_RR", "lr", "gradient_norm",
-          "step_seconds", "device_memory_peak_bytes")
+          "step_seconds", "device_memory_peak_bytes", "negative_si_sdr",
+          "reconstruction_l1", "weighted_l1", "empty_zone_loss")
 WINDOW_METRICS = ("loss", "si_sdr_db", "gradient_norm", "step_seconds")
 
 

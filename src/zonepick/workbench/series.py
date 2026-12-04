@@ -30,7 +30,7 @@ def training_series(jobs, *, history=True):
                           model_name=meta["model"]["name"], mic_count=meta["mic_counts"][0],
                           device=meta["environment"]["device"])
             job = dict(kind="train", run_id=run_id, date=meta["date"], status="archived",
-                       experiment_id=experiment_id, config=config, result=stats,
+                       experiment_id=experiment_id, config=config, result=stats, group_id=stats.get("group_id"),
                        series_id=stats.get("training_series_id"))
             review = local_child(directory, "stage_review.md")
             if review.is_file():
@@ -55,7 +55,7 @@ def training_series(jobs, *, history=True):
         parent = stages.get(parent_id)
         checkpoint_sha = statistics.get("resume_checkpoint_sha256") or job.get("resume_sha256")
         role = next((name for name in ("latest", "best") if resume and resume.endswith(f".{name}.pt")), None)
-        continuous = bool(parent and (not job.get("experiment_id") or not parent.get("experiment_id")
+        continuous = bool(parent and job.get("group_id") == parent.get("group_id") and (not job.get("experiment_id") or not parent.get("experiment_id")
                           or job["experiment_id"] == parent["experiment_id"]) and role and start == parent["end_step"] and checkpoint_sha and
                           checkpoint_sha == parent[role]["sha256"])
         series_id = parent["series_id"] if continuous else (job.get("series_id") or names.get(run_id, run_id))
@@ -82,7 +82,7 @@ def training_series(jobs, *, history=True):
         stage = dict(run_id=run_id, series_id=series_id, number=len(group["stages"])+1,
             start_step=start, end_step=end, steps_per_epoch=per_epoch, date=job["date"],
             epoch=statistics.get("epoch", end/per_epoch if per_epoch else None), status=job["status"],
-            experiment_id=job.get("experiment_id"), parent_run=parent_id, continuous=continuous,
+            experiment_id=job.get("experiment_id"), group_id=job.get("group_id"), parent_run=parent_id, continuous=continuous,
             parent_checkpoint=resume, parent_sha256=checkpoint_sha, config=config,
             precision=meta.get("environment", {}).get("precision"),
             validation_indices=resolved.get("validation_indices"),

@@ -1,3 +1,4 @@
+import { modelLabel } from './models.js';
 import { post, waitAction, $, api, esc, hero, note, num, options, panel, preferredDataset, table, uri } from './ui.js';
 
 const names = {FL:'主驾驶', FR:'副驾驶', RL:'后排左', RR:'后排右'};
@@ -163,12 +164,14 @@ export async function scene(view, query) {
   if (!available.length) { view.innerHTML += note('当前没有可读取的场景数据集。'); return; }
   const stored = JSON.parse(sessionStorage.getItem('zonepick.scene') || '{}');
   if (query.has("split") && !query.has("scene")) delete stored.scene;
-  const state = {dataset:preferredDataset(available).id,split:'test',mic:8,algorithm:'identity',checkpoint:'',...stored,...Object.fromEntries(query)};
+  const state = {dataset:preferredDataset(available).id,split:'val',mic:8,algorithm:'identity',checkpoint:'',...stored,...Object.fromEntries([...query].filter(([key])=>['dataset','split','scene','mic','algorithm','checkpoint'].includes(key)))};
   if (!available.some(v=>v.id===state.dataset)) state.dataset=available[0].id;
-  if (!splits.includes(state.split)) state.split='test';
+  if (!splits.includes(state.split)) state.split='val';
   if (!counts.includes(Number(state.mic))) state.mic=8;
   if (!algorithms.some(([id])=>state.algorithm===id)) state.algorithm='identity';
   state.scene ||= `${state.split}-000000`;
+  const library = await api('models');
+  const secondary = JSON.parse(sessionStorage.getItem('zonepick.scene.b') || '{}');
   let detail, token=0, perspective=false, showAll=false, channel, abKind='mixture', abZone='FL', comparison;
   view.innerHTML += `<div class="panel toolbar">
   <label>数据集 <select id="dataset">${options(available.map(v=>v.id),state.dataset)}</select></label>
@@ -201,14 +204,17 @@ export async function scene(view, query) {
     const selectedOutput=detail.estimate_available;
     const choose=isNeural(state.algorithm);
     el('#checkpoint-label').hidden=!choose;
-    el('#checkpoint').innerHTML=options([['','选择检查点'],...detail.checkpoints.filter(c=>c.exists).map(c=>[c.id,c.id])],state.checkpoint);
+    el('#checkpoint').innerHTML=options([['','选择检查点'],...detail.checkpoints.filter(c=>c.exists).map(c=>[c.id,modelLabel(c)])],state.checkpoint);
     const items=[
       ['语种',detail.language],['说话人数',detail.speakers.length],['SNR',detail.snr_db==null?'无加噪':`${num(detail.snr_db)} dB`],
       ['重叠率',detail.overlap==null?'—':`${num(detail.overlap*100,1)}%`],['RIR',detail.rir?`${detail.rir.backend} · α ${detail.rir.absorption}`:'—'],['噪声来源',detail.noise || '无'],['仿真域',detail.config.domain],['评价参考',detail.config.evaluation_protocol]
     ].map(([name,value])=>({name,value}));
     const list=rows.map(r=>`<article class="zone" style="--zone:var(--${r.id.toLowerCase()})"><div class="row between"><h3>${r.id} · ${names[r.id]}</h3><span class="badge ${r.active?'good':''}">${r.active?(r.activity ? `活动 ${num(r.activity.filter(Boolean).length/r.activity.length*100,0)}%` : '有信号'):(r.occupied?'在座静音':'空区')}</span></div>
       <div class="metrics"><small>SI-SDR <b>${num(r.si_sdr_db)}</b> dB</small><small>SI-SDRi <b>${num(r.si_sdri_db)}</b> dB</small></div>
-      <div><strong>目标参考 Reference</strong>${player(`reference-${r.id}`,url('reference',r.id))}</div>
+      ${r.amplitude?`<details><summary>幅度与极性</summary><small>有符号投影 ${num(r.amplitude.signed_gain)} · RMS 比 ${num(r.amplitude.rms_ratio)}
+      · 极性 ${r.amplitude.polarity_reversed==null?'不适用':r.amplitude.polarity_reversed?'反向':'未反向'}
+      · 原始输出峰值 ${num(r.amplitude.peak)} · 试听削波 ${num(100*r.amplitude.clip_fraction,3)}%</small></details>`:''}
+      <div><strong>区域参考</strong>${player(`reference-${r.id}`,url('reference',r.id))}</div>
       ${selectedOutput ? `<div><strong>算法输出 Estimate</strong>${player(`estimate-${r.id}`,url('estimate',r.id))}<a href="${esc(url('estimate',r.id))}" download="${esc(state.scene)}-${r.id}.wav">保存 WAV</a></div>` : '<p class="notice">Estimate 未运行</p>'}
     </article>`).join('');
     results.innerHTML = `<div class="grid scene-grid"><div class="stack">
@@ -222,7 +228,7 @@ export async function scene(view, query) {
       <p id="inference-message">${state.algorithm==='spatialnet_small'&&!detail.checkpoints.some(c=>c.exists)?'SpatialNet-small 尚无可用训练检查点。':''}</p><div class="grid zones">${list}</div>`)}
       ${panel('wave','同步试听','A/B Listening',`<div class="toolbar"><label>目标区域 <select id="ab-zone">${options(Object.keys(names),abZone)}</select></label>
       <label>信号 <select id="ab-kind">${options([['mixture','Mixture'],['reference','Reference'],...(selectedOutput?[['estimate','Estimate']]:[])],abKind)}</select></label>
-      <label>对照算法 <select id="ab-algorithm">${options(algorithms,comparison?.algorithm || 'das')}</select></label><button id="ab-compare">加载对照输出</button></div>
+      <label>对照算法 <select id="ab-algorithm">${options(algorithms,secondary.algorithm || 'das')}</select></label><label id="ab-checkpoint-label">对照检查点 <select id="ab-checkpoint"></select></label><button id="ab-compare">加载对照输出</button></div>
       <div>${player('ab-player',url(abKind==='estimate'&&!selectedOutput?'mixture':abKind,abKind==='mixture'||!selectedOutput&&abKind==='estimate'?channel:abZone),false)}</div><p id="comparison-message"></p>
       <details id="spectral"><summary>查看当前信号频谱</summary><canvas class="spectrum" width="360" height="96" aria-label="频谱 0 至 8 千赫"></canvas><small>纵轴 8 kHz（上）→ 0 kHz（下） · 横轴 0 → ${num(detail.config.samples/detail.config.sample_rate,1)} s · 蓝 → 黄 −85 至 −20 dBFS</small></details>`)}
       </div></div>`;
@@ -273,35 +279,58 @@ export async function scene(view, query) {
     }
     const changeAB=()=>{
       abKind=el('#ab-kind').value;abZone=el('#ab-zone').value;
-      replaceAudio(el('#ab-player'),url(abKind,abKind==='mixture'?channel:abZone));
+      replaceAudio(el('#ab-player'),url(abKind,abKind==='mixture'?channel:abZone,abKind==='estimate'&&comparison?comparison:{}));
       showSpectrum();
     };
     el('#ab-zone').onchange=changeAB;
     el('#ab-kind').onchange=changeAB;
     el('#spectral').ontoggle=showSpectrum;
-    el('#ab-compare').onclick=async event=>{
-      const button=event.target, message=el('#comparison-message');
-      const algorithm=el('#ab-algorithm').value;
-      const compare={...state,algorithm,checkpoint:algorithm===state.algorithm?state.checkpoint:''};
+    const abAlgorithm=el('#ab-algorithm'), abCheckpoint=el('#ab-checkpoint');
+    const button=el('#ab-compare'), message=el('#comparison-message');
+    function syncSecondary() {
+      el('#ab-checkpoint-label').hidden=!isNeural(abAlgorithm.value);
+      const rows=library.filter(c=>c.exists&&c.model===abAlgorithm.value&&c.dataset===state.dataset&&c.mic_count===Number(state.mic));
+      abCheckpoint.innerHTML=options([['','选择检查点'],...rows.map(c=>[c.id,modelLabel(c)])],secondary.checkpoint);
+      button.disabled=isNeural(abAlgorithm.value)&&!abCheckpoint.value;
+    }
+    abAlgorithm.onchange=()=>{
+      secondary.algorithm=abAlgorithm.value;secondary.checkpoint='';
+      sessionStorage.setItem('zonepick.scene.b',JSON.stringify(secondary));
+      syncSecondary();
+    };
+    abCheckpoint.onchange=()=>{
+      secondary.algorithm=abAlgorithm.value;secondary.checkpoint=abCheckpoint.value;
+      sessionStorage.setItem('zonepick.scene.b',JSON.stringify(secondary));
+      button.disabled=!abCheckpoint.value;
+    };
+    syncSecondary();
+    button.onclick=async()=>{
+      const algorithm=abAlgorithm.value, checkpoint=abCheckpoint.value;
+      if(isNeural(algorithm)&&!checkpoint)return;
+      const target=library.find(row=>row.id===checkpoint);
+      const compare={...state,algorithm,checkpoint};
+      const request=target?{...compare,sha256:target.sha256}:compare;
+      const current=token;
       button.disabled=true;
+      abAlgorithm.disabled=abCheckpoint.disabled=true;
+      message.textContent='正在生成对照输出…';
       try {
-        let result=await api('scene',compare);
-        if (isNeural(algorithm)&&!compare.checkpoint) {
-          const checkpoint=result.checkpoints.filter(c=>c.exists).at(-1);
-          if(!checkpoint) throw Error('当前数据集与布局没有可用训练检查点');
-          compare.checkpoint=checkpoint.id;
-        }
-        if(!result.estimate_available) result=await api('scene',null,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(compare)});
-        comparison=compare;
+        const result=await waitAction((await post('scene',{...request,background:true})).task,()=>current!==token||!view.isConnected);
+        if(!result||current!==token||!view.isConnected)return;
+        comparison=compare;abKind='estimate';
+        const kind=el('#ab-kind');
+        if(!Array.from(kind.options).some(item=>item.value==='estimate'))kind.add(new Option('模型输出','estimate'));
+        kind.value='estimate';
         replaceAudio(el('#ab-player'),url('estimate',abZone,compare));
         message.textContent=`对照播放 · ${algorithm} · ${abZone}`;
         showSpectrum();
       } catch(error) { message.textContent=error.message; }
-      finally { button.disabled=false; }
+      finally { button.disabled=false;abAlgorithm.disabled=abCheckpoint.disabled=false; }
     };
   }
   async function load(render=false) {
     const current=++token;
+    if(!render)comparison=undefined;
     sessionStorage.setItem('zonepick.scene',JSON.stringify(state));
     history.replaceState({},'',uri('/scene',state));
     el('#mic-buttons').innerHTML=counts.map(count=>`<button aria-pressed="${count===Number(state.mic)}" data-mic="${count}">${count} 通道</button>`).join('');
@@ -311,14 +340,14 @@ export async function scene(view, query) {
     else results.innerHTML=note('正在读取场景…');
     try {
       const next=render
-        ? await waitAction((await post('scene',{...state,background:true})).task,()=>current!==token)
+        ? await waitAction((await post('scene',{...state,sha256:detail?.checkpoints.find(c=>c.id===state.checkpoint)?.sha256,background:true})).task,()=>current!==token||!view.isConnected)
         : await api('scene',state);
-      if(current!==token)return;
+      if(current!==token||!view.isConnected)return;
       detail=next;
       if (!detail.estimate_available && abKind==='estimate') abKind='mixture';
       display();
     } catch(error) {
-      if(current!==token)return;
+      if(current!==token||!view.isConnected)return;
       if(render&&message){message.textContent=error.message;el('#run-inference').disabled=false;}
       else {results.innerHTML=note(error.message,true)+'<button id="scene-retry">重试</button>';el('#scene-retry').onclick=()=>load();}
     }

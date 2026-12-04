@@ -143,3 +143,29 @@ def perceptual_scores(metrics, target, estimate, rate, *, on_metric=None):
                 value, status = None, "failed"
         result.update({name: value, f"{name}_status": status})
     return result
+
+
+AMPLITUDE_PROTOCOL = "zone-amplitude-v1"
+
+
+def amplitude_diagnostics(estimate, target, *, active=True, playback_gain=0.25, epsilon=1e-10):
+    """逐区幅度诊断。投影与比值去直流，浮点峰值及空区功率保留直流。"""
+    output, reference = _vectors(estimate, target)
+    prediction = output - output.mean()
+    centered = reference - reference.mean()
+    target_power = float(np.mean(centered**2))
+    valid = bool(active and target_power > epsilon)
+    result = dict(valid_target=valid, peak=float(np.max(np.abs(output))),
+                  clip_fraction=float(np.mean(np.abs(output * playback_gain) > 1)),
+                  empty_power=float(np.mean(output**2)) if not active else None,
+                  signed_gain=None, rms_ratio=None, gain_error_db=None,
+                  polarity_reversed=None, snr_db=None, sd_sdr_db=None)
+    if valid:
+        gain = float(np.mean(prediction * centered) / target_power)
+        rms_ratio = float(np.sqrt(np.mean(prediction**2) / target_power))
+        noise = float(np.mean((prediction - centered)**2))
+        result.update(signed_gain=gain, rms_ratio=rms_ratio, polarity_reversed=gain < 0,
+                      gain_error_db=20 * np.log10(max(rms_ratio, np.sqrt(epsilon))),
+                      snr_db=10 * np.log10((target_power + epsilon) / (noise + epsilon)),
+                      sd_sdr_db=10 * np.log10((gain**2 * target_power + epsilon) / (noise + epsilon)))
+    return result

@@ -37,6 +37,9 @@ class TrainingConfig:
     validate_initial: bool = False
     time_budget: float | None = None
     resume: str | None = None
+    warm_start: str | None = None
+    source_sha256: str | None = None
+    l1_weight: float = 0.1
     keep_recent: int = 0
     keep_every: int | None = None
 
@@ -76,8 +79,20 @@ class TrainingConfig:
             raise ValueError("无效开关")
         if self.amp and not self.device.startswith("cuda"):
             raise ValueError("AMP 需要 CUDA")
-        if self.resume is not None and (not isinstance(self.resume, str) or not self.resume):
-            raise ValueError("无效检查点")
+        if not isinstance(self.l1_weight, (int, float)) or isinstance(self.l1_weight, bool) or not math.isfinite(self.l1_weight) or self.l1_weight < 0:
+            raise ValueError("L1 权重须为有限非负数")
+        for source in (self.resume, self.warm_start):
+            if source is not None and (not isinstance(source, str) or not source):
+                raise ValueError("无效检查点")
+        if self.resume and self.warm_start:
+            raise ValueError("预训练初始化与断点续训只能选择一种")
+        if self.warm_start and not self.source_sha256:
+            raise ValueError("请选择含 SHA-256 的预训练检查点")
+        if self.source_sha256 is not None and (
+            not (self.resume or self.warm_start) or not isinstance(self.source_sha256, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", self.source_sha256)
+        ):
+            raise ValueError("无效检查点摘要")
 
     def kwargs(self):
         values = asdict(self)
@@ -104,9 +119,11 @@ def add_train_arguments(parser):
                  "validation_interval", "validation_samples", "keep_recent", "keep_every"):
         parser.add_argument("--" + name.replace("_", "-"), type=int, default=getattr(defaults, name),
                             help="本次新增优化步数" if name == "steps" else None)
-    for name in ("lr", "lr_decay", "crop_seconds", "time_budget"):
+    for name in ("lr", "lr_decay", "crop_seconds", "time_budget", "l1_weight"):
         parser.add_argument("--" + name.replace("_", "-"), type=float, default=getattr(defaults, name))
     parser.add_argument("--device", default=defaults.device)
     parser.add_argument("--resume")
+    parser.add_argument("--warm-start")
+    parser.add_argument("--source-sha256")
     parser.add_argument("--amp", action="store_true")
     parser.add_argument("--validate-initial", action="store_true")

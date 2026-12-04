@@ -42,7 +42,7 @@ def available_snapshots(jobs, experiment):
     return snapshots
 
 
-def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, force=False):
+def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None):
     if role not in ("best", "latest") or split not in ("val", "test"):
         raise ValueError("请选择可用的权重与验证或测试划分")
     if (type(start) is not int or start < 0 or type(limit) is not int or not 1 <= limit <= 1000
@@ -54,11 +54,11 @@ def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, forc
     if not snapshot or not snapshot["exists"]:
         raise ValueError("此阶段的检查点不可用")
     path = jobs.checkpoint(snapshot["checkpoint"])
-    if file_sha(path) != snapshot["sha256"]:
+    if expected_sha256 is not None and expected_sha256 != snapshot["sha256"]:
         raise ValueError("检查点内容与阶段摘要不一致")
     from zonepick.training.train import load_model
 
-    _, state = load_model(path)
+    _, state = load_model(path, expected_sha256=snapshot["sha256"])
     dataset, info = jobs.dataset(snapshot["dataset"])
     config = info["config"]
     if any(state["compatibility"].get(key) != config[key] for key in ("dataset_version", "split_hash")):

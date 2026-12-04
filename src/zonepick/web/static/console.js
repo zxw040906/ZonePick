@@ -1,15 +1,16 @@
+import { modelLabel } from './models.js';
 import { waitAction,$, api, chart, esc, note, num, options, panel, table, units, uri} from './ui.js';
 
 const post = (route, data) => api(route, null, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
 const numeric = [
   ['batch_size','Batch Size'], ['steps','新增步数上限'], ['epochs','可选 Epoch 上限'],
-  ['lr','学习率','any'], ['lr_decay','学习率衰减系数','any'], ['crop_seconds','片段秒数','any'],
+  ['l1_weight','SpatialNet L1 权重','any'], ['lr','学习率','any'], ['lr_decay','学习率衰减系数','any'], ['crop_seconds','片段秒数','any'],
   ['workers','读取进程'], ['seed','随机种子'], ['validation_interval','验证间隔（步）'],
   ['validation_samples','固定验证场景数'], ['time_budget','训练时间预算（秒）','any'],
   ['keep_recent','保留最近 N 个检查点'], ['keep_every','每隔 N 步长期保留']
 ];
 const booleans = [['amp','AMP（SpatialNet 优先 BF16）'], ['validate_initial','训练前验证']];
-const defaults = {batch_size:2, steps:12, lr:0.001, workers:0, seed:42, keep_recent:0, device:'cpu'};
+const defaults = {batch_size:2, steps:12, lr:0.001, workers:0, seed:42, l1_weight:0.1, keep_recent:0, device:'cpu'};
 const labels = {running:'运行中', pending:'待归档', publication_failed:'训练完成，发布失败', archived:'已归档', discarded:'已丢弃', failed:'失败', historical:'历史'};
 const attachments = {best:'最佳权重',latest:'最新检查点',figures:'科研图表',audio:'代表性四区试听',log:'完整日志',full_metrics:'完整逐场景评测'};
 
@@ -30,7 +31,7 @@ function progress(job) {
                [['metric','指标'],['value','实测 / 进度']]);
 }
 
-export async function trainingConsole(container, onSaved, owner = "", selectedRun = "") {
+export async function trainingConsole(container, onSaved, owner = "", selectedRun = "", query = new URLSearchParams()) {
   const [settings,catalog] = await Promise.all([api("training-settings"),api("research")]);
   if (!settings.datasets.length) {
     container.innerHTML = note('缺少可用的训练和验证分片。');
@@ -47,7 +48,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
         <label>数据集 <select name="dataset">${options(settings.datasets.map(x=>[x.id,x.id]))}</select></label>
         <label>阵列 <select name="mic_count"></select></label>
         <label>所属实验 <select name="experiment_id">${options([['','快速训练'],...catalog.experiments.filter(e=>e.status!=='invalidated').map(e=>[e.experiment_id,`${e.number} · ${e.title}`])],owner)}</select></label><label>设备 <select name="device">${settings.gpus.map(g=>`<option value="cuda:${g.index}" ${g.authorized?'':'disabled'} title="${esc(g.authorized?g.name:'未授权')}">GPU ${g.index}</option>`).join('')}${options([['cpu','CPU']],'cpu')}</select></label>
-        <label>初始化 <select name="resume">${options([['','新训练'], ...settings.resumes.map(x=>[x.id,x.id])])}</select></label>
+        <label>断点续训 <select name="resume">${options([['','新训练'], ...settings.resumes.map(x=>[x.id,x.id])])}</select></label>
         ${numeric.map(([key,label,step])=>`<label>${label} <input type="number" name="${key}" step="${step||1}"></label>`).join('')}
       </div>
       <div class="row">${booleans.map(([key,label])=>`<label><input type="checkbox" name="${key}"> ${label}</label>`).join('')}</div>
@@ -60,9 +61,21 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       <button id="job-refresh">刷新</button></div><div id="job-detail"></div><div id="job-result"></div><p id="job-message" role="status"></p>
       <details id="job-logs"><summary>终端日志</summary><pre id="job-log"></pre></details>`)+
       '<dialog id="save-dialog" aria-label="保存正式实验"></dialog>';
+  const [library, groups] = await Promise.all([api('models'),owner?api('research-groups',{id:owner}):[]]);
+  const modelOptions = library.filter(row=>row.exists);
+  const groupId = query.get('group') || '';
+  const group = groups.find(item=>item.id===groupId);
   const el = selector => $(selector, container);
   const form = el('#train-config');
   const field = name => form.elements.namedItem(name);
+  const sourceField = document.createElement('label');
+  sourceField.innerHTML = `预训练初始化 <select name="warm_start">${options([['','随机初始化或断点续训'],...modelOptions.map(row=>[row.id,modelLabel(row)])])}</select>`;
+  field('resume').closest('label').after(sourceField);
+  if(group) {
+    const banner = document.createElement('p');
+    banner.textContent = `实验组 · ${group.name}`;
+    form.prepend(banner);
+  }
   let runs = [], selected = selectedRun, timer, disposed = false, ready = false, planSerial = 0;
   const message = (selector, value) => {el(selector).textContent=value;};
   const syncMic = number => {
@@ -75,6 +88,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     const device=field('device');
     device.value=Array.from(device.options).some(option=>option.value===value.device&&!option.disabled)?value.device:'cpu';
     field('resume').value=value.resume || '';
+    field('warm_start').value=value.resume?'':value.warm_start||'';
     syncMic(value.mic_count || 8);
     numeric.forEach(([name])=>{field(name).value=value[name]??'';});
     booleans.forEach(([name])=>{field(name).checked=Boolean(value[name]);});
@@ -83,6 +97,14 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   function payload() {
     const result={};
     for(const name of ['model_name','dataset','device','resume']) if(field(name).value) result[name]=field(name).value;
+    const warm=field('warm_start').value;
+    if(warm) {
+      result.warm_start=warm;
+      result.source_sha256=modelOptions.find(row=>row.id===warm).sha256;
+    } else if(result.resume) {
+      const resume=modelOptions.find(row=>row.id===result.resume);
+      if(resume)result.source_sha256=resume.sha256;
+    }
     result.mic_count=Number(field('mic_count').value);
     numeric.forEach(([name])=>{if(field(name).value!=='')result[name]=Number(field(name).value);});
     booleans.forEach(([name])=>{result[name]=field(name).checked;});
@@ -94,10 +116,13 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     el('#start-train').disabled=true;
     el('#copy-train').disabled=true;
     try {
-      const p=await post('training-plan',payload());
+      const p=await post('training-plan',{...payload(),experiment_id:field('experiment_id').value,
+        ...(groupId?{group_id:groupId}:{})});
       if(disposed || serial!==planSerial)return;
       message('#train-plan',`${p.train_scenes} 个训练场景 · 数据 ${units(p.dataset_bytes)} · 每 Epoch ${p.steps_per_epoch} 步 · 最多新增 ${p.planned_steps} 步、${p.samples} 样本 · 时间预算 ${p.budget_seconds??'未设'} 秒`);
       message('#train-command',p.command);
+      if(p.group_name)el('#train-plan').append(` · 实验组 ${p.group_name}`);
+      if(p.pretrained_source)el('#train-plan').append(` · 预训练来源 ${p.pretrained_source.step} 步 · SHA-256 ${p.pretrained_source.sha256.slice(0,12)}…`);
       ready=true;
       el('#start-train').disabled=false;
       el('#copy-train').disabled=false;
@@ -109,6 +134,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   form.onchange=event=>{
     if(event.target===field('model_name'))syncMic(Number(field('mic_count').value));
     if(event.target===field('device')&&field('device').value==='cpu')field('amp').checked=false;
+    if(event.target===field('warm_start')&&field('warm_start').value)field('resume').value='';
     if(event.target===field('resume')&&field('resume').value) {
       const match=settings.resumes.find(x=>x.id===field('resume').value);
       if(match)apply({...match.config,resume:match.id});
@@ -134,7 +160,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     if(!ready||submitting)return;
     submitting=true;el('#start-train').disabled=true;
     try {
-      const job=await post('training-start',{...payload(),experiment_id:field('experiment_id').value});
+      const job=await post('training-start',{...payload(),experiment_id:field('experiment_id').value,...(groupId?{group_id:groupId}:{})});
       selected=job.run_id;
       message('#train-message',`已启动 ${selected}`);
       await refresh();
@@ -278,7 +304,9 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   el('#job-refresh').onclick=safeRefresh;
   el('#job-logs').ontoggle=safeRefresh;
   const experiment=catalog.experiments.find(e=>e.experiment_id===owner);
-  apply({...settings.presets.Pilot,...(experiment?.plan||{}),
+  const initial = modelOptions.find(row=>row.id===query.get('pretrained'));
+  apply({...settings.presets.Pilot,...(experiment?.plan||{}),...(group?.config||{}),
+    ...(initial?{warm_start:initial.id,model_name:initial.model,dataset:initial.dataset,mic_count:initial.mic_count}:{}),
     ...(settings.gpus.some(g=>g.authorized)?{}:{device:'cpu',amp:false})});
   await Promise.all([plan(),safeRefresh()]);
   timer=setInterval(safeRefresh,2500);

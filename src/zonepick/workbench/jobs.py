@@ -183,6 +183,31 @@ class Jobs:
             raise ValueError("检查点不可用")
         return path
 
+    def preview(self, payload):
+        fields = dict(payload)
+        experiment = fields.pop("experiment_id", None)
+        group_id = fields.pop("group_id", None)
+        plan = self.resolve(fields)
+        if experiment:
+            owner = self.research().get(experiment)
+            if owner is None or owner["status"] == "invalidated":
+                raise ValueError("所属科研实验不可用")
+            plan["experiment_id"] = experiment
+        if group_id:
+            from zonepick.workbench.groups import Groups
+
+            groups = Groups(self)
+            row = groups.validate_start(groups.records(), group_id, experiment, plan["config"])
+            plan["group_id"] = group_id
+            plan["group_name"] = row["name"]
+        if experiment or group_id:
+            command = plan["config"] | ({"experiment_id": experiment} if experiment else {})
+            if group_id:
+                command["group_id"] = group_id
+            plan["command"] = ("PYTHONPATH=src python -m zonepick train-config /dev/stdin <<'ZONEPICK_CONFIG'\n"
+                               + json.dumps(command, ensure_ascii=False, indent=2) + "\nZONEPICK_CONFIG")
+        return plan
+
     def resolve(self, payload, *, check_resume=True):
         config = TrainingConfig.parse(payload)
         directory, info = self.dataset(config.dataset)
@@ -195,11 +220,24 @@ class Jobs:
         resume_path, resumed = None, 0
         per_epoch = math.ceil(cfg["counts"]["train"] / config.batch_size)
         consumed = 0
-        if config.resume:
-            resume_path = self.checkpoint(config.resume)
+        source_id = config.resume or config.warm_start
+        source_sha = None
+        if source_id:
+            source_path = self.checkpoint(source_id)
+            source_sha = config.source_sha256
             if check_resume:
-                from zonepick.training.train import load_model
-                _, state = load_model(resume_path)
+                from zonepick.training.train import read_checkpoint
+
+                source_sha = source_sha or hashlib.sha256(source_path.read_bytes()).hexdigest()
+                state = read_checkpoint(source_path, source_sha)
+                spec = state["model_config"]
+                if (spec.get("name", "neural_baseline_v0") != config.model_name
+                        or spec["mic_count"] != config.mic_count
+                        or (config.model_name == "neural_baseline_v0" and spec.get("width") != 16)):
+                    raise ValueError("检查点与模型结构不兼容")
+        if config.resume:
+            resume_path = source_path
+            if check_resume:
                 old = state["compatibility"]
                 spec = state["model_config"]
                 crop = (config.crop_seconds if config.crop_seconds is not None else
@@ -211,7 +249,10 @@ class Jobs:
                 if (spec.get("name", "neural_baseline_v0") != config.model_name
                         or spec["mic_count"] != config.mic_count
                         or any(old.get(key) != value for key, value in compatibility.items())
-                        or old.get("crop_samples") != compatibility.get("crop_samples")):
+                        or old.get("crop_samples") != compatibility.get("crop_samples")
+                        or (config.model_name == "spatialnet_small" and (
+                            old.get("loss") != "zone_si_sdr" or old.get("l1_weight", 0.1) != config.l1_weight
+                        ))):
                     raise ValueError("续训须保持数据划分、模型、阵列和关键训练参数一致")
                 gamma = config.lr_decay or (0.99 if config.model_name == "spatialnet_small" else 0.995)
                 if not math.isclose(state["scheduler"]["gamma"], gamma):
@@ -224,7 +265,10 @@ class Jobs:
             return epochs * scene_count + min(scene_count, remainder * config.batch_size)
         previous_updates = consumed // config.batch_size
         samples = samples_after(previous_updates + steps) - samples_after(previous_updates)
-        cli_config = asdict(config) | dict(dataset=str(directory), resume=str(resume_path) if resume_path else None)
+        cli_config = asdict(config) | dict(
+            dataset=str(directory), resume=str(resume_path) if resume_path else None,
+            warm_start=str(source_path) if config.warm_start else None, source_sha256=source_sha,
+        )
         env = ["CUDA_DEVICE_ORDER=PCI_BUS_ID", f"CUDA_VISIBLE_DEVICES={gpu['uuid'] if gpu else ''}", "PYTHONPATH=src"]
         resolved = dict(cli_config, device="cuda:0") if gpu else cli_config
         # 管理式等效命令接受同一 JSON，仍执行设备核对和任务互斥。
@@ -235,8 +279,9 @@ class Jobs:
                     samples=samples, train_scenes=scene_count, dataset_bytes=info.get("quality", {}).get("bytes"),
                     steps_per_epoch=per_epoch, planned_steps=steps, initial_step=resumed,
                     budget_seconds=config.time_budget, timezone=TIMEZONE,
-                    resume_sha256=hashlib.sha256(resume_path.read_bytes()).hexdigest()
-                    if resume_path and check_resume else None)
+                    resume_sha256=source_sha if config.resume and check_resume else None,
+                    pretrained_source=dict(id=source_id, sha256=source_sha, step=state["step"])
+                    if config.warm_start and check_resume else None)
 
     def _historical_resumes(self, existing):
         from zonepick.experiments import read_archive
@@ -393,7 +438,7 @@ class Jobs:
         if not isinstance(name, str) or not name.strip() or len(name) > 48 or name in BUILTINS:
             raise ValueError("请输入独立的预设名称")
         config = self.resolve(payload, check_resume=False)["config"]
-        config["resume"] = None
+        config.update(resume=None, warm_start=None, source_sha256=None)
         path = self.root / ".training-presets.json"
         with lock(self.root / ".jobs.lock"):
             saved = read(path) if path.is_file() else {}
@@ -410,6 +455,7 @@ class Jobs:
         with lock(self.root / ".jobs.lock"):
             fields = dict(payload)
             identifier = fields.pop("experiment_id", None)
+            group_id = fields.pop("group_id", None)
             plan = self.resolve(fields)
             if identifier:
                 owner = self.research().get(identifier)
@@ -420,13 +466,25 @@ class Jobs:
             if any(job["kind"] == "train" and job["status"] == "running" and job["config"] == config
                    for job in self.list()):
                 raise ValueError("此配置已有运行中的训练")
+            if group_id:
+                from zonepick.workbench.groups import Groups
+
+                groups = Groups(self)
+                records = groups.records()
+                row = groups.validate_start(records, group_id, identifier, config)
+                plan["group_id"] = group_id
             gpu = plan["physical_gpu"]
             if gpu:
                 with gpu_training(self.project, config["device"]) as (current, fds):
                     if (current["uuid"], current["bus"]) != (gpu["uuid"], gpu["bus"]):
                         raise ValueError("物理设备映射在启动前变化")
-                    return self._spawn("train", plan, fds)
-            return self._spawn("train", plan)
+                    job = self._spawn("train", plan, fds)
+            else:
+                job = self._spawn("train", plan)
+            if group_id:
+                row["locked"] = True
+                groups.save(records)
+            return job
 
     def evaluate(self, run_id, limit, perceptual=False):
         if type(limit) is not int or not 1 <= limit <= 1000 or type(perceptual) is not bool:
@@ -460,14 +518,14 @@ class Jobs:
                 config=dict(dataset=dataset, model_name="identity", mic_count=mic),
                 resolved=dict(dataset=str(directory), limit=limit)))
 
-    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False):
+    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None):
         from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
         from zonepick.workbench.evaluations import build_plan
 
         owner = self.research().get(experiment, include_deleted=True)
         if owner and (owner.get("deleted_at") or owner["status"] == "invalidated"):
             raise ValueError("所属实验处于回收站或已失效")
-        plan = build_plan(self, experiment, stage, role, split, start, limit, metrics, force)
+        plan = build_plan(self, experiment, stage, role, split, start, limit, metrics, force, expected_sha256)
         identity = plan["identity"]
         identifier = evaluation_id(identity)
         with lock(self.root / ".jobs.lock"):
@@ -567,7 +625,8 @@ def worker(directory, nonce):
             config = TrainingConfig.parse(resolved)
             if config.device == "cuda:0" and not poll_stop():
                 devices.verify_mapping(job["physical_gpu"])
-            result = train(config.dataset, **config.kwargs(), managed_run=directory, poll_stop=poll_stop)
+            result = train(config.dataset, **config.kwargs(), managed_run=directory, poll_stop=poll_stop,
+                           group_id=job.get("group_id"))
         elif job.get("evaluation"):
             from zonepick.workbench.evaluations import perform
             from zonepick.workbench.evaluation_progress import EvaluationProgress

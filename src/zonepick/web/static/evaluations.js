@@ -1,4 +1,4 @@
-import { $, api, esc, note, num, options, panel, table } from './ui.js';
+import { $, api, esc, note, num, options, panel, post, table } from './ui.js';
 
 const optional = [['stoi','STOI'],['pesq_wb','PESQ-WB']];
 const states = {missing:'未评测', not_applicable:'不适用', failed:'计算失败'};
@@ -75,7 +75,8 @@ export function evaluationPanel(container, experiment, initialStage) {
     <div class="row">${optional.map(([key,label])=>`<label><input name="metric" type="checkbox" value="${key}" checked> ${label}</label>`).join('')}</div>
     <button type="submit" data-eval-run>评测 / 补充缺失指标</button>
     <button type="submit" data-eval-repeat>重新评测</button>
-    </form><p data-eval-message role="status"></p><div data-eval-progress></div><div data-eval-result></div>`);
+    </form><details><summary>同条件批量评测</summary><label>模型检查点 <select multiple size="4" data-batch-models></select></label>
+    <button data-batch-start>提交对照评测</button></details><p data-eval-message role="status"></p><div data-eval-progress></div><div data-eval-result></div>`);
   const form=el('[data-eval-form]'), message=el('[data-eval-message]'), result=el('[data-eval-result]');
   const field=name=>form.elements.namedItem(name);
   const chooser=field('snapshot');
@@ -184,6 +185,9 @@ export function evaluationPanel(container, experiment, initialStage) {
     const prior=(matching && keyOf(matching)) || chooser.value || (preferred && keyOf(preferred));
     chooser.innerHTML=options(picks.map(item=>[keyOf(item),
       `${item.step} 步 · ${item.role==='best'?'最佳':'最新'}${item.exists?'':'（归档）'}`]),prior);
+    const multi=el('[data-batch-models]');
+    const chosen=new Set(Array.from(multi.selectedOptions,option=>option.value));
+    multi.innerHTML=picks.filter(row=>row.exists).map(item=>`<option value="${esc(keyOf(item))}" ${chosen.has(keyOf(item))?'selected':''}>${item.step} 步 · ${esc(item.role)} · ${esc(item.sha256.slice(0,12))}</option>`).join('');
     if (snapshot()) {
       const record=finished ? data.records.find(item=>item.evaluation_id===finished.evaluation_id) :
         !initialized && owned(snapshot()).find(row=>row.identity.split==='val');
@@ -225,6 +229,20 @@ export function evaluationPanel(container, experiment, initialStage) {
       message.textContent='暂时无法读取进度，正在重连。';
     } finally {schedule();}
   }
+  el('[data-batch-start]').onclick=async event=>{
+    const button=event.currentTarget;
+    const selected=new Set(Array.from(el('[data-batch-models]').selectedOptions,option=>option.value));
+    const models=data?.snapshots.filter(item=>selected.has(keyOf(item))).map(({stage,role,sha256})=>({stage,role,sha256}))||[];
+    if(models.length<2||models.length>8){message.textContent='请选择 2 到 8 个检查点';return;}
+    if(!form.reportValidity())return;
+    button.disabled=true;
+    try {
+      await post('research-evaluate-batch',{id:experiment,models,split:field('split').value,
+        start:Number(field('start').value),limit:Number(field('limit').value),metrics:new FormData(form).getAll('metric'),force:false});
+      message.textContent='对照评测已提交，可在任务中心查看。';
+    }catch(error){message.textContent=error.message;}
+    finally{button.disabled=false;}
+  };
   form.oninput=event=>{
     if(event.target.name==='start'||event.target.name==='limit')render();
   };
@@ -238,7 +256,7 @@ export function evaluationPanel(container, experiment, initialStage) {
     requesting=true; render();
     try {
       const response=await api('experiment-evaluate',null,{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({id:experiment,stage:current.stage,role:current.role,split:field('split').value,
+        body:JSON.stringify({id:experiment,stage:current.stage,role:current.role,sha256:current.sha256,split:field('split').value,
           start:Number(field('start').value),limit:Number(field('limit').value),metrics:new FormData(form).getAll('metric'),
           force:event.submitter?.matches('[data-eval-repeat]')||false})});
       submitted=response;

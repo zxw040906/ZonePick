@@ -313,3 +313,50 @@ def test_completed_training_publication_retry(tmp_path, monkeypatch):
     group, = training_series(manager)
     assert len([row for row in group["history"] if row["split"] == "val" and row["step"] == 2]) == 1
     assert publication.publish(manager.directory(run_id)).is_dir()
+
+
+def test_group_warm_start_uses_pinned_source_and_new_optimizer(tmp_path):
+    import torch
+
+    from zonepick.evaluation.incremental import file_sha
+    from zonepick.training.train import read_checkpoint
+    from zonepick.workbench.groups import Groups
+
+    wb = fixture_workbench(tmp_path)
+    manager = wb.jobs
+    owner = manager.research().mutate(dict(action="create", fields={"title": "预训练回归"}))["id"]
+    payload = dict(dataset="pilot_v2", steps=1, batch_size=1, validation_samples=1)
+    baseline = manager.start(payload)["run_id"]
+    wait_for(lambda: manager.get(baseline)["status"] in {"pending", "failed"})
+    initial = manager.get(baseline)
+    assert initial["status"] == "pending", manager.log(baseline)["text"]
+    source = initial["result"]["latest_checkpoint_id"]
+    path = manager.checkpoint(source)
+    digest = file_sha(path)
+    config = payload | dict(warm_start=source, source_sha256=digest)
+    groups = Groups(manager)
+    group = groups.mutate(dict(action="create", experiment_id=owner, name="实验组 A", config=config))
+    group = groups.mutate(dict(action="edit", experiment_id=owner, id=group["id"], name="更新显示名称"))
+    clone = groups.mutate(dict(action="copy", experiment_id=owner, id=group["id"], name="实验组 B"))
+    assert clone["id"] != group["id"] and clone["config"] == group["config"]
+    assert manager.resolve(config)["pretrained_source"] == dict(id=source, sha256=digest, step=1)
+    with pytest.raises(ValueError, match="SHA-256"):
+        manager.resolve(config | dict(source_sha256="0" * 64))
+    run = manager.start(config | dict(experiment_id=owner, group_id=group["id"]))["run_id"]
+    wait_for(lambda: manager.get(run)["status"] in {"archived", "publication_failed", "failed"})
+    child = manager.get(run)
+    assert child["status"] == "archived", manager.log(run)["text"]
+    assert child["result"]["start_step"] == 0 and child["result"]["group_id"] == group["id"]
+    assert child["result"]["pretrained_source"]["sha256"] == digest
+    archived, = read_archive(wb.archive, owner)["runs"]
+    assert archived["statistics.json"]["group_id"] == group["id"]
+    assert archived["statistics.json"]["pretrained_source"]["sha256"] == digest
+    state = read_checkpoint(manager.checkpoint(child["result"]["latest_checkpoint_id"]))
+    assert state["step"] == 1
+    assert all(int(value["step"].item()) == 1 for value in state["optimizer"]["state"].values())
+    assert torch.isfinite(next(iter(state["model"].values()))).all()
+    assert file_sha(path) == digest and group["id"] in wb.results.reference_details()[source]
+    assert len(training_series(manager)) == 2
+    with pytest.raises(ValueError, match="锁定"):
+        groups.mutate(dict(action="edit", experiment_id=owner, id=group["id"], name=group["name"],
+                           config=config | dict(seed=5)))

@@ -30,17 +30,29 @@ from zonepick.training.model import build_model
 from zonepick.training.progress import Progress
 
 
-def _loss(estimate, reference, name):
+def _loss(estimate, reference, name, l1_weight=0.1):
     if name == "zone_si_sdr":
         from zonepick.training.spatialnet import fixed_zone_loss
-        return fixed_zone_loss(estimate, reference)
+        return fixed_zone_loss(estimate, reference, l1_weight)
     if name == "l1":
         return torch.nn.functional.l1_loss(estimate.float(), reference)
     return torch.nn.functional.mse_loss(estimate.float(), reference)
 
 
-def load_model(checkpoint, device="cpu"):
-    state = torch.load(checkpoint, map_location="cpu", weights_only=False)
+def read_checkpoint(checkpoint, expected_sha256=None):
+    with Path(checkpoint).open("rb") as stream:
+        if expected_sha256:
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+            if digest.hexdigest() != expected_sha256:
+                raise ValueError("检查点 SHA-256 不匹配")
+            stream.seek(0)
+        return torch.load(stream, map_location="cpu", weights_only=False)
+
+
+def load_model(checkpoint, device="cpu", *, expected_sha256=None):
+    state = read_checkpoint(checkpoint, expected_sha256)
     model = build_model(**state["model_config"])
     model.load_state_dict(state["model"])
     return model.to(device).eval(), state
@@ -101,7 +113,12 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
           seed=42, device="cpu", amp=False, resume=None, loss_name="l1", validation_batches=4, lr=0.001,
           model_name="neural_baseline_v0", crop_seconds=None, validation_interval=None,
           validation_samples=None, time_budget=None, validate_initial=False, epochs=None,
-          lr_decay=None, keep_recent=0, keep_every=None, managed_run=None, poll_stop=None):
+          lr_decay=None, keep_recent=0, keep_every=None, managed_run=None, poll_stop=None,
+          l1_weight=0.1, warm_start=None, source_sha256=None, group_id=None):
+    if not math.isfinite(l1_weight) or l1_weight < 0:
+        raise ValueError("L1 权重须为有限非负数")
+    if warm_start and (resume or not source_sha256):
+        raise ValueError("预训练初始化需要独立来源及其 SHA-256")
     world = int(os.environ.get("WORLD_SIZE", "1"))
     device = torch.device(device)
     if model_name == "spatialnet_small" and (world > 1 or (device.type == "cuda" and
@@ -118,7 +135,7 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
                           amp, resume, loss_name, validation_batches, lr, model_name, crop_seconds,
                           validation_interval, validation_samples, time_budget, validate_initial,
                           lambda: stop_requested() or (poll_stop is not None and poll_stop()),
-                          perf_counter(), epochs, lr_decay, keep_recent, keep_every, managed_run)
+                          perf_counter(), epochs, lr_decay, keep_recent, keep_every, managed_run, l1_weight, warm_start, source_sha256, group_id)
     finally:
         if dist.is_initialized():
             dist.destroy_process_group()
@@ -127,10 +144,10 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
 def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
            amp, resume, loss_name, validation_batches, lr, model_name, crop_seconds,
            validation_interval, validation_samples, time_budget, validate_initial, stop_requested, started, epochs, lr_decay,
-           keep_recent, keep_every, managed_run):
+           keep_recent, keep_every, managed_run, l1_weight, warm_start, source_sha256, group_id):
     world = dist.get_world_size() if dist.is_initialized() else 1
     rank = dist.get_rank() if dist.is_initialized() else 0
-    if world > 1 and resume:
+    if world > 1 and (resume or warm_start):
         raise ValueError("DDP checkpoint resume is not yet supported")
     if min(steps, batch_size, width, validation_batches) < 1 or workers < 0 or lr <= 0:
         raise ValueError("Expected positive training options")
@@ -143,6 +160,8 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
         raise ValueError("AMP is available for CUDA validation")
     spatial = model_name == "spatialnet_small"
     if spatial:
+        from zonepick.training.spatialnet import fixed_zone_loss_components
+
         validation_interval = 100 if validation_interval is None else validation_interval
         loss_name = "zone_si_sdr"
         crop_seconds = 4 if crop_seconds is None else crop_seconds
@@ -161,7 +180,18 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     torch.manual_seed(seed)
     if spatial or crop is not None:
         compatibility["crop_samples"] = crop
+    if loss_name == "zone_si_sdr":
+        compatibility["l1_weight"] = l1_weight
     model = build_model(**train_config).to(device)
+    source = None
+    if warm_start:
+        parent = read_checkpoint(warm_start, source_sha256)
+        if parent["model_config"] != train_config:
+            raise ValueError("预训练检查点与模型结构不兼容")
+        model.load_state_dict(parent["model"], strict=True)
+        path = Path(warm_start)
+        source = dict(id=f"{path.parent.name}.{path.name}", sha256=source_sha256, step=parent["step"])
+        del parent
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
     network = (DistributedDataParallel(model, device_ids=[device.index] if device.type == "cuda" else None)
@@ -174,8 +204,11 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     step, epoch, consumed, best = 0, 0, 0, float("inf")
     best_checkpoint = None
     if resume:
-        _, state = load_model(resume)
-        if state["compatibility"] != compatibility or state["model_config"] != train_config:
+        state = read_checkpoint(resume, source_sha256)
+        previous = dict(state["compatibility"])
+        if previous.get("loss") == "zone_si_sdr":
+            previous.setdefault("l1_weight", 0.1)
+        if previous != compatibility or state["model_config"] != train_config:
             raise ValueError("Checkpoint and current training configuration differ")
         model.load_state_dict(state["model"])
         optimizer.load_state_dict(state["optimizer"])
@@ -237,6 +270,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                     scheduler=scheduler.state_dict(), scaler=scaler.state_dict(), step=step, epoch=epoch,
                     consumed=consumed, best=best, best_checkpoint=best_checkpoint,
                     validation_indices=validation_indices, model_config=train_config, compatibility=compatibility,
+                    **({"pretrained_source": source} if source else {}),
                     torch_rng=torch.get_rng_state(), numpy_rng=np.random.get_state(), python_rng=random.getstate(),
                     cuda_rng=torch.cuda.get_rng_state(device) if device.type == "cuda" else None)
 
@@ -299,7 +333,13 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                     for mixture, target in validation:
                         mixture, target = mixture.to(device), target.to(device)
                         prediction = model(mixture)
-                        loss = _loss(prediction, target, loss_name)
+                        if spatial:
+                            loss, components = fixed_zone_loss_components(prediction, target, l1_weight)
+                            for name, amount in components.items():
+                                previous_amount, previous_count = measures.get(name, (0., 0))
+                                measures[name] = previous_amount + amount.item() * len(mixture), previous_count + len(mixture)
+                        else:
+                            loss = _loss(prediction, target, loss_name, l1_weight)
                         total += loss.item() * len(mixture)
                         examples += len(mixture)
                         if spatial:
@@ -364,7 +404,10 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                 mixture, target = mixture.to(device), target.to(device)
                 with torch.autocast("cuda", enabled=amp, dtype=torch.bfloat16 if bf16 else torch.float16):
                     prediction = network(mixture)
-                loss = _loss(prediction, target, loss_name)
+                if spatial:
+                    loss, components = fixed_zone_loss_components(prediction, target, l1_weight)
+                else:
+                    loss = _loss(prediction, target, loss_name, l1_weight)
                 if not torch.isfinite(loss):
                     raise RuntimeError("Nonfinite training loss")
                 scaler.scale(loss).backward()
@@ -388,6 +431,8 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                                    device_memory_peak_bytes=torch.cuda.max_memory_allocated(device)
                                    if device.type == "cuda" else None)
                     if spatial:
+                        if step == start_step + 1 or step % 100 == 0 or step == start_step + steps:
+                            metrics.update({name: value.detach().item() for name, value in components.items()})
                         amount, count = _zone_metrics(prediction.detach(), target, mixture[:, :1])["si_sdr_db"]
                         metrics["si_sdr_db"] = amount / count if count else None
                     log("train", total / examples, **metrics)
@@ -451,9 +496,13 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                                      if best_checkpoint else None),
                  latest_checkpoint_id=f"{run_key}.{latest.name}",
                  device_memory_peak_bytes=torch.cuda.max_memory_allocated(device) if device.type == "cuda" else None)
+    if group_id:
+        stats["group_id"] = group_id
+    if source:
+        stats["pretrained_source"] = source
     if resume:
         stats["resume_checkpoint_id"] = f"{Path(resume).parent.name}.{Path(resume).name}"
-        stats["resume_checkpoint_sha256"] = hashlib.sha256(Path(resume).read_bytes()).hexdigest()
+        stats["resume_checkpoint_sha256"] = source_sha256 or hashlib.sha256(Path(resume).read_bytes()).hexdigest()
     published_checkpoint = Path(best_checkpoint) if best_checkpoint else latest
     checkpoint = {"id": f"{published_checkpoint.parent.name}.{published_checkpoint.name}",
                   "sha256": hashlib.sha256(published_checkpoint.read_bytes()).hexdigest()}

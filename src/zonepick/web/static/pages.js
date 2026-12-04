@@ -1,3 +1,4 @@
+import { experimentGroups } from './groups.js';
 import { algorithms, routes, markdown, description, editResearch, manageTags, confirmTrash } from './research.js';
 import { trainingCharts } from './training-charts.js';
 import { evaluationPanel } from './evaluations.js';
@@ -23,6 +24,7 @@ async function archive(id, refresh=false) {
 const archiveList = async () => (await api('research')).experiments;
 const research = entry => entry.visibility !== 'development';
 const numberOf = (entries,id) => entries.find(entry=>entry.experiment_id===id)?.number||id;
+const recent = rows => [...rows].sort((a,b)=>(b.date||"").localeCompare(a.date||"") || (b.created_at||"").localeCompare(a.created_at||""));
 const newest = rows => [...rows].sort((a,b)=>(b.number||b.experiment_id).localeCompare(a.number||a.experiment_id));
 function compareRun(item) { return item?.runs.find(run=>new Set((run['summary.csv']||[]).map(row=>row.mic_count)).size>1); }
 function datasetProgress(data) {
@@ -36,22 +38,25 @@ function datasetProgress(data) {
 export async function dashboard(view) {
   const [data,entries,sys]=await Promise.all([api('datasets'),archiveList(),api('system')]);
   const list=entries.filter(research);
-  const comparison=newest(list).find(e=>e.category==='comparisons'&&e.status==='completed'&&e.mic_counts.includes('|'));
-  const trainingEntry=newest(list).find(e=>e.evaluation_protocol.startsWith('neural-training'));
-  const latestEvaluation=newest(list).find(e=>e.evaluation_protocol.startsWith('four-zone'));
+  const comparison=recent(list).find(e=>e.category==='comparisons'&&e.status==='completed'&&e.mic_counts.includes('|'));
+  const trainingEntry=recent(list).find(e=>e.evaluation_protocol.startsWith('neural-training'));
+  const latestEvaluation=recent(list).find(e=>e.evaluation_protocol.startsWith('four-zone'));
   const [comparisonDetail,trainingDetail]=await Promise.all([archive(comparison?.experiment_id),archive(trainingEntry?.experiment_id)]);
   const mainRun=compareRun(comparisonDetail);
-  const history=trainingDetail?.runs.filter(r=>r.history?.length && r.metadata.environment.device?.startsWith('cuda')).flatMap(r=>r.history) || [];
+  const trainingRun=trainingDetail?.runs.filter(r=>r.history?.length).sort((a,b)=>b.metadata.date.localeCompare(a.metadata.date))[0];
+  const history=trainingRun?.history.filter(row=>row.split==='val') || [];
+  const loss=trainingRun?.config?.train?.loss;
+  const lossLabel={l1:'L1 Loss',mse:'MSE Loss',zone_si_sdr:'四区联合 Loss'}[loss] || '验证 Loss';
   const count=data.versions.reduce((sum,v)=>sum+(v.quality.scenes || 0),0);
   view.innerHTML=hero('ZonePick','车载区域拾音科研平台','真实场景、实验档案与模型训练的统一科研工作台。',true)+
-  `<div class="grid four">${card('db','数据集状态',`${count.toLocaleString()} 场景`,`${data.versions.length} 个生成版本 · ${data.resources.filter(r=>r.available).length} 个原始资源目录可用`)}
+  `<nav class="toolbar quick-links" aria-label="常用操作"><a data-nav href="/scene">场景试听</a><a data-nav href="/training">配置训练</a><a data-nav href="/models">浏览模型库</a>${trainingEntry?`<a data-nav href="${esc(expLink(trainingEntry))}">查看最近训练实验</a>`:''}</nav><div class="grid four">${card('db','数据集状态',`${count.toLocaleString()} 场景`,`${data.versions.length} 个生成版本 · ${data.resources.filter(r=>r.available).length} 个原始资源目录可用`)}
   ${card('layers','训练状态',sys.training?'运行中':'当前空闲',sys.training?.run_id || trainingEntry?.number || '暂无历史训练')}
   ${card('chart','最近评测',latestEvaluation?.number || '暂无',latestEvaluation?.dataset_version || '等待评测')}
   ${card('folder','实验档案',`${list.length} 条实验`,newest(list)[0]?.number || '暂无实验')}</div>
   <div class="grid dashrow">${panel('target','基准评测进展','Benchmark Progress',datasetProgress(data))}
-  ${panel('flask','最近实验','Latest Experiments',`<div class="grid ${list.length>1?'three':''}">${newest(list).slice(0,3).map(item=>expCard(item)).join('') || note('暂无实验')}</div>`)}</div>
+  ${panel('flask','最近实验','Latest Experiments',`<div class="grid ${list.length>1?'three':''}">${recent(list).slice(0,3).map(item=>expCard(item)).join('') || note('暂无实验')}</div>`)}</div>
   <div class="grid dashbottom">${panel('chart','性能对比','Performance Comparison',mainRun?`<div class="row between"><small>${esc(comparison.number||comparison.experiment_id)} · ${esc(comparison.dataset_version)} · ${esc(comparison.evaluation_protocol)}</small><select id="dash-metric" aria-label="性能指标"><option value="si_sdr_db">SI-SDR</option><option value="si_sdri_db">SI-SDRi</option></select></div><div id="dash-chart"></div>`:note('暂无可比的多布局实验'))}
-  ${panel('layers','模型验证','Model Validation',history.length?chart(history,{x:'step',y:'loss',group:'split',label:'步数',unit:'L1 Loss'}):note('暂无验证历史'))}</div>`;
+  ${panel('layers','模型验证','Model Validation',history.length?chart(history,{x:'step',y:'loss',group:'split',label:'步数',unit:lossLabel,numeric:true}):note('暂无验证历史'))}</div>`;
   const control=$('#dash-metric',view);
   if(control) {
     const render=()=>{$('#dash-chart',view).innerHTML=chart(mainRun['summary.csv'],{y:control.value,unit:control.selectedOptions[0].text+' (dB)'});};
@@ -82,15 +87,17 @@ export async function experiments(view, query) {
   <div class="grid experiments"><div class="panel"><h2>实验列表 <small id="result-count"></small></h2><div class="stack" id="experiment-list"></div></div><div class="stack" id="experiment-detail"></div></div>`;
   const el=selector=>$(selector,view);
   let selected=query.get('id') || list[0]?.experiment_id;
+  let requestId=0;
   let direct=Boolean(query.get('id')&&!linked&&!trash);
   async function show(id) {
     selected=id;
+    const request=++requestId;
     history.replaceState({},'',uri('/experiments',trash?{id,trash:1}:{id}));
     const target=el('#experiment-detail');
     target.innerHTML=note('正在读取实验…');
     try {
       const detail=await archive(id,true);
-      if(selected!==id)return;
+      if(request!==requestId||!view.isConnected)return;
       const entry=detail.experiment;
       const best=compareRun(detail) || detail.runs.at(-1);
       target.innerHTML=`<section class="panel"><div class="row between"><h2>${icon('flask')} ${esc(entry.number||id)} · ${esc(title(entry))}</h2>${badge(entry.status)}</div>
@@ -111,8 +118,13 @@ export async function experiments(view, query) {
         return [run.metadata.run_id,run.history?.length?`训练阶段 ${i+1} · ${stats.start_step??0}–${stats.end_step??run.metadata.training_steps} 步`:
           `运行 ${i+1} · ${run.metadata.date} · ${run.metadata.dataset_version}`];
       }),best?.metadata.run_id)}</select></label></section>
+      ${!trash&&entry.number?'<section class="panel" id="experiment-groups"></section>':''}
       <div id="run-detail" class="stack"></div>${detail.runs.some(run=>run.metadata.evaluation_protocol==='neural-training-validation-v1')?'<div id="experiment-eval"></div>':''}
       ${panel('folder','分析与结论','',description(entry,['analysis','conclusion','next_steps','note'])||note('尚无研究结论'))}`;
+      if(el('#experiment-groups')) {
+        const groups=el('#experiment-groups');
+        experimentGroups(groups,entry).catch(error=>{groups.innerHTML=note(error.message,true);});
+      }
       evaluationPanel(el('#experiment-eval'),id,query.get('stage'));
       const bind=(selector,fn)=>{if(el(selector))el(selector).onclick=async()=>{try{await fn();}catch(error){alert(error.message);}};};
       bind('#research-edit',()=>editResearch(view,entry,catalog.tags,refresh));
@@ -223,7 +235,7 @@ export async function training(view, query) {
     e.evaluation_protocol==='spatialnet-cpu-contract-v1');
   let detail, archiveRequest=0;
   view.innerHTML=hero('模型训练','Training','配置并启动训练，查看指标与保存实验。')+
-  `<div id="training-series"></div><div id="training-console"></div><div id="live-training" class="grid"></div><div class="panel toolbar"><label>历史训练实验 <select id="training-experiment"></select></label><label>历史运行 <select id="training-run"></select></label><button id="training-refresh">刷新状态</button></div><div id="training-content"></div>`;
+  `<div id="training-console"></div><div id="training-series"></div><div id="live-training" class="grid"></div><div class="panel toolbar"><label>历史训练实验 <select id="training-experiment"></select></label><label>历史运行 <select id="training-run"></select></label><button id="training-refresh">刷新状态</button></div><div id="training-content"></div>`;
   const seriesPanel=$('#training-series',view);
   seriesPanel.innerHTML=panel('layers','连续训练系列','',`<div class="toolbar">
     <label>训练用途 <select id="series-scope">${options([['research','科研训练'],['development','开发测试']],'research')}</select></label>
@@ -254,7 +266,7 @@ export async function training(view, query) {
   }
   function filterSeries() {
     const filtered=seriesList.filter(item=>item.visibility===seriesScope.value);
-    seriesSelect.innerHTML=options(filtered.map(item=>[item.id,item.id]),seriesSelect.value);
+    seriesSelect.innerHTML=options(filtered.map(item=>[item.id,`${numberOf(list,item.stages.at(-1).experiment_id)||'本地训练'} · ${algorithms[item.model]||item.model} · ${item.step} 步 · ${item.stages.at(-1).date.slice(0,10)}`]),seriesSelect.value);
     renderSeries();
   }
   async function refreshSeries() {
@@ -313,7 +325,7 @@ export async function training(view, query) {
   }
   select.onchange=render;await Promise.all([filterArchives(),refreshSeries()]);$('#training-refresh',view).onclick=refresh;
   await refresh();
-  const disposeConsole=await trainingConsole($('#training-console',view), async()=>{await refreshSeries();await loadArchive();},query?.get('experiment')||'',query?.get('run')||'');
+  const disposeConsole=await trainingConsole($('#training-console',view), async()=>{await refreshSeries();await loadArchive();},query?.get('experiment')||'',query?.get('run')||'',query);
   const timer=setInterval(refresh,10000);
   return ()=>{clearInterval(timer);disposeConsole();};
 }

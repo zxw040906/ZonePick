@@ -71,8 +71,14 @@ class SpatialNetSmall(nn.Module):
         return self.synthesis(bins, waveform.shape[-1])
 
 
-def fixed_zone_loss(estimate, reference):
+def fixed_zone_loss(estimate, reference, l1_weight=0.1):
     """对活跃区取平均负 SI-SDR，并加上重建误差与空区输出能量。"""
+    total, _ = fixed_zone_loss_components(estimate, reference, l1_weight)
+    return total
+
+
+def fixed_zone_loss_components(estimate, reference, l1_weight):
+    """共用同一组损失张量，便于按训练日志频率记录各项。"""
     estimate, reference = estimate.float(), reference.float()
     target = reference - reference.mean(dim=-1, keepdim=True)
     prediction = estimate - estimate.mean(dim=-1, keepdim=True)
@@ -92,4 +98,8 @@ def fixed_zone_loss(estimate, reference):
     output_power = estimate.square().mean(dim=-1)
     empty_zone_loss = (output_power * inactive).sum() / inactive.sum().clamp_min(1)
     reconstruction_loss = (estimate - reference).abs().mean()
-    return active_loss + .1 * reconstruction_loss + empty_zone_loss
+    weighted = l1_weight * reconstruction_loss
+    return active_loss + weighted + empty_zone_loss, dict(
+        negative_si_sdr=active_loss, reconstruction_l1=reconstruction_loss,
+        weighted_l1=weighted, empty_zone_loss=empty_zone_loss,
+    )

@@ -127,7 +127,12 @@ class Workbench:
                         or (mic is not None and meta["mic_counts"] != [mic])):
                     continue
                 latest = dict(id=stats.get("latest_checkpoint_id"), sha256=stats.get("latest_checkpoint_sha256"))
-                for check, role in ((meta.get("checkpoint"), "best"), (latest, "latest")):
+                checks = [(meta.get("checkpoint"), "best"), (latest, "latest")]
+                checks.extend((check, "keep") for check in stats.get("checkpoint_snapshots", [])
+                              if check["id"] not in {latest["id"], (meta.get("checkpoint") or {}).get("id")})
+                config_path = child(self.archive, *Path(exp["result_path"]).parts, "repetitions", meta["run_id"], "config.json")
+                train = read_json(config_path).get("train", {}) if config_path.is_file() else {}
+                for check, role in checks:
                     if not check or not check["id"] or not check["sha256"]:
                         continue
                     if exp["visibility"] == "development" and check["id"] != include_id:
@@ -137,8 +142,13 @@ class Workbench:
                         continue
                     path = child(root, directory, filename)
                     output[check["id"]] = dict(check, exists=path.is_file(), run_id=meta["run_id"],
+                                               model=model, dataset=meta["dataset_version"], mic_count=meta["mic_counts"][0],
+                                               experiment_id=exp["experiment_id"], group_id=stats.get("group_id"),
+                                               l1_weight=train.get("l1_weight", 0.1) if model == "spatialnet_small" else None,
+                                               bytes=path.stat().st_size if path.is_file() else None,
+                                               configuration=train, pretrained_source=stats.get("pretrained_source"),
                                                step=stats.get("best_checkpoint_step", meta.get("training_steps")) if role == "best"
-                                               else meta.get("training_steps"), date=meta["date"], role=role)
+                                               else check.get("step", meta.get("training_steps")), date=meta["date"], role=role)
         for job in self.jobs.list():
             cfg = job["config"]
             result = job.get("result") or {}
@@ -154,11 +164,54 @@ class Workbench:
                     path = self.jobs.checkpoint(identifier)
                 except (OSError, ValueError):
                     continue
-                output[identifier] = dict(id=identifier, sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                if identifier in output:
+                    continue
+                digest = result.get(f"{role}_checkpoint_sha256") or next(
+                    (item["sha256"] for item in result.get("checkpoint_snapshots", []) if item["id"] == identifier), None)
+                if not digest:
+                    continue
+                output[identifier] = dict(id=identifier, sha256=digest, model=cfg["model_name"],
+                                          dataset=cfg["dataset"], mic_count=cfg["mic_count"],
+                                          experiment_id=job.get("experiment_id"), group_id=job.get("group_id"),
+                                          l1_weight=cfg.get("l1_weight", 0.1) if cfg["model_name"] == "spatialnet_small" else None,
+                                          bytes=path.stat().st_size, configuration=cfg,
+                                          pretrained_source=result.get("pretrained_source"),
                                           exists=True, run_id=job["run_id"], step=result.get("best_checkpoint_step", result.get("end_step")) if role == "best"
                                           else result.get("end_step"),
                                           date=job["date"], status=job["status"], role=role)
         return list(output.values())
+
+    def models(self):
+        from zonepick.experiments.evaluations import EvaluationArchive
+        from zonepick.workbench.groups import Groups
+
+        rows = self.checkpoints()
+        owners = {entry["experiment_id"]: entry["number"] for entry in self.jobs.research().entries()}
+        groups = Groups(self.jobs).records()
+        references = self.results.reference_details()
+        evaluations = {}
+        for owner in {row["experiment_id"] for row in rows if row["experiment_id"]}:
+            try:
+                archive = EvaluationArchive(self.archive, owner)
+            except FileNotFoundError:
+                continue
+            for record in archive.all_latest():
+                by_weight = evaluations.setdefault(owner, {})
+                by_weight.setdefault(record["identity"]["weight_sha256"], []).append(dict(
+                    id=record["evaluation_id"], revision=record["revision"],
+                    split=record["identity"]["split"], scenes=len(record["identity"]["scene_ids"]),
+                    reference=record["identity"]["reference"],
+                ))
+        for row in rows:
+            directory, _, filename = row["id"].partition(".")
+            row.update(
+                experiment_number=owners.get(row["experiment_id"]),
+                group_name=groups.get(row["group_id"], {}).get("name"),
+                local_path=f"checkpoints/{directory}/{filename}",
+                references=sorted(references.get(row["id"], [])),
+                evaluations=evaluations.get(row["experiment_id"], {}).get(row["sha256"], []),
+            )
+        return rows
 
     @lru_cache(maxsize=4)
     def _inference_revision(self):
@@ -181,7 +234,7 @@ class Workbench:
         with cache_lock(self.runs.absolute()):
             return self._scene_result(*args, **options)
 
-    def _scene_result(self, dataset, split, scene, mic, algorithm, checkpoint="", *, render=False):
+    def _scene_result(self, dataset, split, scene, mic, algorithm, checkpoint="", expected_sha256=None, *, render=False):
         if algorithm not in (*CLASSICAL, *NEURAL):
             raise ValueError("算法不可用")
         config, file, row = self._scene(dataset, split, scene)
@@ -189,6 +242,15 @@ class Workbench:
         chosen = next((check for check in checks if check["id"] == checkpoint and check["exists"]), None)
         if checkpoint and not chosen:
             raise ValueError("检查点与数据集或 MIC 布局不匹配")
+        if expected_sha256 is not None and (not chosen or chosen["sha256"] != expected_sha256):
+            raise ValueError("所选检查点 SHA-256 已变化")
+        if render and chosen:
+            from zonepick.evaluation.incremental import file_sha
+
+            directory, _, filename = checkpoint.partition(".")
+            model_path = child(self.project / "checkpoints", directory, filename)
+            if file_sha(model_path) != chosen["sha256"]:
+                raise ValueError("检查点 SHA-256 不匹配")
         cache = self._estimate_path(config, scene, mic, algorithm, chosen, file)
         with h5py.File(file, "r") as store:
             metadata = json.loads(store["metadata"][row])
@@ -206,11 +268,7 @@ class Workbench:
                 import torch
                 from zonepick.training.train import load_model
 
-                directory, _, filename = checkpoint.partition(".")
-                model_path = child(self.project / "checkpoints", directory, filename)
-                if hashlib.sha256(model_path.read_bytes()).hexdigest() != chosen["sha256"]:
-                    raise ValueError("检查点校验失败")
-                model, state = load_model(model_path)
+                model, state = load_model(model_path, expected_sha256=chosen["sha256"])
                 if state["model_config"].get("name", "neural_baseline_v0") != algorithm:
                     raise ValueError("检查点与模型不匹配")
                 if state["compatibility"]["split_hash"] != config["split_hash"]:
@@ -228,6 +286,8 @@ class Workbench:
                 staged.replace(cache)
         estimate = np.load(cache, allow_pickle=False) if cache.is_file() else None
         baseline = classical_estimates(get_algorithm("identity"), selected, geometry, layout, rate) if estimate is not None else None
+        from zonepick.evaluation.metrics import AMPLITUDE_PROTOCOL, amplitude_diagnostics
+
         zones = []
         for index, zone in enumerate(ZONE_ORDER):
             active = bool(np.any(reference[index]))
@@ -237,6 +297,9 @@ class Workbench:
                               occupied=zone in metadata.get("occupied", [source["zone"] for source in metadata["sources"]]),
                               activity=activity[index] if activity is not None else None,
                               si_sdri_db=score - base if base is not None else None,
+                              amplitude_protocol=AMPLITUDE_PROTOCOL if estimate is not None else None,
+                              amplitude=amplitude_diagnostics(estimate[index], reference[index], active=active)
+                              if estimate is not None else None,
                               residual_power=float(np.mean(estimate[index] ** 2)) if not active and estimate is not None else None))
         # 旧版分片未记录逐场景位置，按原生成器的集合偏移重建坐标。
         positions = []
@@ -268,7 +331,7 @@ class Workbench:
             elif kind == "reference" and channel in ZONE_ORDER:
                 signal = store["reference"][row, ZONE_ORDER.index(channel)]
             elif kind == "estimate" and channel in ZONE_ORDER:
-                chosen = next((c for c in self.checkpoints(dataset, mic, algorithm, include_id=checkpoint) if c["id"] == checkpoint), None) if checkpoint else None
+                chosen = next((c for c in self.checkpoints(dataset, mic, algorithm, include_id=checkpoint) if c["id"] == checkpoint and c["exists"]), None) if checkpoint else None
                 if algorithm not in (*CLASSICAL, *NEURAL) or (checkpoint and not chosen):
                     raise FileNotFoundError("输出不存在")
                 path = self._estimate_path(config, scene, mic, algorithm, chosen, file)
