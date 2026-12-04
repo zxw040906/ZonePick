@@ -25,8 +25,8 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js"}
-WORKBENCH_REVISION = "B16"
+STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js"}
+WORKBENCH_REVISION = "B16.1"
 PAGES = {"/", "/scene", "/experiments", "/training", "/models", "/datasets", "/system"}
 
 
@@ -576,6 +576,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
 
             actions = {
                 "research-evaluate-batch": lambda: start(workbench, "evaluation-batch", data),
+                "research-model-comparison": lambda: workbench.model_comparison(data),
+                "model-pin": lambda: workbench.results.pin_model(data),
                 "research-groups": lambda: Groups(jobs).mutate(data),
                 "research-edit": lambda: jobs.research().mutate(data),
                 "research-evaluate": lambda: jobs.evaluate_classical(data["id"], data["dataset"], data["mic"], data["limit"]),
@@ -586,7 +588,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 "training-evaluate": lambda: jobs.evaluate(data["id"], data["limit"], data.get("perceptual", False)),
                 "experiment-evaluate": lambda: jobs.evaluate_experiment(
                     data["id"], data["stage"], data["role"], data["split"], data["start"], data["limit"],
-                    data["metrics"], data.get("force", False), data.get("sha256")),
+                    data["metrics"], data.get("force", False), data.get("sha256"), data.get("checkpoint")),
                 "training-attachments": lambda: start(workbench, "attachments", attachment_args()) if background else results.add_attachments(*attachment_args()),
                 "training-save-preview": lambda: results.preview(data["id"], data["options"]),
                 "training-save": lambda: start(workbench, "save", data) if background else results.save(data["id"], **{k: v for k, v in data.items() if k != "id"}),
@@ -602,7 +604,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
 
         def do_POST(self):
             path = urlsplit(self.path).path
-            if path == "/api/v2/experiment-evaluate" or path.startswith(("/api/v2/training-", "/api/v2/storage-", "/api/v2/research-")):
+            if path in ("/api/v2/experiment-evaluate", "/api/v2/model-pin") or path.startswith(("/api/v2/training-", "/api/v2/storage-", "/api/v2/research-")):
                 try:
                     self._local_action(path.rsplit("/", 1)[-1])
                 except (BrokenPipeError, ConnectionResetError):

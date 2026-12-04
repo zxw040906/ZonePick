@@ -12,7 +12,7 @@ import h5py
 import numpy as np
 
 from zonepick.algorithms import AlgorithmInput, Region, get_algorithm
-from zonepick.evaluation.metrics import aggregate as metric_distribution, perceptual_scores
+from zonepick.evaluation.metrics import aggregate as metric_distribution, amplitude_scores, perceptual_scores
 from zonepick.datasets.generate import create_run
 from zonepick.evaluation import si_sdr
 from zonepick.regions.car_zones import ZONE_ORDER
@@ -144,8 +144,9 @@ def _records(task):
                             interference_power = np.dot(interference, interference)
                             if min(target_power, interference_power) > 0:
                                 multi_sir = float(10 * np.log10(target_power / interference_power))
-                        extra_scores = perceptual_scores(metrics, target[k], estimate, rate,
+                        extra_scores = perceptual_scores([key for key in metrics if key in ("stoi", "pesq_wb")], target[k], estimate, rate,
                                                          on_metric=report_metric if notify and k == 0 else None)
+                        extra_scores.update(amplitude_scores(metrics, target[k], estimate))
                         if perceptual:
                             extra_scores["perceptual_error"] = next(
                                 (extra_scores[f"{metric}_error"] for metric in metrics

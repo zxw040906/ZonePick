@@ -8,7 +8,8 @@ from zonepick.workbench.jobs import lock, read
 
 # 续训允许调整本阶段预算和设备，科研条件从原组继承。
 CONDITIONS = ("dataset", "model_name", "mic_count", "seed", "l1_weight", "batch_size",
-              "crop_seconds", "lr", "lr_decay", "amp", "validation_samples")
+              "crop_seconds", "lr", "lr_decay", "amp", "validation_samples", "width",
+              "loss", "optimizer", "optimizer_parameters", "scheduler", "gradient_clip", "spatial_parameters")
 
 
 class Groups:
@@ -51,7 +52,7 @@ class Groups:
                     config = asdict(TrainingConfig.parse(config))
                     if config["resume"]:
                         raise ValueError("实验组配置不能指定续训阶段")
-                    if action == "edit" and previous.get("locked") and config != previous["config"]:
+                    if action == "edit" and previous.get("locked") and config != asdict(TrainingConfig.parse(previous["config"])):
                         raise ValueError("已运行的实验组配置已锁定，请复制为新组")
                     row["config"] = config
                 if not row.get("config"):
@@ -72,14 +73,20 @@ class Groups:
         row = records.get(identifier)
         if not row or row["experiment_id"] != experiment or row["archived"]:
             raise ValueError("实验组不可用")
-        if any(row["config"][key] != config[key] for key in CONDITIONS):
-            raise ValueError("训练参数与实验组科研条件不一致")
+        saved = asdict(TrainingConfig.parse(row["config"]))
+        keys = CONDITIONS if config["resume"] else (*CONDITIONS, "warm_start", "source_sha256")
+        labels = {"lr": "学习率", "lr_decay": "学习率衰减", "l1_weight": "L1 权重",
+                  "validation_samples": "固定验证场景数", "amp": "混合精度", "warm_start": "预训练来源",
+                  "source_sha256": "预训练 SHA-256"}
+        saved = asdict(TrainingConfig.parse(row["config"]))
+        differences = [f"{labels.get(key, key)}：实验组 {saved[key]}，当前训练配置 {config[key]}"
+                       for key in keys if saved[key] != config[key]]
+        if differences:
+            raise ValueError("训练参数与实验组科研条件不一致。 " + "；".join(differences))
         if config["resume"]:
             parent = config["resume"].partition(".")[0]
             parent = parent.removeprefix("archived-")
             if not any(job["run_id"] == parent and job.get("group_id") == identifier
                        for job in self.jobs.list()):
                 raise ValueError("只能续训同一实验组的检查点")
-        elif any(row["config"][key] != config[key] for key in ("warm_start", "source_sha256")):
-            raise ValueError("训练初始化与实验组配置不一致")
         return row

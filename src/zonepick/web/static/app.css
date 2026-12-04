@@ -123,3 +123,16 @@ progress::-webkit-progress-value {background:var(--blue)}
 .research-dialog fieldset label { align-items:center; flex-wrap:wrap }
 .group-row { padding-block:8px; border-bottom:1px solid var(--line) }
 #task-center [data-tasks] { display:grid; gap:8px; margin-top:12px }
+
+.model-row { display:grid; gap:.4rem; align-items:start; }
+.model-row > button { justify-self:start; text-align:left; }
+.model-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr)); }
+.checkpoint-list { display:grid; gap:.35rem; padding:0; list-style:none; }
+.checkpoint-list li { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+.checkpoint-summary { display:block; overflow-wrap:anywhere; }
+.model-trend { display:block; width:min(100%,55rem); max-height:14rem; }
+.model-trend text { fill:currentColor; font-size:11px; }
+#model-checkpoint-detail code { overflow-wrap:anywhere; }
+
+[data-spatial][hidden] { display:none; }
+.series-picker, #model-alias, #model-cohort { max-width:100%; }

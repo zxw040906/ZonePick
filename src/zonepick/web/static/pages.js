@@ -125,7 +125,7 @@ export async function experiments(view, query) {
         const groups=el('#experiment-groups');
         experimentGroups(groups,entry).catch(error=>{groups.innerHTML=note(error.message,true);});
       }
-      evaluationPanel(el('#experiment-eval'),id,query.get('stage'));
+      evaluationPanel(el('#experiment-eval'),id,query.get('stage'),query.get('checkpoint'));
       const bind=(selector,fn)=>{if(el(selector))el(selector).onclick=async()=>{try{await fn();}catch(error){alert(error.message);}};};
       bind('#research-edit',()=>editResearch(view,entry,catalog.tags,refresh));
       bind('#research-link',async()=>{

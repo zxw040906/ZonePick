@@ -18,7 +18,9 @@ from zonepick.evaluation.benchmark import _records
 from zonepick.regions.car_zones import ZONE_ORDER
 from zonepick.simulation.car_geometry import geometry_for_scene
 
-METRICS = ("stoi", "pesq_wb")
+from zonepick.evaluation.metrics import AMPLITUDE_FIELDS
+
+METRICS = ("stoi", "pesq_wb", *AMPLITUDE_FIELDS)
 CLASSICAL = ("identity", "das", "mvdr")
 BASE_FIELDS = ("si_sdr_db", "si_sdri_db", "empty_power", "target_gain", "multi_sir_db",
                *(f"coupling_{zone}" for zone in ZONE_ORDER))
@@ -38,7 +40,7 @@ def file_sha(path):
     return _digest_file(path, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
 
 
-def source_versions(project):
+def source_versions(project, model=None):
     source = Path(__file__).resolve().parents[1]
     common = [*sorted((source / "algorithms").rglob("*.py")), source / "simulation/car_geometry.py",
               source / "regions/car_zones.py", source / "evaluation/__init__.py",
@@ -51,12 +53,18 @@ def source_versions(project):
     hashes = list(map(file_sha, neural))
     # B16 的 SpatialNet 文件仅变动训练损失，逐字节核对前向部分与 B15.1 一致。
     # 只为已核验的文件摘要保留历史评测键。其他源码改动仍产生新身份。
-    if hashes[1] == "74d5e09a81188dcb9a82d2d9480d6697d912a7b0da744605cae891dd9f76fbd5":
+    custom_spatial = model and model.get("name") == "spatialnet_small" and model.keys() - {"name", "mic_count"}
+    if custom_spatial:
+        hashes.append(file_sha(source / "training/components.py"))
+    elif hashes[1] in {
+        "74d5e09a81188dcb9a82d2d9480d6697d912a7b0da744605cae891dd9f76fbd5",
+        "902224ed53525d0049142cde6e5381bdca6b7359b99bed6d6b67751239f47b46",
+    }:
         hashes[1] = "dc6fe1cc227cc9e6716bb1745f4cadc827ad11111e490849c89982137891b423"
     return dict(classical=classic, neural=digest([classic, version("torch"), *hashes]))
 
 
-def condition(project, dataset, config, split, start, limit, mic):
+def condition(project, dataset, config, split, start, limit, mic, model=None):
     wanted = [f"{split}-{i:06d}" for i in range(start, min(start + limit, config["counts"][split]))]
     scenes, tasks, layout = [], {}, None
     for scene in wanted:
@@ -79,7 +87,7 @@ def condition(project, dataset, config, split, start, limit, mic):
             raise ValueError("评测分片在读取期间发生变化")
     if not scenes:
         raise ValueError("此范围没有可用场景")
-    versions = source_versions(project)
+    versions = source_versions(project, model)
     identity = dict(dataset=config["dataset_version"], split_hash=config["split_hash"], split=split,
                     scene_ids=scenes, shard_sha256=dict(inputs), mic_count=mic, channel_ids=layout,
                     sample_rate=config["sample_rate"], protocol="four-zone-development-v1",
@@ -125,7 +133,7 @@ def _scored_batches(calls, workers, progress):
 def score(project, dataset, config, identity, checkpoint, wanted, existing, cache, *, workers, force, progress=None):
     bounds = [int(scene.rsplit("-", 1)[1]) for scene in identity["scene_ids"]]
     current, tasks, neural = condition(project, dataset, config, identity["split"], bounds[0],
-                                       len(bounds), identity["mic_count"])
+                                       len(bounds), identity["mic_count"], identity["model"])
     if any(identity[key] != value for key, value in current.items()) or neural != identity["neural_version"]:
         raise ValueError("评测身份已变化，请重新选择条件")
     if file_sha(checkpoint) != identity["weight_sha256"]:

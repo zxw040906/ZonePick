@@ -2,9 +2,12 @@
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 import math
+import json
 import re
 from uuid import uuid4
 from zoneinfo import ZoneInfo
+
+from zonepick.training.components import optimizer_options, spatial_options, validate_components
 
 TIMEZONE = "Asia/Hong_Kong"
 MODELS = {"neural_baseline_v0": (8, 6, 4, 3, 2), "spatialnet_small": (8,)}
@@ -43,10 +46,28 @@ class TrainingConfig:
     keep_recent: int = 0
     keep_every: int | None = None
 
+    width: int = 16
+    spatial_parameters: dict | None = None
+    loss: list | None = None
+    optimizer: str | None = None
+    optimizer_parameters: dict | None = None
+    scheduler: str = "exponential"
+    gradient_clip: float = 5.0
+
+    def architecture(self):
+        return (dict(name=self.model_name, mic_count=self.mic_count, **spatial_options(self.model_name, self.spatial_parameters))
+                if self.model_name == "spatialnet_small"
+                else dict(mic_count=self.mic_count, width=self.width))
+
     @classmethod
     def parse(cls, payload):
         if not isinstance(payload, dict) or payload.keys() - {field.name for field in fields(cls)}:
             raise ValueError("训练配置含未知字段")
+        if "spatial_parameters" in payload:
+            payload = payload | {"spatial_parameters": spatial_options(
+                payload.get("model_name", "neural_baseline_v0"), payload["spatial_parameters"]) or None}
+        if "optimizer_parameters" in payload:
+            payload = payload | {"optimizer_parameters": optimizer_options(payload["optimizer_parameters"]) or None}
         config = cls(**payload)
         config.validate()
         return config
@@ -81,6 +102,11 @@ class TrainingConfig:
             raise ValueError("AMP 需要 CUDA")
         if not isinstance(self.l1_weight, (int, float)) or isinstance(self.l1_weight, bool) or not math.isfinite(self.l1_weight) or self.l1_weight < 0:
             raise ValueError("L1 权重须为有限非负数")
+        spatial_options(self.model_name, self.spatial_parameters)
+        optimizer_options(self.optimizer_parameters)
+        validate_components(self.model_name, self.width, self.loss, self.optimizer, self.scheduler, self.gradient_clip)
+        if self.scheduler == "constant" and self.lr_decay not in (1, None):
+            raise ValueError("固定学习率不使用衰减系数")
         for source in (self.resume, self.warm_start):
             if source is not None and (not isinstance(source, str) or not source):
                 raise ValueError("无效检查点")
@@ -107,7 +133,7 @@ class TrainingConfig:
                 if value:
                     args.append(flag)
             elif value is not None:
-                args.extend((flag, str(value)))
+                args.extend((flag, json.dumps(value) if name in ("loss", "spatial_parameters", "optimizer_parameters") else str(value)))
         return args
 
 
@@ -127,3 +153,10 @@ def add_train_arguments(parser):
     parser.add_argument("--source-sha256")
     parser.add_argument("--amp", action="store_true")
     parser.add_argument("--validate-initial", action="store_true")
+    parser.add_argument("--width", type=int, default=defaults.width)
+    parser.add_argument("--loss", type=json.loads)
+    parser.add_argument("--spatial-parameters", type=json.loads)
+    parser.add_argument("--optimizer")
+    parser.add_argument("--optimizer-parameters", type=json.loads)
+    parser.add_argument("--scheduler", default=defaults.scheduler)
+    parser.add_argument("--gradient-clip", type=float, default=defaults.gradient_clip)

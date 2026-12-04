@@ -114,7 +114,11 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
           model_name="neural_baseline_v0", crop_seconds=None, validation_interval=None,
           validation_samples=None, time_budget=None, validate_initial=False, epochs=None,
           lr_decay=None, keep_recent=0, keep_every=None, managed_run=None, poll_stop=None,
-          l1_weight=0.1, warm_start=None, source_sha256=None, group_id=None):
+          l1_weight=0.1, warm_start=None, source_sha256=None, group_id=None,
+          loss=None, optimizer=None, scheduler="exponential", gradient_clip=5.0, spatial_parameters=None, optimizer_parameters=None):
+    from zonepick.training.components import validate_components
+
+    validate_components(model_name, width, loss, optimizer, scheduler, gradient_clip)
     if not math.isfinite(l1_weight) or l1_weight < 0:
         raise ValueError("L1 权重须为有限非负数")
     if warm_start and (resume or not source_sha256):
@@ -135,7 +139,8 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
                           amp, resume, loss_name, validation_batches, lr, model_name, crop_seconds,
                           validation_interval, validation_samples, time_budget, validate_initial,
                           lambda: stop_requested() or (poll_stop is not None and poll_stop()),
-                          perf_counter(), epochs, lr_decay, keep_recent, keep_every, managed_run, l1_weight, warm_start, source_sha256, group_id)
+                          perf_counter(), epochs, lr_decay, keep_recent, keep_every, managed_run, l1_weight, warm_start, source_sha256, group_id,
+                          loss, optimizer, scheduler, gradient_clip, spatial_parameters, optimizer_parameters)
     finally:
         if dist.is_initialized():
             dist.destroy_process_group()
@@ -144,7 +149,9 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
 def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
            amp, resume, loss_name, validation_batches, lr, model_name, crop_seconds,
            validation_interval, validation_samples, time_budget, validate_initial, stop_requested, started, epochs, lr_decay,
-           keep_recent, keep_every, managed_run, l1_weight, warm_start, source_sha256, group_id):
+           keep_recent, keep_every, managed_run, l1_weight, warm_start, source_sha256, group_id,
+           custom_loss, optimizer_name, scheduler_name, gradient_clip, spatial_parameters, optimizer_parameters):
+    from zonepick.training.components import combined_loss, spatial_options, torch_optimizer_options
     world = dist.get_world_size() if dist.is_initialized() else 1
     rank = dist.get_rank() if dist.is_initialized() else 0
     if world > 1 and (resume or warm_start):
@@ -171,7 +178,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     train_set = FourZoneDataset(dataset, "train", mic_count, samples=crop, seed=seed)
     val_set = FourZoneDataset(dataset, "val", mic_count, samples=crop, seed=seed)
     config = train_set.config
-    train_config = (dict(name=model_name, mic_count=mic_count) if spatial
+    train_config = (dict(name=model_name, mic_count=mic_count, **spatial_options(model_name, spatial_parameters)) if spatial
                     else dict(mic_count=mic_count, width=width))
     compatibility = dict(dataset_version=config["dataset_version"], split_hash=config["split_hash"],
                          batch_size=batch_size, seed=seed, amp=amp, lr=lr, loss=loss_name)
@@ -180,8 +187,25 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     torch.manual_seed(seed)
     if spatial or crop is not None:
         compatibility["crop_samples"] = crop
-    if loss_name == "zone_si_sdr":
+    if custom_loss is not None:
+        compatibility["loss"] = custom_loss
+    elif loss_name == "zone_si_sdr":
         compatibility["l1_weight"] = l1_weight
+    default_optimizer = "adam" if spatial else "adamw"
+    if optimizer_name and optimizer_name != default_optimizer:
+        compatibility["optimizer"] = optimizer_name
+    if optimizer_parameters:
+        compatibility["optimizer_parameters"] = optimizer_parameters
+    if gradient_clip != 5.0:
+        compatibility["gradient_clip"] = gradient_clip
+
+    def compute_loss(prediction, target):
+        if custom_loss is not None:
+            return combined_loss(prediction, target, custom_loss)
+        if spatial:
+            return fixed_zone_loss_components(prediction, target, l1_weight)
+        return _loss(prediction, target, loss_name, l1_weight), {}
+
     model = build_model(**train_config).to(device)
     source = None
     if warm_start:
@@ -196,8 +220,11 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
         torch.cuda.reset_peak_memory_stats(device)
     network = (DistributedDataParallel(model, device_ids=[device.index] if device.type == "cuda" else None)
                if world > 1 else model)
-    optimizer = (torch.optim.Adam if spatial else torch.optim.AdamW)(model.parameters(), lr=lr)
+    optimizer = {"adam": torch.optim.Adam, "adamw": torch.optim.AdamW}[optimizer_name or default_optimizer](
+        model.parameters(), lr=lr, **torch_optimizer_options(optimizer_parameters))
     gamma = lr_decay if lr_decay is not None else (0.99 if spatial else 0.995)
+    if scheduler_name == "constant":
+        gamma = 1.0
     scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=gamma)
     bf16 = spatial and amp and torch.cuda.is_bf16_supported()
     scaler = torch.amp.GradScaler("cuda", enabled=amp and not bf16)
@@ -238,6 +265,11 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     if epochs is not None:
         per_rank = math.ceil(len(train_set) / world)
         steps = min(steps, epochs * math.ceil(per_rank / batch_size) - consumed // batch_size)
+    validation_count = min(len(val_set), validation_samples or validation_batches * batch_size)
+    validation_indices = (val_set.validation_indices(validation_count) if validation_samples is not None
+                          else list(range(validation_count)))
+    if resume and state.get("validation_indices", validation_indices) != validation_indices:
+        raise ValueError("Checkpoint and current validation samples differ")
     if rank == 0:
         checkpoint_dir.mkdir(parents=True)
         if best_checkpoint and Path(best_checkpoint).is_file():
@@ -245,11 +277,6 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
             best_checkpoint = str(checkpoint_dir / "best.pt")
         else:
             best_checkpoint, best = None, float("inf")
-    validation_count = min(len(val_set), validation_samples or validation_batches * batch_size)
-    validation_indices = (val_set.validation_indices(validation_count) if validation_samples is not None
-                          else list(range(validation_count)))
-    if resume and state.get("validation_indices", validation_indices) != validation_indices:
-        raise ValueError("Checkpoint and current validation samples differ")
     validation = DataLoader(val_set, batch_size=batch_size, num_workers=workers,
                             sampler=validation_indices[rank::world],
                             generator=torch.Generator().manual_seed(seed))
@@ -298,7 +325,10 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
         progress.update(force=True, **details)
         print(f"{run_key} {details}", flush=True)
 
-    fields = FIELDS
+    fields = FIELDS if custom_loss is None else (*FIELDS, *(
+        f"{prefix}_{index}_{term['id']}" for index, term in enumerate(custom_loss)
+        for prefix in ("loss", "weighted")
+    ))
     with logging as writer, csv_log as stream:
         history_writer = HistoryWriter(stream) if stream else None
         csv_writer = csv.DictWriter(history_writer, fieldnames=fields, lineterminator="\n") if stream else None
@@ -333,13 +363,10 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                     for mixture, target in validation:
                         mixture, target = mixture.to(device), target.to(device)
                         prediction = model(mixture)
-                        if spatial:
-                            loss, components = fixed_zone_loss_components(prediction, target, l1_weight)
-                            for name, amount in components.items():
-                                previous_amount, previous_count = measures.get(name, (0., 0))
-                                measures[name] = previous_amount + amount.item() * len(mixture), previous_count + len(mixture)
-                        else:
-                            loss = _loss(prediction, target, loss_name, l1_weight)
+                        loss, components = compute_loss(prediction, target)
+                        for name, amount in components.items():
+                            previous_amount, previous_count = measures.get(name, (0., 0))
+                            measures[name] = previous_amount + amount.item() * len(mixture), previous_count + len(mixture)
                         total += loss.item() * len(mixture)
                         examples += len(mixture)
                         if spatial:
@@ -404,15 +431,12 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                 mixture, target = mixture.to(device), target.to(device)
                 with torch.autocast("cuda", enabled=amp, dtype=torch.bfloat16 if bf16 else torch.float16):
                     prediction = network(mixture)
-                if spatial:
-                    loss, components = fixed_zone_loss_components(prediction, target, l1_weight)
-                else:
-                    loss = _loss(prediction, target, loss_name, l1_weight)
+                loss, components = compute_loss(prediction, target)
                 if not torch.isfinite(loss):
                     raise RuntimeError("Nonfinite training loss")
                 scaler.scale(loss).backward()
                 scaler.unscale_(optimizer)
-                gradient_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0, error_if_nonfinite=True)
+                gradient_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), gradient_clip, error_if_nonfinite=True)
                 scaler.step(optimizer)
                 scaler.update()
                 if not spatial:
@@ -430,9 +454,9 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                                    step_seconds=perf_counter() - previous_update,
                                    device_memory_peak_bytes=torch.cuda.max_memory_allocated(device)
                                    if device.type == "cuda" else None)
+                    if components and (step == start_step + 1 or step % 100 == 0 or step == start_step + steps):
+                        metrics.update({name: value.detach().item() for name, value in components.items()})
                     if spatial:
-                        if step == start_step + 1 or step % 100 == 0 or step == start_step + steps:
-                            metrics.update({name: value.detach().item() for name, value in components.items()})
                         amount, count = _zone_metrics(prediction.detach(), target, mixture[:, :1])["si_sdr_db"]
                         metrics["si_sdr_db"] = amount / count if count else None
                     log("train", total / examples, **metrics)
@@ -478,7 +502,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                     workers=workers, requested_steps=requested_steps, planned_steps=steps, requested_epochs=epochs, start_epoch=start_epoch,
                     timezone=TIMEZONE.replace("/", "-"), keep_recent=keep_recent, keep_every=keep_every,
                     world_size=world, precision=precision,
-                    optimizer=type(optimizer).__name__, gradient_clip=5.0, scheduler_gamma=scheduler.gamma)
+                    optimizer=type(optimizer).__name__, gradient_clip=gradient_clip, scheduler_gamma=scheduler.gamma)
     if spatial:
         from zonepick.training.spatialnet import FFT_SIZE, HOP_SIZE, UPSTREAM
         resolved.update(upstream_commit=UPSTREAM, fft_size=FFT_SIZE, hop_size=HOP_SIZE)

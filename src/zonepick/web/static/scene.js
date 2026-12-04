@@ -1,4 +1,4 @@
-import { modelLabel } from './models.js';
+import { mountModelPicker } from './models.js';
 import { post, waitAction, $, api, esc, hero, note, num, options, panel, preferredDataset, table, uri } from './ui.js';
 
 const names = {FL:'主驾驶', FR:'副驾驶', RL:'后排左', RR:'后排右'};
@@ -204,7 +204,8 @@ export async function scene(view, query) {
     const selectedOutput=detail.estimate_available;
     const choose=isNeural(state.algorithm);
     el('#checkpoint-label').hidden=!choose;
-    el('#checkpoint').innerHTML=options([['','选择检查点'],...detail.checkpoints.filter(c=>c.exists).map(c=>[c.id,modelLabel(c)])],state.checkpoint);
+    const candidates=detail.checkpoints.filter(c=>c.exists).map(c=>library.find(row=>row.id===c.id)||c);
+    mountModelPicker(el('#checkpoint'),candidates.filter(row=>!row.integrity_error),{value:state.checkpoint});
     const items=[
       ['语种',detail.language],['说话人数',detail.speakers.length],['SNR',detail.snr_db==null?'无加噪':`${num(detail.snr_db)} dB`],
       ['重叠率',detail.overlap==null?'—':`${num(detail.overlap*100,1)}%`],['RIR',detail.rir?`${detail.rir.backend} · α ${detail.rir.absorption}`:'—'],['噪声来源',detail.noise || '无'],['仿真域',detail.config.domain],['评价参考',detail.config.evaluation_protocol]
@@ -290,7 +291,7 @@ export async function scene(view, query) {
     function syncSecondary() {
       el('#ab-checkpoint-label').hidden=!isNeural(abAlgorithm.value);
       const rows=library.filter(c=>c.exists&&c.model===abAlgorithm.value&&c.dataset===state.dataset&&c.mic_count===Number(state.mic));
-      abCheckpoint.innerHTML=options([['','选择检查点'],...rows.map(c=>[c.id,modelLabel(c)])],secondary.checkpoint);
+      mountModelPicker(abCheckpoint,rows.filter(row=>!row.integrity_error),{value:secondary.checkpoint});
       button.disabled=isNeural(abAlgorithm.value)&&!abCheckpoint.value;
     }
     abAlgorithm.onchange=()=>{

@@ -56,6 +56,30 @@ class Results:
     def checkpoint_dir(self, run_id):
         return local_child(self.wb.project / "checkpoints", run_id)
 
+    def model_pins(self):
+        path = self.jobs.root / ".model-pins.json"
+        return read(path) if path.is_file() else {}
+
+    def pin_model(self, data):
+        from zonepick.workbench.model_library import checked_sha
+
+        identifier, sha, pinned = data["id"], data["sha256"], data["pinned"]
+        if type(pinned) is not bool:
+            raise ValueError("无效的固定状态")
+        with lock(self.jobs.root / ".jobs.lock"):
+            pins = self.model_pins()
+            if pinned:
+                rows = self.wb.checkpoints(library=True)
+                if not any(row["id"] == identifier and row["sha256"] == sha for row in rows):
+                    raise ValueError("检查点身份不匹配")
+                if checked_sha(self.jobs.checkpoint(identifier)) != sha:
+                    raise ValueError("检查点 SHA-256 不匹配")
+                pins[identifier] = sha
+            elif pins.get(identifier) == sha:
+                del pins[identifier]
+            dump(self.jobs.root / ".model-pins.json", pins)
+        return dict(pinned=identifier in pins)
+
     def reference_details(self):
         refs = {}
 
@@ -63,11 +87,16 @@ class Results:
             if identifier:
                 refs.setdefault(identifier, set()).add(source)
 
+        for identifier in self.model_pins():
+            add(identifier, "用户固定")
+
         def publication(meta, stats, source):
             add((meta.get("checkpoint") or {}).get("id"), source)
             add((stats.get("pretrained_source") or {}).get("id"), source)
             for key in ("resume_checkpoint_id", "best_checkpoint_id", "latest_checkpoint_id"):
                 add(stats.get(key), source)
+            for check in stats.get("checkpoint_snapshots", []):
+                add(check["id"], source)
 
         if (self.wb.archive / "INDEX.csv").is_file():
             for entry in read_archive(self.wb.archive):

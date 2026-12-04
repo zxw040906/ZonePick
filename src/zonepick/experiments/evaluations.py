@@ -74,9 +74,11 @@ class EvaluationArchive:
         rows = [row for name in record["parts"] for row in self.rows(record, name)]
         metrics = tuple(name for name in METRICS if any(name in part["metrics"] for part in record["parts"].values()))
         summary, zones, _, _ = summarize(rows, record["parts"], (record["identity"]["mic_count"],), metrics)
+        missing = [name for name in METRICS if any(name not in part["metrics"]
+                   for part in record["parts"].values())]
         return {**record, "summary": summary, "zones": zones, "metrics": list(metrics),
-                "missing": [name for name in METRICS if any(name not in part["metrics"]
-                            for part in record["parts"].values())]}
+                "missing": [name for name in missing if name in ("stoi", "pesq_wb")],
+                "missing_amplitude": [name for name in missing if name not in ("stoi", "pesq_wb")]}
 
     def append(self, identity, run, parts, measurements, *, note, checkpoint_id, provenance=None):
         """调用者持有对应评测互斥。档案锁串行检查实验并原子发布修订。"""

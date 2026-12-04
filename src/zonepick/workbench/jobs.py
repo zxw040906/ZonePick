@@ -4,6 +4,7 @@ from dataclasses import asdict
 from datetime import datetime
 import fcntl
 import hashlib
+from functools import lru_cache
 import json
 from csv import Error as CSVError
 import math
@@ -34,6 +35,16 @@ BUILTINS = {
         ("Small", "small_v2", 1000, 128, 6200),
     )
 }
+
+
+@lru_cache(maxsize=64)
+def model_parameters(specification):
+    import torch
+    from zonepick.training.model import build_model
+
+    with torch.device("meta"):
+        model = build_model(**json.loads(specification))
+    return sum(value.numel() for value in model.parameters())
 
 
 def read(path):
@@ -206,6 +217,9 @@ class Jobs:
                 command["group_id"] = group_id
             plan["command"] = ("PYTHONPATH=src python -m zonepick train-config /dev/stdin <<'ZONEPICK_CONFIG'\n"
                                + json.dumps(command, ensure_ascii=False, indent=2) + "\nZONEPICK_CONFIG")
+        config = TrainingConfig.parse(plan["config"])
+        plan["parameters"] = model_parameters(json.dumps(config.architecture(), sort_keys=True))
+        plan["architecture"] = config.architecture()
         return plan
 
     def resolve(self, payload, *, check_resume=True):
@@ -231,9 +245,7 @@ class Jobs:
                 source_sha = source_sha or hashlib.sha256(source_path.read_bytes()).hexdigest()
                 state = read_checkpoint(source_path, source_sha)
                 spec = state["model_config"]
-                if (spec.get("name", "neural_baseline_v0") != config.model_name
-                        or spec["mic_count"] != config.mic_count
-                        or (config.model_name == "neural_baseline_v0" and spec.get("width") != 16)):
+                if spec != config.architecture():
                     raise ValueError("检查点与模型结构不兼容")
         if config.resume:
             resume_path = source_path
@@ -246,17 +258,29 @@ class Jobs:
                                      batch_size=config.batch_size, seed=config.seed, amp=config.amp, lr=config.lr)
                 if crop is not None:
                     compatibility["crop_samples"] = round(crop * 16000)
+                default_optimizer = "adam" if config.model_name == "spatialnet_small" else "adamw"
                 if (spec.get("name", "neural_baseline_v0") != config.model_name
                         or spec["mic_count"] != config.mic_count
                         or any(old.get(key) != value for key, value in compatibility.items())
                         or old.get("crop_samples") != compatibility.get("crop_samples")
-                        or (config.model_name == "spatialnet_small" and (
-                            old.get("loss") != "zone_si_sdr" or old.get("l1_weight", 0.1) != config.l1_weight
-                        ))):
+                        or old.get("loss") != (config.loss if config.loss is not None else
+                                              "zone_si_sdr" if config.model_name == "spatialnet_small" else "l1")
+                        or (config.loss is None and config.model_name == "spatialnet_small"
+                            and old.get("l1_weight", 0.1) != config.l1_weight)
+                        or old.get("optimizer", default_optimizer) != (config.optimizer or default_optimizer)
+                        or old.get("optimizer_parameters") != config.optimizer_parameters
+                        or old.get("gradient_clip", 5.0) != config.gradient_clip):
                     raise ValueError("续训须保持数据划分、模型、阵列和关键训练参数一致")
-                gamma = config.lr_decay or (0.99 if config.model_name == "spatialnet_small" else 0.995)
+                gamma = 1.0 if config.scheduler == "constant" else (config.lr_decay or (0.99 if config.model_name == "spatialnet_small" else 0.995))
                 if not math.isclose(state["scheduler"]["gamma"], gamma):
                     raise ValueError("续训须保持原学习率衰减系数")
+                from zonepick.training.dataset import FourZoneDataset
+
+                validation = FourZoneDataset(directory, "val", config.mic_count, seed=config.seed)
+                count = min(len(validation), config.validation_samples or 4 * config.batch_size)
+                indices = validation.validation_indices(count) if config.validation_samples is not None else list(range(count))
+                if state.get("validation_indices", indices) != indices:
+                    raise ValueError("续训须保持原固定验证场景集合")
                 resumed, consumed = state["step"], state["consumed"]
         steps = min(config.steps, per_epoch * config.epochs - consumed // config.batch_size) if config.epochs else config.steps
         scene_count = cfg["counts"]["train"]
@@ -310,6 +334,12 @@ class Jobs:
                         device="cuda:0" if before["amp"] else "cpu", amp=before["amp"],
                         batch_size=before["batch_size"], lr=before["lr"], seed=before["seed"],
                         lr_decay=recorded.get("scheduler_gamma"), workers=recorded.get("workers", 0),
+                        spatial_parameters={key:value for key,value in recorded.get("architecture", {}).items()
+                                            if key not in ("name", "mic_count", "width")} or None,
+                        width=meta["model"].get("width", 16), l1_weight=before.get("l1_weight", 0.1),
+                        loss=before["loss"] if isinstance(before.get("loss"), list) else None,
+                        optimizer=before.get("optimizer"), optimizer_parameters=before.get("optimizer_parameters"),
+                        gradient_clip=before.get("gradient_clip", 5.0),
                         crop_seconds=before["crop_samples"]/16000 if before.get("crop_samples") else None,
                         validation_interval=recorded.get("validation_interval"),
                         validation_samples=len(recorded["validation_indices"]) if recorded.get("validation_indices")
@@ -432,7 +462,9 @@ class Jobs:
                     continue
                 resumes.append(dict(id=identifier, config=job["config"]))
         resumes.extend(self._historical_resumes({item["id"] for item in resumes}))
-        return dict(models=MODELS, datasets=datasets, presets=BUILTINS | user, resumes=resumes, gpus=devices.inventory(self.project))
+        from zonepick.training.components import LOSSES, OPTIMIZERS, OPTIMIZER_PARAMETERS, SCHEDULERS, SPATIAL_PARAMETERS
+        return dict(components=dict(losses=LOSSES, optimizers=OPTIMIZERS, schedulers=SCHEDULERS, spatial=SPATIAL_PARAMETERS, optimizer_parameters=OPTIMIZER_PARAMETERS),
+                    models=MODELS, datasets=datasets, presets=BUILTINS | user, resumes=resumes, gpus=devices.inventory(self.project))
 
     def preset(self, name, payload):
         if not isinstance(name, str) or not name.strip() or len(name) > 48 or name in BUILTINS:
@@ -518,14 +550,14 @@ class Jobs:
                 config=dict(dataset=dataset, model_name="identity", mic_count=mic),
                 resolved=dict(dataset=str(directory), limit=limit)))
 
-    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None):
+    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None):
         from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
         from zonepick.workbench.evaluations import build_plan
 
         owner = self.research().get(experiment, include_deleted=True)
         if owner and (owner.get("deleted_at") or owner["status"] == "invalidated"):
             raise ValueError("所属实验处于回收站或已失效")
-        plan = build_plan(self, experiment, stage, role, split, start, limit, metrics, force, expected_sha256)
+        plan = build_plan(self, experiment, stage, role, split, start, limit, metrics, force, expected_sha256, expected_checkpoint)
         identity = plan["identity"]
         identifier = evaluation_id(identity)
         with lock(self.root / ".jobs.lock"):

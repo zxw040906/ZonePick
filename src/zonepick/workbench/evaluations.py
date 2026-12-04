@@ -11,6 +11,7 @@ from zonepick.evaluation.incremental import CLASSICAL, METRICS, condition, file_
 from zonepick.experiments import _bundle, read_archive
 from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
 from zonepick.workbench.jobs import local_child, lock, read
+from zonepick.workbench.model_library import snapshot_role
 
 
 def available_snapshots(jobs, experiment):
@@ -23,9 +24,12 @@ def available_snapshots(jobs, experiment):
         if meta["evaluation_protocol"] != "neural-training-validation-v1":
             continue
         stage = meta["run_id"]
-        for role in ("best", "latest"):
-            check = meta.get("checkpoint") if role == "best" else dict(
-                id=stats.get("latest_checkpoint_id"), sha256=stats.get("latest_checkpoint_sha256"))
+        checks = [("best", meta.get("checkpoint")), ("latest", dict(
+            id=stats.get("latest_checkpoint_id"), sha256=stats.get("latest_checkpoint_sha256")))]
+        checks.extend((f"{snapshot_role(check['id'])}:{check['id']}", check)
+                      for check in stats.get("checkpoint_snapshots", [])
+                      if check["id"] not in {item["id"] for _, item in checks if item})
+        for role, check in checks:
             if not check or not check["id"] or not check["sha256"]:
                 continue
             usable = True
@@ -35,15 +39,15 @@ def available_snapshots(jobs, experiment):
                 usable = False
             end_step = stats.get("end_step", meta["training_steps"])
             snapshots.append(dict(stage=stage, step=stats.get("best_checkpoint_step", end_step)
-                                  if role == "best" else end_step, role=role,
+                                  if role == "best" else check.get("step", end_step), role=role,
                                   checkpoint=check["id"], sha256=check["sha256"], exists=usable,
                                   dataset=meta["dataset_version"], mic=meta["mic_counts"][0],
                                   split_hash=meta["split_hash"]))
     return snapshots
 
 
-def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None):
-    if role not in ("best", "latest") or split not in ("val", "test"):
+def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None):
+    if not isinstance(role, str) or split not in ("val", "test"):
         raise ValueError("请选择可用的权重与验证或测试划分")
     if (type(start) is not int or start < 0 or type(limit) is not int or not 1 <= limit <= 1000
             or not isinstance(metrics, list) or any(metric not in METRICS for metric in metrics)
@@ -53,6 +57,8 @@ def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, forc
                      if item["stage"] == stage and item["role"] == role), None)
     if not snapshot or not snapshot["exists"]:
         raise ValueError("此阶段的检查点不可用")
+    if expected_checkpoint is not None and expected_checkpoint != snapshot["checkpoint"]:
+        raise ValueError("检查点 ID 与阶段记录不一致")
     path = jobs.checkpoint(snapshot["checkpoint"])
     if expected_sha256 is not None and expected_sha256 != snapshot["sha256"]:
         raise ValueError("检查点内容与阶段摘要不一致")
@@ -65,7 +71,7 @@ def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, forc
         raise ValueError("检查点和数据划分不一致")
     if config["split_hash"] != snapshot["split_hash"] or state["model_config"]["mic_count"] != snapshot["mic"]:
         raise ValueError("检查点和阶段配置不一致")
-    identity, _, neural = condition(jobs.project, dataset, config, split, start, limit, snapshot["mic"])
+    identity, _, neural = condition(jobs.project, dataset, config, split, start, limit, snapshot["mic"], state["model_config"])
     identity.update(experiment=experiment, stage=stage, weight_sha256=snapshot["sha256"],
                     model=state["model_config"], neural_version=neural)
     return dict(identity=identity, checkpoint_id=snapshot["checkpoint"], metrics=sorted(set(metrics)), force=force,
@@ -84,8 +90,13 @@ def _timing(run, workers):
 
 
 def _metric_versions(metrics):
+    from zonepick.evaluation.metrics import AMPLITUDE_FIELDS, AMPLITUDE_PROTOCOL
+
     result = {}
     for key in metrics:
+        if key in AMPLITUDE_FIELDS:
+            result[key] = AMPLITUDE_PROTOCOL
+            continue
         try:
             result[key] = version("pystoi" if key == "stoi" else "pesq")
         except PackageNotFoundError as error:

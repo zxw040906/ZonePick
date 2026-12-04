@@ -76,18 +76,21 @@ def evaluate_batch(workbench, request, path):
         raise ValueError("请选择 2 到 8 个检查点")
     keys = ("split", "start", "limit", "metrics", "force")
     scope = [request[key] for key in keys]
-    selected = [(model["stage"], model["role"], model["sha256"]) for model in models]
+    selected = [(model["stage"], model["role"], model["sha256"], model.get("checkpoint")) for model in models]
     if len(set(selected)) != len(selected):
         raise ValueError("请移除重复检查点")
-    plans = [build_plan(workbench.jobs, experiment, stage, role, *scope, digest)
-             for stage, role, digest in selected]
-    condition_keys = ("dataset", "split_hash", "split", "scene_ids", "shard_sha256", "mic_count", "reference")
+    plans = [build_plan(workbench.jobs, experiment, stage, role, *scope, digest, checkpoint)
+             for stage, role, digest, checkpoint in selected]
+    if len({plan["identity"]["weight_sha256"] for plan in plans}) != len(plans):
+        raise ValueError("请移除同一权重的重复保存身份")
+    condition_keys = ("dataset", "split_hash", "split", "scene_ids", "shard_sha256", "mic_count",
+                      "channel_ids", "reference", "alignment", "protocol", "sample_rate", "classical_version")
     if any(any(plan["identity"][key] != plans[0]["identity"][key] for key in condition_keys)
            for plan in plans[1:]):
         raise ValueError("模型对应的数据、布局、参考或场景范围不可比")
     results = []
-    for stage, role, digest in selected:
-        job = workbench.jobs.evaluate_experiment(experiment, stage, role, *scope, digest)
+    for stage, role, digest, checkpoint in selected:
+        job = workbench.jobs.evaluate_experiment(experiment, stage, role, *scope, digest, checkpoint)
         while job["status"] == "running":
             dump(path / "progress.json", dict(done=len(results), total=len(selected), run_id=job["run_id"]))
             sleep(1)

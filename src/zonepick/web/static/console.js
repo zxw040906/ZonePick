@@ -1,4 +1,5 @@
-import { modelLabel } from './models.js';
+import { trainingComponents } from './training-components.js';
+import { mountModelPicker } from './models.js';
 import { waitAction,$, api, chart, esc, note, num, options, panel, table, units, uri} from './ui.js';
 
 const post = (route, data) => api(route, null, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
@@ -53,7 +54,9 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       </div>
       <div class="row">${booleans.map(([key,label])=>`<label><input type="checkbox" name="${key}"> ${label}</label>`).join('')}</div>
       <p class="muted">步数和 Epoch 预算取先达到的一项。续训的步数表示本次新增更新。</p>
+      <div id="training-components"></div>
       <p id="train-plan"></p>
+      <details><summary>实际生效配置</summary><pre id="train-effective"></pre></details>
       <div class="row"><button type="button" id="copy-train">复制等效命令</button><button class="primary" id="start-train">开始训练</button></div>
       <details><summary>等效命令</summary><pre id="train-command"></pre></details>
       <p id="train-message" role="status"></p>
@@ -62,19 +65,39 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       <details id="job-logs"><summary>终端日志</summary><pre id="job-log"></pre></details>`)+
       '<dialog id="save-dialog" aria-label="保存正式实验"></dialog>';
   const [library, groups] = await Promise.all([api('models'),owner?api('research-groups',{id:owner}):[]]);
-  const modelOptions = library.filter(row=>row.exists);
+  const modelOptions = library.filter(row=>row.exists&&!row.integrity_error);
   const groupId = query.get('group') || '';
   const group = groups.find(item=>item.id===groupId);
+  const selectionKey=`zonepick.training.source.${owner || ''}.${groupId}`;
   const el = selector => $(selector, container);
   const form = el('#train-config');
   const field = name => form.elements.namedItem(name);
+  const components=trainingComponents(el('#training-components'),settings.components,field('model_name'));
   const sourceField = document.createElement('label');
-  sourceField.innerHTML = `预训练初始化 <select name="warm_start">${options([['','随机初始化或断点续训'],...modelOptions.map(row=>[row.id,modelLabel(row)])])}</select>`;
+  sourceField.innerHTML = `预训练初始化 <select name="warm_start"></select>`;
   field('resume').closest('label').after(sourceField);
+  const showSource=mountModelPicker(field('warm_start'),modelOptions,{empty:'随机初始化或断点续训'});
+  function mountResume() {
+    const rows=settings.resumes.map(item=>{
+      const known=modelOptions.find(row=>row.id===item.id || `archived-${row.id}`===item.id ||
+        row.id.replace(/^archived-/,'')===item.id);
+      return {id:item.id,model:item.config.model_name,configuration:item.config,
+        role:'latest',run_id:item.id.split('.')[0],sha256:'',
+        ...known,id:item.id};
+    });
+    return mountModelPicker(field('resume'),rows,{empty:'新训练'});
+  }
+  let showResume=mountResume();
   if(group) {
     const banner = document.createElement('p');
     banner.textContent = `实验组 · ${group.name}`;
     form.prepend(banner);
+    const controls=document.createElement('div');
+    controls.className='row';
+    controls.innerHTML=`<button type="button" id="group-restore">恢复实验组配置</button>
+      ${group.locked?'':'<button type="button" id="group-save-config">保存到实验组</button>'}
+      <button type="button" id="group-copy-config">复制为新组</button>`;
+    banner.after(controls);
   }
   let runs = [], selected = selectedRun, timer, disposed = false, ready = false, planSerial = 0;
   const message = (selector, value) => {el(selector).textContent=value;};
@@ -87,12 +110,13 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     field('dataset').value=settings.datasets.some(x=>x.id===value.dataset)?value.dataset:settings.datasets[0].id;
     const device=field('device');
     device.value=Array.from(device.options).some(option=>option.value===value.device&&!option.disabled)?value.device:'cpu';
-    field('resume').value=value.resume || '';
-    field('warm_start').value=value.resume?'':value.warm_start||'';
+    showResume(value.resume || '');
+    showSource(value.resume?'':value.warm_start||'');
     syncMic(value.mic_count || 8);
     numeric.forEach(([name])=>{field(name).value=value[name]??'';});
     booleans.forEach(([name])=>{field(name).checked=Boolean(value[name]);});
-    if(device.value==='cpu')field('amp').checked=false;
+    if(device.value==='cpu'&&!group)field('amp').checked=false;
+    components.apply(value);
   }
   function payload() {
     const result={};
@@ -108,7 +132,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     result.mic_count=Number(field('mic_count').value);
     numeric.forEach(([name])=>{if(field(name).value!=='')result[name]=Number(field(name).value);});
     booleans.forEach(([name])=>{result[name]=field(name).checked;});
-    return result;
+    return {...result,...components.payload()};
   }
   async function plan() {
     const serial=++planSerial;
@@ -121,26 +145,57 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       if(disposed || serial!==planSerial)return;
       message('#train-plan',`${p.train_scenes} 个训练场景 · 数据 ${units(p.dataset_bytes)} · 每 Epoch ${p.steps_per_epoch} 步 · 最多新增 ${p.planned_steps} 步、${p.samples} 样本 · 时间预算 ${p.budget_seconds??'未设'} 秒`);
       message('#train-command',p.command);
+      message('#train-effective',JSON.stringify({parameters:p.parameters,architecture:p.architecture,...p.config},null,2));
       if(p.group_name)el('#train-plan').append(` · 实验组 ${p.group_name}`);
       if(p.pretrained_source)el('#train-plan').append(` · 预训练来源 ${p.pretrained_source.step} 步 · SHA-256 ${p.pretrained_source.sha256.slice(0,12)}…`);
       ready=true;
       el('#start-train').disabled=false;
       el('#copy-train').disabled=false;
     } catch(error) {
-      if(serial===planSerial)message('#train-plan',error.message);
+      if(serial===planSerial){message('#train-plan',error.message);message('#train-effective','');}
     }
   }
+  el('#train-preset').disabled=Boolean(group);
   el('#train-preset').onchange=()=>{apply(settings.presets[el('#train-preset').value]);plan();};
   form.onchange=event=>{
     if(event.target===field('model_name'))syncMic(Number(field('mic_count').value));
     if(event.target===field('device')&&field('device').value==='cpu')field('amp').checked=false;
-    if(event.target===field('warm_start')&&field('warm_start').value)field('resume').value='';
+    if(event.target===field('warm_start')&&field('warm_start').value)showResume('');
     if(event.target===field('resume')&&field('resume').value) {
       const match=settings.resumes.find(x=>x.id===field('resume').value);
       if(match)apply({...match.config,resume:match.id});
     }
-    if(event.target.name)plan();
+    components.update();
+    if(!group&&(event.target===field('warm_start')||event.target===field('resume'))) {
+      sessionStorage.setItem(selectionKey,JSON.stringify({warm_start:field('warm_start').value,resume:field('resume').value}));
+    }
+    plan();
   };
+  if(group) {
+    el('#group-restore').onclick=()=>{apply(group.config);plan();};
+    async function saveGroup(action) {
+      try {
+        const config=payload();
+        if(config.resume)throw new Error('请先退出续训配置，再保存实验组。');
+        const saved=await post('research-groups',{id:groupId,experiment_id:owner,action,
+          name:action==='copy'?`${group.name.slice(0,74)}（副本）`:group.name,role:group.role,note:group.note,config});
+        if(action==='edit'){
+          group.config=saved.config;
+          apply(group.config);
+          message('#train-message','已保存实验组配置');
+          await plan();
+        }else{
+          const link=document.createElement('a');
+          link.href=uri('/training',{experiment:owner,group:saved.id});
+          link.dataset.nav='';
+          link.textContent='打开已复制的实验组';
+          el('#train-message').replaceChildren(link);
+        }
+      }catch(error){message('#train-message',error.message);}
+    }
+    if(!group.locked)el('#group-save-config').onclick=()=>saveGroup('edit');
+    el('#group-copy-config').onclick=()=>saveGroup('copy');
+  }
   el('#copy-train').onclick=async()=>{
     try {await navigator.clipboard.writeText(el('#train-command').textContent);message('#train-message','命令已复制');}
     catch {el('#train-command').parentElement.open=true;message('#train-message','可手动复制展开的命令');}
@@ -247,7 +302,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       act('#resume-job',async()=>{
         const resume=r.latest_checkpoint_id;
         if(!settings.resumes.some(item=>item.id===resume))settings.resumes.push({id:resume,config:job.config});
-        field('resume').innerHTML=options([['','新训练'],...settings.resumes.map(x=>[x.id,x.id])],resume);
+        showResume=mountResume();
         apply({...job.config,resume});await plan();form.scrollIntoView({behavior:'smooth'});
       });
       act('#eval-job',async()=>{
@@ -304,10 +359,17 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   el('#job-refresh').onclick=safeRefresh;
   el('#job-logs').ontoggle=safeRefresh;
   const experiment=catalog.experiments.find(e=>e.experiment_id===owner);
-  const initial = modelOptions.find(row=>row.id===query.get('pretrained'));
+  const sourceSelection=JSON.parse(sessionStorage.getItem(selectionKey)||'{}');
+  const requestedResume=query.get('resume')||(!group&&!query.has('pretrained')&&sourceSelection.resume);
+  const requestedWarm=query.get('pretrained')||(!requestedResume&&sourceSelection.warm_start);
+  const initial = !group && modelOptions.find(row=>row.id===requestedWarm);
+  const resume = settings.resumes.find(row=>row.id===requestedResume);
+  if(query.has('resume')&&!resume)message('#train-message','所选检查点没有可用的断点续训配置。');
+  if(query.has('pretrained')&&!initial)message('#train-message','所选预训练检查点不可用。');
   apply({...settings.presets.Pilot,...(experiment?.plan||{}),...(group?.config||{}),
     ...(initial?{warm_start:initial.id,model_name:initial.model,dataset:initial.dataset,mic_count:initial.mic_count}:{}),
-    ...(settings.gpus.some(g=>g.authorized)?{}:{device:'cpu',amp:false})});
+    ...(resume?{...resume.config,resume:resume.id}:{}),
+    ...(group||settings.gpus.some(g=>g.authorized)?{}:{device:'cpu',amp:false})});
   await Promise.all([plan(),safeRefresh()]);
   timer=setInterval(safeRefresh,2500);
   return ()=>{disposed=true;clearInterval(timer);};

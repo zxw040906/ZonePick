@@ -169,3 +169,33 @@ def amplitude_diagnostics(estimate, target, *, active=True, playback_gain=0.25, 
                       snr_db=10 * np.log10((target_power + epsilon) / (noise + epsilon)),
                       sd_sdr_db=10 * np.log10((gain**2 * target_power + epsilon) / (noise + epsilon)))
     return result
+
+
+# Optional fields preserve the frozen base results. The input mixture SNR already
+# occupies snr_db in historical rows.
+AMPLITUDE_FIELDS = {
+    "rms_ratio": "rms_ratio", "rms_error": "gain_error_db",
+    "signed_gain": "signed_gain", "projection_error": "signed_gain",
+    "polarity_reversed": "polarity_reversed", "output_snr_db": "snr_db",
+    "sd_sdr_db": "sd_sdr_db", "output_peak": "peak", "clip_fraction": "clip_fraction",
+}
+
+
+def amplitude_scores(metrics, target, estimate):
+    keys = [key for key in metrics if key in AMPLITUDE_FIELDS]
+    if not keys:
+        return {}
+    measures = amplitude_diagnostics(estimate, target, active=bool(np.any(target))) if estimate is not None else {}
+    output = {}
+    for key in keys:
+        value = measures.get(AMPLITUDE_FIELDS[key])
+        if value is not None:
+            value = float(value)
+            if key == "projection_error":
+                value = abs(value - 1)
+            if key == "rms_error":
+                value = abs(value)
+        output[key] = value
+        output[key + "_status"] = ("failed" if estimate is None else
+                                   "not_applicable" if value is None else "ok")
+    return output

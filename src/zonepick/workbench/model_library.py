@@ -1,0 +1,104 @@
+"""Read-only weight verification and formal metric comparisons for the model library."""
+from math import isfinite
+from statistics import mean
+
+import numpy as np
+
+from zonepick.datasets.generate import digest
+from zonepick.evaluation.incremental import file_sha
+
+
+def snapshot_role(identifier):
+    filename = identifier.partition(".")[2]
+    if filename in ("best.pt", "latest.pt"):
+        return filename.removesuffix(".pt")
+    return "snapshot" if filename.startswith("step-") else "keep"
+
+
+def checked_sha(path):
+    def signature():
+        stat = path.stat()
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+    try:
+        before = signature()
+        sha = file_sha(path)
+        return sha if signature() == before else None
+    except OSError:
+        return None
+
+
+def distribution(values):
+    p10, median, p90 = np.percentile(list(values), (10, 50, 90)).tolist()
+    return dict(p10=p10, median=median, p90=p90)
+
+
+def assessment(archive, record, *, include_values=False):
+    identity = record["identity"]
+    model = identity["model"].get("name", "neural_baseline_v0")
+    part = record["parts"].get(model)
+    if not part:
+        return None
+    rows = [row for row in archive.rows(record, model) if not row["failure"]]
+    condition = {key: value for key, value in identity.items() if key not in
+                 ("experiment", "stage", "weight_sha256", "model")}
+    metrics = {}
+    for key in ("si_sdr_db", "si_sdri_db", "stoi", "pesq_wb", "empty_power",
+                "output_snr_db", "sd_sdr_db", "rms_error", "polarity_reversed", "rtf"):
+        values = {(row["scene_id"], row["zone"]): row[key] for row in rows
+                  if row.get(key) is not None and isfinite(row[key])}
+        protocol = part.get("metric_versions", {}).get(key)
+        if not protocol:
+            protocol = record.get("provenance", {}).get("metric_versions", {}).get(key)
+        if key == "rtf":
+            timing = part["timing"]
+            if timing.get("processor") in (None, "unknown", "unrecorded"):
+                continue
+            protocol = {key: value for key, value in timing.items() if key != "run_id"}
+            values = {(scene, ""): value for scene, value in part["rtf"].items()
+                      if value is not None and isfinite(value)}
+        if values:
+            metrics[key] = dict(value=mean(values.values()), count=len(values), **distribution(values.values()),
+                                condition=digest([condition, key, protocol, sorted(values)]))
+            if include_values:
+                metrics[key]["samples"] = values
+    return dict(id=record["evaluation_id"], revision=record["revision"], split=identity["split"],
+                scenes=len(identity["scene_ids"]), reference=identity["reference"],
+                channels=identity["channel_ids"], protocol=identity["protocol"], metrics=metrics,
+                date=record["run_id"][:10] if record["run_id"][:4].isdigit() else None)
+
+
+def paired_comparison(workbench, data):
+    from zonepick.experiments.evaluations import EvaluationArchive
+
+    metric, choices = data["metric"], data["choices"]
+    if not isinstance(choices, list) or not 2 <= len(choices) <= 8:
+        raise ValueError("请选择 2 到 8 个检查点")
+    catalog = {(row["experiment_id"], row["id"], row["sha256"]): row
+               for row in workbench.checkpoints(library=True)}
+    cohorts = {}
+    for choice in choices:
+        owner, identifier, sha = (choice[key] for key in ("experiment", "id", "sha256"))
+        if (owner, identifier, sha) not in catalog:
+            raise ValueError("检查点和实验归属不匹配")
+        archive = EvaluationArchive(workbench.archive, owner)
+        record = archive.latest(choice["evaluation"])
+        if not record or record["identity"]["weight_sha256"] != sha:
+            raise ValueError("正式评测与检查点不匹配")
+        summary = assessment(archive, record, include_values=True)
+        value = summary and summary["metrics"].get(metric)
+        if value:
+            cohorts.setdefault(value["condition"], []).append((identifier, value["samples"]))
+    results = []
+    for cohort in cohorts.values():
+        if len(cohort) < 2:
+            continue
+        baseline, reference = cohort[0]
+        for identifier, values in cohort[1:]:
+            by_scene = {}
+            for (scene, zone), value in values.items():
+                by_scene.setdefault(scene, []).append(value - reference[scene, zone])
+            differences = [mean(items) for items in by_scene.values()]
+            results.append(dict(baseline=baseline, checkpoint=identifier, scenes=len(differences),
+                                **distribution(differences)))
+    return results

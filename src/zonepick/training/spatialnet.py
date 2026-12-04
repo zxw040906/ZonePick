@@ -29,11 +29,13 @@ ARCHITECTURE = dict(
 
 
 class SpatialNetSmall(nn.Module):
-    def __init__(self, mic_count=8):
+    def __init__(self, mic_count=8, **parameters):
         super().__init__()
         if mic_count != 8:
             raise ValueError("SpatialNet-small currently requires the 8-MIC layout")
-        self.network = SpatialNet(**ARCHITECTURE)
+        from zonepick.training.components import spatial_options
+
+        self.network = SpatialNet(**(ARCHITECTURE | spatial_options("spatialnet_small", parameters)))
         self.register_buffer("window", torch.hann_window(FFT_SIZE), persistent=False)
 
     def analysis(self, waveform):

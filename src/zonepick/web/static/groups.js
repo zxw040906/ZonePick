@@ -1,6 +1,10 @@
+import { trainingComponents } from './training-components.js';
 import { $, api, esc, note, options, post, uri } from './ui.js';
-import { modelLabel } from './models.js';
+import { mountModelPicker } from './models.js';
 
+const budgets=[['steps','新增步数'],['epochs','Epoch 上限'],['lr_decay','学习率衰减','any'],
+  ['validation_interval','验证间隔'],['time_budget','训练时间预算（秒）','any'],['workers','读取进程'],
+  ['keep_recent','保留最近 N 个检查点'],['keep_every','每隔 N 步长期保留']];
 const roles={baseline:'基线',control:'对照组',variant:'实验组'};
 
 export async function experimentGroups(container, entry) {
@@ -10,7 +14,7 @@ export async function experimentGroups(container, entry) {
   container.innerHTML=`<h2>实验组</h2>
     ${groups.length?'':note('既有实验记录归入默认组。')}
     ${groups.map(group=>`<div class="row group-row"><strong>${esc(group.name)}</strong>
-      <small>${roles[group.role]} · ${esc(group.config.dataset)} · ${group.config.mic_count} MIC · L1=${group.config.l1_weight}
+      <small>${roles[group.role]} · ${esc(group.config.dataset)} · ${group.config.mic_count} MIC · ${group.config.loss?esc(group.config.loss.filter(term=>term.weight>0).map(term=>`${term.weight} × ${term.id}`).join(' + ')):`L1=${group.config.l1_weight}`}
       ${group.archived?' · 已归档':group.locked?' · 配置已锁定':''}</small>
       ${group.archived?'':`<a data-nav href="${esc(uri('/training',{experiment:id,group:group.id}))}">配置训练</a>`}
       <button data-group="edit" data-id="${group.id}">编辑</button><button data-group="copy" data-id="${group.id}">复制</button>
@@ -47,12 +51,20 @@ export async function experimentGroups(container, entry) {
       <label>训练设备 <select name="device">${options([['cpu','CPU'],...settings.gpus.filter(g=>g.authorized).map(g=>[`cuda:${g.index}`,`GPU ${g.index}`])],config.device)}</select></label>
       <label><input name="amp" type="checkbox" ${config.amp?'checked':''}> AMP</label>
       <label>随机种子 <input name="seed" type="number" step="1" min="0" value="${config.seed??42}" required></label>
-      <label>预训练来源 <select name="warm_start">${options([['','随机初始化'],...library.filter(row=>row.exists).map(row=>[row.id,modelLabel(row)])],config.warm_start)}</select></label>
-      </fieldset><div class="row"><button class="primary">保存</button><button type="button" data-cancel>取消</button></div><p role="status"></p></form>`;
+      <label>预训练来源 <select name="warm_start"></select></label>
+      <details><summary>预算与检查点</summary><div class="grid train-fields">
+        ${budgets.map(([key,label,step])=>`<label>${label} <input name="${key}" type="number" min="0" step="${step||1}" value="${config[key]??(['keep_recent','workers'].includes(key)?0:'')}"></label>`).join('')}
+        <label><input name="validate_initial" type="checkbox" ${config.validate_initial?'checked':''}> 训练前验证</label>
+      </div></details><div data-components></div></fieldset><div class="row"><button class="primary">保存</button><button type="button" data-cancel>取消</button></div><p role="status"></p></form>`;
     dialog.onclose=()=>dialog.remove();
     $('[data-cancel]',dialog).onclick=()=>dialog.close();
     const fields=$('form',dialog).elements;
+    mountModelPicker(fields.warm_start,library.filter(row=>row.exists&&!row.integrity_error),
+      {empty:'随机初始化',value:config.warm_start || ''});
+    const components=trainingComponents($('[data-components]',dialog),settings.components,fields.model_name);
+    components.apply(config);
     fields.model_name.onchange=()=>{
+      components.update();
       fields.mic_count.innerHTML=options(settings.models[fields.model_name.value],fields.mic_count.value||8);
     };
     $('form',dialog).onsubmit=async event=>{
@@ -60,13 +72,14 @@ export async function experimentGroups(container, entry) {
       const data={action,experiment_id:id,id:previous?.id,name:fields.name.value,role:fields.role.value,note:fields.note.value};
       if(!locked){
         const warm=library.find(row=>row.id===fields.warm_start.value);
-        data.config={...config,dataset:fields.dataset.value,model_name:fields.model_name.value,mic_count:Number(fields.mic_count.value),
+        data.config={...config,...components.payload(),dataset:fields.dataset.value,model_name:fields.model_name.value,mic_count:Number(fields.mic_count.value),
           seed:Number(fields.seed.value),l1_weight:Number(fields.l1_weight.value),resume:null,
           batch_size:Number(fields.batch_size.value),lr:Number(fields.lr.value),
           crop_seconds:fields.crop_seconds.value===''?null:Number(fields.crop_seconds.value),
           validation_samples:fields.validation_samples.value===''?null:Number(fields.validation_samples.value),
           device:fields.device.value,amp:fields.device.value!=='cpu'&&fields.amp.checked,
-          warm_start:warm?.id??null,source_sha256:warm?.sha256??null};
+          warm_start:warm?.id??null,source_sha256:warm?.sha256??null,validate_initial:fields.validate_initial.checked,
+          ...Object.fromEntries(budgets.map(([key])=>[key,fields[key].value===''?null:Number(fields[key].value)]))};
       }
       event.submitter.disabled=true;
       try {await post('research-groups',data);dialog.close();await experimentGroups(container,entry);}

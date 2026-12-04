@@ -111,7 +111,9 @@ class Workbench:
             raise FileNotFoundError("场景分片不存在")
         return config, file, number % size
 
-    def checkpoints(self, dataset=None, mic=None, algorithm=None, *, include_id=None):
+    def checkpoints(self, dataset=None, mic=None, algorithm=None, *, include_id=None, library=False):
+        from zonepick.workbench.model_library import snapshot_role
+
         root = self.project / "checkpoints"
         output = {}
         entries = read_archive(self.archive) if (self.archive / "INDEX.csv").is_file() else []
@@ -128,8 +130,8 @@ class Workbench:
                     continue
                 latest = dict(id=stats.get("latest_checkpoint_id"), sha256=stats.get("latest_checkpoint_sha256"))
                 checks = [(meta.get("checkpoint"), "best"), (latest, "latest")]
-                checks.extend((check, "keep") for check in stats.get("checkpoint_snapshots", [])
-                              if check["id"] not in {latest["id"], (meta.get("checkpoint") or {}).get("id")})
+                checks.extend((check, snapshot_role(check["id"]))
+                              for check in stats.get("checkpoint_snapshots", []))
                 config_path = child(self.archive, *Path(exp["result_path"]).parts, "repetitions", meta["run_id"], "config.json")
                 train = read_json(config_path).get("train", {}) if config_path.is_file() else {}
                 for check, role in checks:
@@ -141,7 +143,13 @@ class Workbench:
                     if not separator:
                         continue
                     path = child(root, directory, filename)
-                    output[check["id"]] = dict(check, exists=path.is_file(), run_id=meta["run_id"],
+                    key = (exp["experiment_id"], meta["run_id"], check["id"], role) if library else check["id"]
+                    if key in output:
+                        continue
+                    output[key] = dict(check, exists=path.is_file(), run_id=meta["run_id"],
+                                               model_config=meta.get("model", {}), parameters=stats.get("parameters"),
+                                               epoch=check.get("epoch"),
+                                               status="archived",
                                                model=model, dataset=meta["dataset_version"], mic_count=meta["mic_counts"][0],
                                                experiment_id=exp["experiment_id"], group_id=stats.get("group_id"),
                                                l1_weight=train.get("l1_weight", 0.1) if model == "spatialnet_small" else None,
@@ -156,36 +164,49 @@ class Workbench:
                     or dataset and cfg["dataset"] != dataset or mic and cfg["mic_count"] != mic
                     or algorithm and cfg["model_name"] != algorithm):
                 continue
+            snapshots = {item["id"]: item for item in result.get("checkpoint_snapshots", [])}
+            checks = []
             for role in ("latest", "best"):
                 identifier = result.get(f"{role}_checkpoint_id")
-                if not identifier:
+                sha = result.get(f"{role}_checkpoint_sha256") or snapshots.get(identifier, {}).get("sha256")
+                step = result.get("best_checkpoint_step", result.get("end_step")) if role == "best" else result.get("end_step")
+                checks.append((identifier, sha, step, role))
+            checks.extend((item["id"], item["sha256"], item.get("step"),
+                           snapshot_role(item["id"]))
+                          for item in snapshots.values())
+            for identifier, sha, step, role in checks:
+                if not identifier or not sha:
                     continue
-                try:
-                    path = self.jobs.checkpoint(identifier)
-                except (OSError, ValueError):
+                owner = job.get("experiment_id")
+                key = (owner, job["run_id"], identifier, role) if library else identifier
+                if key in output:
                     continue
-                if identifier in output:
+                directory, _, filename = identifier.partition(".")
+                path = child(root, directory, filename)
+                exists = path.is_file()
+                if not exists and not library:
                     continue
-                digest = result.get(f"{role}_checkpoint_sha256") or next(
-                    (item["sha256"] for item in result.get("checkpoint_snapshots", []) if item["id"] == identifier), None)
-                if not digest:
-                    continue
-                output[identifier] = dict(id=identifier, sha256=digest, model=cfg["model_name"],
-                                          dataset=cfg["dataset"], mic_count=cfg["mic_count"],
-                                          experiment_id=job.get("experiment_id"), group_id=job.get("group_id"),
-                                          l1_weight=cfg.get("l1_weight", 0.1) if cfg["model_name"] == "spatialnet_small" else None,
-                                          bytes=path.stat().st_size, configuration=cfg,
-                                          pretrained_source=result.get("pretrained_source"),
-                                          exists=True, run_id=job["run_id"], step=result.get("best_checkpoint_step", result.get("end_step")) if role == "best"
-                                          else result.get("end_step"),
-                                          date=job["date"], status=job["status"], role=role)
+                output[key] = dict(id=identifier, sha256=sha, model=cfg["model_name"],
+                                   dataset=cfg["dataset"], mic_count=cfg["mic_count"],
+                                   experiment_id=owner, group_id=job.get("group_id"),
+                                   l1_weight=cfg.get("l1_weight", 0.1) if cfg["model_name"] == "spatialnet_small" else None,
+                                   bytes=path.stat().st_size if exists else None, configuration=cfg,
+                                   model_config=cfg.get("spatial_parameters") or {"width": cfg.get("width", 16)},
+                                   parameters=result.get("parameters"), pretrained_source=result.get("pretrained_source"),
+                                   exists=exists, run_id=job["run_id"], step=step,
+                                   date=job["date"], status=job["status"], role=role)
         return list(output.values())
 
     def models(self):
         from zonepick.experiments.evaluations import EvaluationArchive
         from zonepick.workbench.groups import Groups
 
-        rows = self.checkpoints()
+        from zonepick.workbench.model_library import assessment, checked_sha
+        from zonepick.workbench.series import training_series
+
+        rows = self.checkpoints(library=True)
+        stages = {(stage["experiment_id"], stage["run_id"]): (series, stage)
+                  for series in training_series(self.jobs, history=False) for stage in series["stages"]}
         owners = {entry["experiment_id"]: entry["number"] for entry in self.jobs.research().entries()}
         groups = Groups(self.jobs).records()
         references = self.results.reference_details()
@@ -196,22 +217,35 @@ class Workbench:
             except FileNotFoundError:
                 continue
             for record in archive.all_latest():
-                by_weight = evaluations.setdefault(owner, {})
-                by_weight.setdefault(record["identity"]["weight_sha256"], []).append(dict(
-                    id=record["evaluation_id"], revision=record["revision"],
-                    split=record["identity"]["split"], scenes=len(record["identity"]["scene_ids"]),
-                    reference=record["identity"]["reference"],
-                ))
+                if (summary := assessment(archive, record)) is not None:
+                    key = (owner, record["identity"]["weight_sha256"])
+                    evaluations.setdefault(key, []).append(summary)
+        pinned = self.results.model_pins()
         for row in rows:
             directory, _, filename = row["id"].partition(".")
+            path = child(self.project / "checkpoints", directory, filename)
+            sha = checked_sha(path) if row["exists"] else None
+            series, stage = stages.get((row["experiment_id"], row["run_id"]), ({}, {}))
             row.update(
                 experiment_number=owners.get(row["experiment_id"]),
                 group_name=groups.get(row["group_id"], {}).get("name"),
+                series_id=series.get("id", row["run_id"]),
+                series_step=series.get("step"), series_date=series.get("stages", [stage])[-1].get("date", row["date"]),
+                series_epoch=series.get("epoch"),
+                series_status=series.get("stages", [stage])[-1].get("status", row.get("status")),
                 local_path=f"checkpoints/{directory}/{filename}",
+                verified_sha256=sha if sha == row["sha256"] else None,
+                integrity_error=bool(row["exists"] and sha != row["sha256"]),
+                pinned=pinned.get(row["id"]) == row["sha256"],
                 references=sorted(references.get(row["id"], [])),
-                evaluations=evaluations.get(row["experiment_id"], {}).get(row["sha256"], []),
+                evaluations=evaluations.get((row["experiment_id"], row["sha256"]), []),
             )
         return rows
+
+    def model_comparison(self, data):
+        from zonepick.workbench.model_library import paired_comparison
+
+        return paired_comparison(self, data)
 
     @lru_cache(maxsize=4)
     def _inference_revision(self):
