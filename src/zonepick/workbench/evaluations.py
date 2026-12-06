@@ -24,6 +24,8 @@ def available_snapshots(jobs, experiment):
         if meta["evaluation_protocol"] != "neural-training-validation-v1":
             continue
         stage = meta["run_id"]
+        if jobs.invalidation(stage):
+            continue
         checks = [("best", meta.get("checkpoint")), ("latest", dict(
             id=stats.get("latest_checkpoint_id"), sha256=stats.get("latest_checkpoint_sha256")))]
         checks.extend((f"{snapshot_role(check['id'])}:{check['id']}", check)

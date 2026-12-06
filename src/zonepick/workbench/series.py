@@ -6,7 +6,7 @@ from zonepick.experiments import read_archive
 from zonepick.workbench.jobs import local_child, read
 
 
-def training_series(jobs, *, history=True):
+def training_series(jobs, *, history=True, include_invalidated=False):
     aliases = jobs.archive / "training-series.json"
     names = read(aliases) if aliases.is_file() else {}
     groups, stages = {}, {}
@@ -83,6 +83,7 @@ def training_series(jobs, *, history=True):
             start_step=start, end_step=end, steps_per_epoch=per_epoch, date=job["date"],
             epoch=statistics.get("epoch", end/per_epoch if per_epoch else None), status=job["status"],
             experiment_id=job.get("experiment_id"), group_id=job.get("group_id"), parent_run=parent_id, continuous=continuous,
+            invalidation=job.get("invalidation"),
             parent_checkpoint=resume, parent_sha256=checkpoint_sha, config=config,
             precision=meta.get("environment", {}).get("precision"),
             validation_indices=resolved.get("validation_indices"),
@@ -94,7 +95,7 @@ def training_series(jobs, *, history=True):
                         or statistics.get("ending_checkpoint_sha256")))
         stages[run_id] = stage
         group["stages"].append(stage)
-        if history:
+        if history and (include_invalidated or not job.get("invalidation")):
             path = local_child(publication, "training_history.csv")
             if not path.is_file() and publication.name == "publication":
                 path = local_child(publication.parent, "training_history.csv")
@@ -109,7 +110,13 @@ def training_series(jobs, *, history=True):
                                 and step not in (start + 1, end) and (step - start) % stride):
                             continue
                         group["history"].append(dict(row, step=step, run_id=run_id))
+    visible = []
     for group in groups.values():
+        if not include_invalidated:
+            group["stages"] = [stage for stage in group["stages"] if not stage["invalidation"]]
+        if not group["stages"]:
+            continue
+        visible.append(group)
         last = group["stages"][-1]
         group.update(step=last["end_step"], epoch=last["epoch"])
         candidates = [s for s in group["stages"] if s["best"]["id"] and
@@ -123,4 +130,4 @@ def training_series(jobs, *, history=True):
             # 同一边界的原阶段验证优先，保留原始阶段 CSV 供核对。
             unique.setdefault((row["step"], row["split"]), row)
         group["history"] = [unique[key] for key in sorted(unique)]
-    return sorted(groups.values(), key=lambda group: group["stages"][-1]["date"], reverse=True)
+    return sorted(visible, key=lambda group: group["stages"][-1]["date"], reverse=True)

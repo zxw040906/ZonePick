@@ -371,7 +371,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
 
                 self._send_json(200, Groups(workbench.jobs).list(params["id"]))
             elif route == "models":
-                self._send_json(200, workbench.models())
+                self._send_json(200, workbench.models(include_invalidated=params.get("invalidated") == "1"))
             elif route == "research-impact":
                 owner = workbench.jobs.research().get(params["id"], include_deleted=True)
                 if owner is None:
@@ -593,6 +593,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 "training-save-preview": lambda: results.preview(data["id"], data["options"]),
                 "training-save": lambda: start(workbench, "save", data) if background else results.save(data["id"], **{k: v for k, v in data.items() if k != "id"}),
                 "training-republish": lambda: workbench.jobs.retry_publication(data["id"]),
+                "training-invalidation": lambda: results.set_run_invalidation(
+                    data["id"], data["invalidated"], data.get("reason", "")),
                 "training-discard": lambda: results.discard(data["id"], data.get("confirm")),
                 "storage-cache": lambda: results.cleanup(data.get("days", 7), data.get("gib", 5), data.get("expected")),
                 "storage-checkpoints": lambda: results.historical_checkpoints(data.get("expected")),

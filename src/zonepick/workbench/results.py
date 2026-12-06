@@ -1,4 +1,5 @@
 """待处理结果的独立存储、正式导出和显式清理。"""
+from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
@@ -138,7 +139,7 @@ class Results:
     def series_stage(self, run_id):
         from zonepick.workbench.series import training_series
 
-        for series in training_series(self.jobs, history=False):
+        for series in training_series(self.jobs, history=False, include_invalidated=True):
             for index, stage in enumerate(series["stages"]):
                 if stage["run_id"] == run_id:
                     parent = series["stages"][index - 1] if stage["continuous"] else None
@@ -448,6 +449,30 @@ class Results:
             for item in candidates:
                 local_child(self.wb.cache, item["name"]).unlink()
             return dict(removed=len(candidates), bytes=preview["bytes"])
+
+    def set_run_invalidation(self, run_id, invalidated, reason=""):
+        if type(invalidated) is not bool or not isinstance(reason, str):
+            raise ValueError("无效的运行状态")
+        reason = reason.strip()
+        if invalidated and not 1 <= len(reason) <= 300:
+            raise ValueError("请填写失效原因（1–300 字）")
+        with lock(self.jobs.root / ".jobs.lock"):
+            path = local_child(self.jobs.directory(run_id), "job.json")
+            job = read(path)
+            if job["kind"] != "train" or job["status"] not in ("archived", "pending", "failed", "publication_failed"):
+                raise ValueError("只能标记已结束的训练运行")
+            previous = job.get("invalidation")
+            if invalidated and previous:
+                return previous
+            if not invalidated and not previous:
+                return None
+            timestamp = datetime.now(timezone.utc).isoformat()
+            if invalidated:
+                job["invalidation"] = dict(status="invalidated", reason=reason, at=timestamp)
+            else:
+                job["last_invalidation"] = dict(job.pop("invalidation"), restored_at=timestamp)
+            dump(path, job)
+            return job.get("invalidation")
 
     def discard(self, run_id, confirm=False):
         with lock(self.jobs.root / ".jobs.lock"):

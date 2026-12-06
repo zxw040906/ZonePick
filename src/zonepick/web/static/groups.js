@@ -13,12 +13,13 @@ export async function experimentGroups(container, entry) {
   if(!container.isConnected)return;
   container.innerHTML=`<h2>实验组</h2>
     ${groups.length?'':note('既有实验记录归入默认组。')}
-    ${groups.map(group=>`<div class="row group-row"><strong>${esc(group.name)}</strong>
+    ${groups.map(group=>`<article class="group-row"><div class="group-identity"><h3>${esc(group.name)}</h3>
       <small>${roles[group.role]} · ${esc(group.config.dataset)} · ${group.config.mic_count} MIC · ${group.config.loss?esc(group.config.loss.filter(term=>term.weight>0).map(term=>`${term.weight} × ${term.id}`).join(' + ')):`L1=${group.config.l1_weight}`}
-      ${group.archived?' · 已归档':group.locked?' · 配置已锁定':''}</small>
+      ${group.archived?' · 已归档':group.locked?' · 配置已锁定':''}</small></div><div class="row group-actions">
       ${group.archived?'':`<a data-nav href="${esc(uri('/training',{experiment:id,group:group.id}))}">配置训练</a>`}
+      <a data-nav href="${esc(uri('/models',{group:group.id}))}">模型图表</a>
       <button data-group="edit" data-id="${group.id}">编辑</button><button data-group="copy" data-id="${group.id}">复制</button>
-      ${group.archived?'':`<button data-group="archive" data-id="${group.id}">归档</button>`}</div>`).join('')}
+      ${group.archived?'':`<button data-group="archive" data-id="${group.id}">归档</button>`}</div></article>`).join('')}
     <button data-group="create" class="primary">新建实验组</button><p role="status" data-group-status></p>`;
   container.onclick=event=>{
     const button=event.target.closest('button[data-group]');
@@ -36,10 +37,10 @@ export async function experimentGroups(container, entry) {
     const dialog=document.createElement('dialog');
     dialog.className='research-dialog';
     dialog.setAttribute('aria-label','实验组配置');
-    dialog.innerHTML=`<form><label>组名 <input autofocus required maxlength="80" name="name" value="${esc(action==='copy'?previous.name+'（副本）':previous?.name||'')}"></label>
+    dialog.innerHTML=`<form><h2>实验组配置</h2><label>组名 <input autofocus required maxlength="80" name="name" value="${esc(action==='copy'?previous.name+'（副本）':previous?.name||'')}"></label>
       <label>角色 <select name="role">${options(Object.entries(roles),previous?.role||'variant')}</select></label>
       <label>研究变量与控制条件 <textarea name="note">${esc(previous?.note||'')}</textarea></label>
-      <fieldset ${locked?'disabled':''}><legend>训练条件</legend>
+      <fieldset ${locked?'disabled':''}><legend>训练条件</legend><div class="grid train-fields group-fields">
       <label>数据集 <select name="dataset">${options(settings.datasets.map(row=>row.id),config.dataset)}</select></label>
       <label>模型 <select name="model_name">${options(Object.keys(settings.models),config.model_name)}</select></label>
       <label>MIC <select name="mic_count">${options(settings.models[config.model_name]||[8],config.mic_count??8)}</select></label>
@@ -52,7 +53,7 @@ export async function experimentGroups(container, entry) {
       <label><input name="amp" type="checkbox" ${config.amp?'checked':''}> AMP</label>
       <label>随机种子 <input name="seed" type="number" step="1" min="0" value="${config.seed??42}" required></label>
       <label>预训练来源 <select name="warm_start"></select></label>
-      <details><summary>预算与检查点</summary><div class="grid train-fields">
+      </div><details><summary>预算与检查点</summary><div class="grid train-fields">
         ${budgets.map(([key,label,step])=>`<label>${label} <input name="${key}" type="number" min="0" step="${step||1}" value="${config[key]??(['keep_recent','workers'].includes(key)?0:'')}"></label>`).join('')}
         <label><input name="validate_initial" type="checkbox" ${config.validate_initial?'checked':''}> 训练前验证</label>
       </div></details><div data-components></div></fieldset><div class="row"><button class="primary">保存</button><button type="button" data-cancel>取消</button></div><p role="status"></p></form>`;

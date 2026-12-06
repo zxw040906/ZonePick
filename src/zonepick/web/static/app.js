@@ -16,27 +16,38 @@ let dispose;
 let generation = 0;
 const content = $('#content');
 function navigation(path) {
-  $('#sidebar').innerHTML = `<a class="brand" href="/" data-nav aria-label="ZonePick 首页">${icon('wave')}<span><b>ZonePick</b><small>车载区域拾音科研平台</small></span></a><nav>${Object.entries(pages).map(([href,[name,cn,en]])=>`<a data-nav href="${href}" aria-label="${cn}" title="${cn}" ${path===href?'class="active" aria-current="page"':''}>${icon(name)}<span><strong>${cn}</strong></span></a>`).join('')}</nav><footer>ZonePick</footer>`;
+  const link = href => {
+    const [name, label] = pages[href];
+    return `<a data-nav href="${href}" aria-label="${label}" title="${label}" ${path===href?'class="active" aria-current="page"':''}>${icon(name)}<span>${label}</span></a>`;
+  };
+  $('#sidebar').innerHTML = `<a class="brand" href="/" data-nav aria-label="ZonePick 首页">
+    <span class="brand-mark">${icon('wave')}</span><span class="brand-text"><b>ZonePick</b><small>车载区域拾音科研平台</small></span></a>
+    <nav aria-label="工作台导航">
+      ${link('/')}
+      <div class="nav-group"><span class="nav-label">科研工作流</span>${['/experiments','/models','/training','/scene'].map(link).join('')}</div>
+      <div class="nav-group"><span class="nav-label">资源与环境</span>${['/datasets','/system'].map(link).join('')}</div>
+    </nav>`;
 }
-async function topbar() {
-  const results = await Promise.allSettled([api('system'),api('datasets'),api('research')]);
-  const [system, data, archive] = results.map(r=>r.value);
-  const dataset = data ? preferredDataset(data.versions) : null;
-  const train = system?.training;
-  $('#topbar').innerHTML = [
-    ['folder',`Git ${system?.git || '不可读取'}`],
-    ['db',`数据集 ${dataset?.id || '暂无'}`],
-    ['flask',`最近实验 ${[...(archive?.experiments||[])].sort((a,b)=>(b.date||'').localeCompare(a.date||''))[0]?.number || '暂无'}`],
-    ['layers',train?.status==='running' ? `训练 ${train.step}/${train.target_step}` : system ? 'ZonePick 训练未检测到活动任务' : '训练状态不可用'],
-    ['cpu',`物理 GPU ${system?.gpu.length ?? '—'} 张`]
-  ].map(([name,value])=>`<span class="chip">${icon(name)}${esc(value)}</span>`).join('')+`<div class="appearance"><button id="tasks-button">任务中心</button><label>外观 <select id="appearance"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
-    <label><input type="checkbox" id="density"> 紧凑</label></div>`;
+function bindAppearance() {
   $('#tasks-button').onclick=taskCenter;
   const appearance=$('#appearance'), density=$('#density');
   appearance.value=localStorage.getItem('zonepick.theme')||'system';
   density.checked=localStorage.getItem('zonepick.density')==='compact';
   appearance.onchange=()=>{localStorage.setItem('zonepick.theme',appearance.value);applyAppearance();};
   density.onchange=()=>{localStorage.setItem('zonepick.density',density.checked?'compact':'comfortable');applyAppearance();};
+}
+async function topbar() {
+  const results = await Promise.allSettled([api('system'),api('datasets'),api('research')]);
+  const [system, data, archive] = results.map(r=>r.value);
+  const dataset = data ? preferredDataset(data.versions) : null;
+  const train = system?.training;
+  const recent = [...(archive?.experiments||[])].sort((a,b)=>(b.date||'').localeCompare(a.date||''))[0];
+  $('#project-status').innerHTML = [
+    ['db',dataset?.id || '暂无数据集'],
+    ['flask',recent?.number || '暂无实验'],
+    ['layers',train?.status==='running' ? `训练 ${train.step}/${train.target_step}` : system ? '训练空闲' : '训练状态不可用'],
+    ['cpu',`主机 GPU ${system?.gpu.length ?? '—'} 张`]
+  ].map(([name,value])=>`<span class="chip">${icon(name)}${esc(value)}</span>`).join('');
 }
 function taskCenter() {
   if($('#task-center'))return;
@@ -79,6 +90,7 @@ function applyAppearance(){
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyAppearance);
 applyAppearance();
+bindAppearance();
 async function navigate() {
   const current = ++generation;
   dispose?.();

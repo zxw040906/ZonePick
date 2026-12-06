@@ -1,4 +1,4 @@
-import { $, api, esc, hero, note, options, post, table, uri } from './ui.js';
+import { $, api, chart, esc, hero, note, options, post, table, uri } from './ui.js';
 import { envelope } from './time-series.js';
 
 const metricLabels = {
@@ -6,6 +6,9 @@ const metricLabels = {
   output_snr_db:'SNR (dB)', sd_sdr_db:'SD-SDR (dB)', rms_error:'RMS 幅度偏差 (dB)',
   polarity_reversed:'极性反转率', empty_power:'空区功率', rtf:'CPU RTF'
 };
+const validationMetrics = {loss:'验证 Loss',si_sdr_db:'验证 SI-SDR (dB)',si_sdri_db:'验证 SI-SDRi (dB)',empty_power:'验证空区功率'};
+const lowerIsBetter=new Set(['rms_error','polarity_reversed','empty_power','rtf']);
+const checkpointRole = role => ({best:'训练验证最佳 (best)',latest:'最新检查点 (latest)',keep:'保留检查点',snapshot:'固定快照'})[role.split(':')[0]] || role;
 const family = row => ({spatialnet_small:'SpatialNet-small', neural_baseline_v0:'CNN'})[row.model] || row.model;
 const loss = row => Array.isArray(row.configuration?.loss)
   ? row.configuration.loss.filter(item=>item.weight>0).map(item=>`${item.weight} × ${item.id} [${item.region}]`).join(' + ')
@@ -23,7 +26,7 @@ const valueLabel = value => value.toLocaleString(undefined,{maximumSignificantDi
 const status = row => row.integrity_error ? '摘要异常' : row.exists ? '本地可用' : '文件缺失';
 
 export function modelLabel(row) {
-  return [owner(row),family(row),stepLabel(row),row.role,loss(row)].filter(Boolean).join(' · ');
+  return [owner(row),family(row),stepLabel(row),checkpointRole(row.role),loss(row)].filter(Boolean).join(' · ');
 }
 
 export function groupModels(rows) {
@@ -58,12 +61,13 @@ export function mountModelPicker(select, rows, {empty='选择检查点', value=s
   summary.className='checkpoint-summary';
   select.parentElement.querySelector('.checkpoint-summary')?.remove();
   select.after(summary);
-  function update(next) {
+  function update(next, resetSeries=false) {
+    if(resetSeries)series.value='';
     const chosen=byValue.get(next);
     if(chosen)series.value=seriesKey(chosen);
     const item=bySeries.find(item=>item.key===series.value);
     select.innerHTML=options([['',empty],...(item?.weights || []).flatMap(weight=>weight.aliases.map(row=>[
-      key(row),`${stepLabel(row)} · ${row.role.split(':')[0]} · ${row.sha256.slice(0,12)}`
+      key(row),`${stepLabel(row)} · ${checkpointRole(row.role)} · ${row.sha256.slice(0,12)}`
     ]))],next);
     summary.textContent=chosen?`SHA-256 ${chosen.sha256.slice(0,12)}… · ${loss(chosen)}`:'';
     summary.title=chosen?JSON.stringify(chosen.configuration || chosen.model_config || {},null,2):'';
@@ -83,30 +87,47 @@ function pickerSignal(select) {
 }
 
 function trend(points, metric) {
-  if(points.length<2)return '';
   const rows=points.filter(row=>Number.isFinite(row.step)).sort((a,b)=>a.step-b.step);
-  if(rows.length<2)return '';
+  if(!rows.length)return '';
   const first=rows[0].step,last=rows.at(-1).step;
-  if(last===first)return '';
   const values=rows.map(r=>r.value), min=Math.min(...values), max=Math.max(...values);
-  const coords=envelope(rows,'step','value',first,last,700).map(row=>
-    `${52+620*(row.step-first)/(last-first)},${105-92*(row.value-min)/(max-min||1)}`).join(' ');
+  const x=row=>first===last?362:52+620*(row.step-first)/(last-first);
+  const y=row=>min===max?60:105-92*(row.value-min)/(max-min);
+  const plotted=envelope(rows,'step','value',first,last,700);
+  const coords=plotted.map(row=>`${x(row)},${y(row)}`).join(' ');
   return `<svg class="model-trend" viewBox="0 0 720 135" role="img" aria-label="${esc(metricLabels[metric])} 随实际训练步数变化">
-    <path d="M52 10V108H672" fill="none" stroke="currentColor"/><polyline points="${coords}" fill="none" stroke="var(--blue)" stroke-width="2"/>
-    <text x="48" y="122">${first}</text><text x="672" y="122" text-anchor="end">${last} 步</text>
-    <text x="0" y="16">${valueLabel(max)}</text><text x="0" y="108">${valueLabel(min)}</text></svg>`;
+    <path d="M52 10V108H672" fill="none" stroke="currentColor"/>
+    ${first===last?'':`<polyline points="${coords}" fill="none" stroke="var(--blue)" stroke-width="2"/>`}
+    ${plotted.map(row=>`<circle data-point="${esc(row.key)}" cx="${x(row)}" cy="${y(row)}" r="5" fill="var(--blue)"><title>${row.step} 步 · ${valueLabel(row.value)}</title></circle>`).join('')}
+    <text x="${first===last?362:52}" y="127">${first} 步</text>${first===last?'':`<text x="672" y="127" text-anchor="end">${last} 步</text>`}
+    ${min===max?`<text x="3" y="63">${valueLabel(min)}</text>`: `<text x="3" y="16">${valueLabel(max)}</text><text x="3" y="108">${valueLabel(min)}</text>`}</svg>`;
 }
 
-export async function models(view) {
-  const rows=await api('models');
+export async function models(view, query = new URLSearchParams()) {
+  const trash=query.get('trash')==='1';
+  const catalog=await api('models',trash?{invalidated:1}:null);
+  const rows=trash?catalog.filter(row=>row.invalidation).sort((a,b)=>
+    b.invalidation.at.localeCompare(a.invalidation.at)):catalog;
   const series=groupModels(rows);
   const saved=JSON.parse(sessionStorage.getItem('zonepick.models') || '{}');
+  const group=query.get('group');
   const comparison=new Set(saved.comparison||[]);
+  let historyRequest;
+  let validationMetric='loss';
+  let checkpointFilter='all';
   let active=series.find(item=>item.key===saved.series), checkpoint=saved.checkpoint, page=0, seriesPage=0;
-  view.innerHTML=hero('模型库','','')+`<div class="panel toolbar">
-    <label>搜索系列 <input type="search" id="model-search" value="${esc(saved.search||'')}"></label>
+  const run=query.get('run');
+  if(group||run){
+    active=series.find(item=>item.weights.some(weight=>weight.aliases.some(row=>
+      run?row.run_id===run:row.group_id===group)));
+    checkpoint=run?active?.weights.flatMap(weight=>weight.aliases).find(row=>row.run_id===run)?.id:'';
+  }
+  view.innerHTML=hero(trash?'运行回收站':'模型库','',trash?'已失效的训练运行，可查看原因并恢复。':'')+`<div class="panel toolbar">
+    <a data-nav href="${esc(uri('/models',{...(group?{group}:{}),...(trash?{}:{trash:1})}))}">${trash?'返回模型库':'运行回收站'}</a>
+    <label>搜索系列 <input type="search" id="model-search" value="${esc(group||run||trash?'':saved.search||'')}"></label>
     <label>视图 <select id="model-layout">${options([['list','紧凑列表'],['cards','卡片']],saved.layout)}</select></label>
     <label>评价指标 <select id="model-metric">${options(Object.entries(metricLabels),saved.metric||'si_sdri_db')}</select></label>
+    ${group?'<a data-nav href="/models">查看全部训练系列</a>':''}
     <label>排序 <select id="model-order">${options([['desc','指标降序'],['asc','指标升序'],['step','训练步数']],saved.order)}</select></label>
     </div><div id="model-list" class="stack"></div><div id="model-series-nav" class="row"></div>
     <section id="model-series-detail" class="panel" hidden></section>
@@ -116,7 +137,7 @@ export async function models(view) {
   const detail=el('#model-series-detail');
   function store() {
     sessionStorage.setItem('zonepick.models',JSON.stringify({series:active?.key,checkpoint,comparison:[...comparison],
-      search:el('#model-search').value,layout:el('#model-layout').value,metric:metric(),order:el('#model-order').value}));
+      search:group||run||trash?saved.search:el('#model-search').value,layout:el('#model-layout').value,metric:metric(),order:el('#model-order').value}));
   }
   function comparisons(item) {
     const cohorts=new Map();
@@ -133,31 +154,40 @@ export async function models(view) {
   }
   function renderList() {
     const list=el('#model-list'), search=el('#model-search').value.trim().toLowerCase();
-    const matches=series.filter(({row})=>[owner(row),family(row),row.dataset,loss(row),row.series_id].join(' ').toLowerCase().includes(search));
+    const matches=series.filter(({row})=>(!group||row.group_id===group)&&[owner(row),family(row),row.dataset,loss(row),row.series_id].join(' ').toLowerCase().includes(search));
+    if(list.contains(detail))list.after(detail);
     list.classList.toggle('model-cards',el('#model-layout').value==='cards');
     list.innerHTML=matches.slice(seriesPage*20,seriesPage*20+20).map((item,index)=>{
       const {row,weights}=item;
       const lastEvaluation=weights.flatMap(weight=>weight.aliases.flatMap(row=>row.evaluations.map(ev=>ev.date))).filter(Boolean).sort().at(-1);
       const cohort=comparisons(item)[0];
       const scores=cohort?.points.map(point=>point.value) || [];
-      const best=scores.length?(el('#model-order').value==='asc'?Math.min(...scores):Math.max(...scores)):null;
-      return `<section class="panel model-row"><button data-series="${seriesPage*20+index}" aria-pressed="${active===item}">${esc(family(row))} · ${esc(owner(row)||'待归档')}</button>
+      const best=scores.length?(lowerIsBetter.has(metric())?Math.min(...scores):Math.max(...scores)):null;
+      return `<section class="panel model-row"><div class="row between"><h2>${esc(owner(row)||'待归档')} · ${esc(family(row))}${row.invalidation?' · 已失效':''}</h2>
+        <button data-series="${seriesPage*20+index}" aria-expanded="${active===item}" aria-controls="model-series-detail">${active===item?'收起检查点':'展开检查点与图表'}</button></div>
         <small>${esc(row.dataset)} · ${row.mic_count} MIC · ${esc(structure(row))} · ${esc(loss(row))} · ${esc(row.series_status||'已归档')} ·
         ${stepLabel({step:row.series_step ?? weights.reduce((maximum,weight)=>Math.max(maximum,weight.aliases[0].step||0),0)})}
         ${row.configuration?.seed==null?'':` · Seed ${row.configuration.seed}`}
         ${row.pretrained_source?.sha256?` · 预训练 ${esc(row.pretrained_source.sha256.slice(0,8))}`:''}
         ${row.parameters==null?'':` · ${row.parameters.toLocaleString()} 参数`}
         ${row.series_epoch==null?'':` · Epoch ${row.series_epoch}`} · 检查点 ${weights.length} · 已评测 ${weights.filter(w=>w.aliases.some(r=>r.evaluations?.length)).length}
-        · 最近训练 ${esc(row.series_date||row.date)}${lastEvaluation?` · 最近正式评测 ${esc(lastEvaluation)}`:''}
+        · 最近训练 ${esc(row.series_date||row.date)}${row.invalidation?' · 移入 '+esc(new Date(row.invalidation.at).toLocaleString()):''}${lastEvaluation?` · 最近正式评测 ${esc(lastEvaluation)}`:''}
         ${best==null?'':` · ${esc(metricLabels[metric()])} ${valueLabel(best)}（${cohort.evaluation.scenes} 场景）`}</small></section>`;
     }).join('')||note('没有符合搜索条件的训练系列');
     list.onclick=event=>{
       const button=event.target.closest('[data-series]');
       if(!button)return;
-      active=matches[Number(button.dataset.series)];
-      checkpoint=''; page=0; store(); renderList(); renderSeries();
-      detail.scrollIntoView({block:'nearest'});
+      const index=button.dataset.series;
+      const clicked=matches[Number(index)];
+      active=active===clicked?null:clicked;
+      checkpoint=''; checkpointFilter='all'; page=0; store(); renderList(); renderSeries();
+      list.querySelector(`[data-series="${index}"]`)?.focus({preventScroll:true});
+      if(active)detail.scrollIntoView({block:'nearest'});
     };
+    const index=matches.indexOf(active);
+    const anchor=list.querySelector(`[data-series="${index}"]`);
+    if(anchor)anchor.closest('.model-row').after(detail);
+    else list.after(detail);
     const nav=el('#model-series-nav');
     nav.innerHTML=`<button data-prev ${seriesPage===0?'disabled':''}>上一页</button><span>${matches.length} 个训练系列</span>
       <button data-next ${(seriesPage+1)*20>=matches.length?'disabled':''}>下一页</button>`;
@@ -167,10 +197,40 @@ export async function models(view) {
   function renderSeries() {
     detail.hidden=!active;
     if(!active)return;
-    detail.innerHTML=`<h2>${esc(family(active.row))} · ${esc(owner(active.row)||'待归档')}</h2>
-      <div class="toolbar"><label>搜索检查点 <input id="checkpoint-search" type="search" placeholder="步数、身份、摘要"></label>
+    const selectedSeries=active;
+    detail.innerHTML=`<div class="toolbar">
+      <label>检查点身份 <select id="checkpoint-role">${options([['all','全部'],['best','训练验证最佳 (best)'],['latest','最新检查点 (latest)'],['other','快照与其他']],checkpointFilter)}</select></label>
+      <label>搜索检查点 <input id="checkpoint-search" type="search" placeholder="步数或摘要"></label>
+      <label>正式评测指标 <select id="checkpoint-metric">${options(Object.entries(metricLabels),metric())}</select></label>
       <label>正式评测条件 <select id="model-cohort"></select></label></div>
-      <div id="model-trend"></div><div id="model-checkpoints"></div><div id="model-checkpoint-detail"></div>`;
+      <p class="muted">best 由训练内验证 Loss 选出。latest 指最近保存的训练状态。正式评测指标按同条件、同权重摘要展示。</p>
+      <div id="model-trend"></div><div id="model-checkpoints"></div><div id="model-checkpoint-detail"></div>
+      <details class="model-validation"><summary>查看训练内验证曲线</summary>
+      <div class="toolbar"><label>训练内指标 <select>${options(Object.entries(validationMetrics),validationMetric)}</select></label></div>
+      <p class="muted">固定裁剪验证的观测按训练步数展示。正式评测结果见上方。</p><div data-validation-chart></div></details>`;
+    const validation=el('.model-validation'), validationSelect=$('select',validation);
+    async function renderValidation() {
+      const target=$('[data-validation-chart]',validation);
+      target.innerHTML=note('正在读取训练内验证观测…');
+      try {
+        historyRequest ||= api('training-series').catch(error=>{historyRequest=null;throw error;});
+        const histories=await historyRequest;
+        if(!validation.isConnected || selectedSeries!==active)return;
+        const series=histories.find(series=>series.id===(active.row.series_id || active.row.run_id));
+        const rows=series?.history.filter(row=>row.split==='val') || [];
+        if(!rows.length){target.innerHTML=note('该系列没有可用的训练内验证观测');return;}
+        const selected=validationSelect.value;
+        target.innerHTML=chart(rows,{x:'step',y:selected,group:'split',label:'累计步数',unit:validationMetrics[selected],numeric:true,breakBy:'run_id'});
+      }catch(error){target.innerHTML=note(error.message,true);}
+    }
+    validation.ontoggle=()=>{if(validation.open)renderValidation();};
+    validationSelect.onchange=()=>{validationMetric=validationSelect.value;renderValidation();};
+    el('#checkpoint-metric').onchange=event=>{
+      el('#model-metric').value=event.target.value;
+      page=0; store(); renderSeries(); renderComparison();
+      el('#checkpoint-metric').focus();
+    };
+    el('#checkpoint-role').onchange=event=>{checkpointFilter=event.target.value;page=0;renderWeights();};
     const cohorts=comparisons(active), cohort=el('#model-cohort');
     cohort.innerHTML=options(cohorts.map(({evaluation,points},i)=>[i,
       `${evaluation.split} · ${evaluation.scenes} 场景 · ${points[0].count} 有效 · ${evaluation.channels.join('/')} · ${evaluation.reference} · ${points[0].condition.slice(0,8)}`]));
@@ -179,29 +239,60 @@ export async function models(view) {
       const table=el('#model-checkpoints'), selected=cohorts[Number(cohort.value)];
       const scores=new Map(selected?.points.map(point=>[point.key,point.value]));
       const values=[...scores.values()];
-      const best=values.length?(el('#model-order').value==='asc'?Math.min(...values):Math.max(...values)):null;
-      el('#model-trend').innerHTML=selected
-        ? `<p>正式评测 · ${esc(selected.evaluation.protocol)}${cohorts.length>1?' · 条件按数据划分、场景、布局、参考、指标协议及有效样本分组':''}</p>${trend(selected.points,metric())}`
-        : note('所选指标暂无正式评测记录');
+      const best=values.length?(lowerIsBetter.has(metric())?Math.min(...values):Math.max(...values)):null;
       const order=el('#model-order').value, search=el('#checkpoint-search').value.trim().toLowerCase();
       const sort=(a,b)=>order==='step'?0:
         !scores.has(a.key)||!scores.has(b.key)?Number(scores.has(b.key))-Number(scores.has(a.key)):
           (scores.get(a.key)-scores.get(b.key))*(order==='asc'?1:-1);
-      const weights=active.weights.filter(w=>w.aliases.some(r=>[r.id,r.role,r.step,r.sha256].join(' ').toLowerCase().includes(search)))
+      const weights=active.weights.filter(w=>w.aliases.some(r=>{
+        const role=r.role.split(':')[0];
+        const matches=checkpointFilter==='all'||checkpointFilter===role||
+          (checkpointFilter==='other'&&!['best','latest'].includes(role));
+        return matches && [r.id,r.role,checkpointRole(r.role),r.step,r.sha256].join(' ').toLowerCase().includes(search);
+      }))
         .sort((a,b)=>sort(a,b)||(a.aliases[0].step??Infinity)-(b.aliases[0].step??Infinity));
+      const keys=new Set(weights.map(weight=>weight.key));
+      const points=selected?.points.filter(point=>keys.has(point.key)) || [];
+      const plot=el('#model-trend');
+      plot.innerHTML=points.length
+        ? `<p>正式评测 · ${esc(selected.evaluation.protocol)} · 点击数据点查看检查点</p>${trend(points,metric())}`
+        : note(selected?'筛选范围内暂无该条件的正式评测数据':'所选指标暂无正式评测记录');
+      function selectWeight(weight) {
+        const aliases=weight.aliases;
+        checkpoint=(aliases.find(row=>row.role===checkpointFilter)||aliases[0]).id;
+        store();
+        renderWeights();
+        renderCheckpoint();
+      }
+      plot.onclick=event=>{
+        const point=event.target.closest('[data-point]');
+        const index=weights.findIndex(weight=>weight.key===point?.dataset.point);
+        if(index<0)return;
+        page=Math.floor(index/15);
+        selectWeight(weights[index]);
+        el('#model-checkpoint-detail').scrollIntoView({block:'nearest'});
+      };
       if(page*15>=weights.length)page=0;
       const visible=weights.slice(page*15,page*15+15);
-      table.innerHTML=`<ul class="checkpoint-list">${visible.map((weight,index)=>{
+      table.innerHTML=`<div class="table-wrap"><table class="checkpoint-table"><thead><tr><th>训练步数与摘要</th><th>检查点身份</th>
+        <th>${esc(metricLabels[metric()])}</th><th>文件状态</th></tr></thead><tbody>${visible.map((weight,index)=>{
         const row=weight.aliases[0], matches=weight.aliases.some(r=>r.id===checkpoint);
-        return `<li><button data-weight="${index}" aria-pressed="${matches}">${stepLabel(row)} · ${esc([...new Set(weight.aliases.map(r=>r.role))].join(' / '))}
-        · ${row.sha256.slice(0,12)}</button><span>${esc(status(row))} · ${row.evaluations.length?'已评测':'未评测'}
-        ${weight.aliases.some(r=>r.references.length)?' · 受保护':''}${weight.aliases.some(r=>r.pinned)?' · 已固定':''}
-        ${scores.has(weight.key)?' · '+valueLabel(scores.get(weight.key))+(scores.get(weight.key)===best?' · 本条件指标最优':''):''}</span></li>`;
-      }).join('')}</ul><div class="row"><button data-prev ${page===0?'disabled':''}>上一页</button>
+        const roles=[...new Set(weight.aliases.map(r=>checkpointRole(r.role)))];
+        return `<tr><td><button data-weight="${index}" aria-pressed="${matches}">${stepLabel(row)} · ${esc(row.sha256.slice(0,12))}</button></td>
+          <td>${esc(roles.join(' / '))}</td>
+          <td>${scores.has(weight.key)?valueLabel(scores.get(weight.key))+(scores.get(weight.key)===best?' · 同条件最优':''):
+            row.evaluations.length?'当前条件无该指标':'未评测'}</td>
+          <td>${esc(status(row))}${weight.aliases.some(r=>r.references.length)?' · 受保护':''}
+          ${weight.aliases.some(r=>r.pinned)?' · 已固定':''}</td></tr>`;
+      }).join('')}</tbody></table></div>${weights.length?'':note('没有符合筛选条件的检查点')}
+      <div class="row"><button data-prev ${page===0?'disabled':''}>上一页</button>
       <span>${weights.length} 个检查点</span><button data-next ${(page+1)*15>=weights.length?'disabled':''}>下一页</button></div>`;
       table.onclick=event=>{
         const button=event.target.closest('[data-weight]');
-        if(button){checkpoint=visible[Number(button.dataset.weight)].aliases[0].id;store();renderWeights();renderCheckpoint();}
+        if(button){
+          selectWeight(visible[Number(button.dataset.weight)]);
+          table.querySelector(`[data-weight="${button.dataset.weight}"]`)?.focus();
+        }
         if(event.target.matches('[data-prev],[data-next]')){page+=event.target.matches('[data-next]')?1:-1;renderWeights();}
       };
     }
@@ -212,10 +303,11 @@ export async function models(view) {
   }
   function renderComparison() {
     const host=el('#model-comparison');
-    host.hidden=!comparison.size;
+    host.hidden=trash||!comparison.size;
     if(host.hidden)return;
     const cohorts=new Map();
     const selected=rows.filter(row=>comparison.has(JSON.stringify([seriesKey(row),row.id,row.sha256])));
+    if(!selected.length){host.hidden=true;return;}
     for(const row of selected) {
       for(const ev of row.evaluations) {
         const score=ev.metrics[metric()];
@@ -260,13 +352,15 @@ export async function models(view) {
     const resume=uri('/training',{resume:row.id,experiment:row.experiment_id||'',group:row.group_id||''});
     const comparisonKey=JSON.stringify([active.key,row.id,row.sha256]);
     host.innerHTML=`<h3>检查点详情 · ${stepLabel(row)}</h3>
-      <label>文件身份 <select id="model-alias">${options([...new Map(weight.aliases.map(r=>[r.id,`${r.role} · ${r.local_path}`]))],row.id)}</select></label>
+      <label>文件身份 <select id="model-alias">${options([...new Map(weight.aliases.map(r=>[r.id,`${checkpointRole(r.role)} · ${r.local_path}`]))],row.id)}</select></label>
       <p>SHA-256 <code>${esc(row.sha256)}</code> · ${esc(status(row))}</p>
-      <div class="row">${usable(row)?`<a data-nav href="${esc(scene)}">场景试听</a><a data-nav href="${esc(train)}">预训练初始化</a>
+      ${row.invalidation?note('已失效 · '+row.invalidation.reason):''}
+      <div class="row">${!trash&&usable(row)?`<a data-nav href="${esc(scene)}">场景试听</a><a data-nav href="${esc(train)}">预训练初始化</a>
       <button id="model-pin">${row.pinned?'取消固定':'固定常用模型'}</button>`:''}
-      ${row.experiment_id?`<a data-nav href="${esc(evaluation)}">CPU 评测 / 补充指标</a>`:''}
-      ${usable(row)&&row.role==='latest'?`<a data-nav href="${esc(resume)}">加载断点续训配置</a>`:''}
-      <button id="model-compare">${comparison.has(comparisonKey)?'移出对照':'加入实验组对照'}</button>
+      ${!trash&&row.experiment_id?`<a data-nav href="${esc(evaluation)}">CPU 评测 / 补充指标</a>`:''}
+      ${!trash&&usable(row)&&row.role==='latest'?`<a data-nav href="${esc(resume)}">加载断点续训配置</a>`:''}
+      ${trash?'':`<button id="model-compare">${comparison.has(comparisonKey)?'移出对照':'加入实验组对照'}</button>`}
+      ${row.can_invalidate?`<button id="model-invalidate" ${trash?'':'class="destructive"'}>${trash?'恢复运行…':'移入运行回收站…'}</button>`:''}
       <button id="model-copy">复制 ID 和路径</button><span role="status" id="model-action"></span></div>
       ${row.evaluations.map(ev=>`<p>${ev.scenes} 场景 · ${esc(ev.split)} · ${esc(ev.reference)} · 修订 ${ev.revision}</p>
         <p>${Object.entries(ev.metrics).map(([key,result])=>`${esc(metricLabels[key])} ${valueLabel(result.value)}（${result.count} 有效，中位数 ${valueLabel(result.median)}）`).join(' · ')}</p>`).join('')}
@@ -276,10 +370,41 @@ export async function models(view) {
       try {await navigator.clipboard.writeText(`${row.id}\n${row.local_path}`);el('#model-action').textContent='已复制';}
       catch(error){el('#model-action').textContent=error.message;}
     };
-    el('#model-compare').onclick=()=>{
+    const compare=el('#model-compare');
+    if(compare)compare.onclick=()=>{
       if(comparison.has(comparisonKey))comparison.delete(comparisonKey);
       else comparison.add(comparisonKey);
       store();renderCheckpoint();renderComparison();
+    };
+    const manage=el('#model-invalidate');
+    if(manage)manage.onclick=()=>{
+      const dialog=document.createElement('dialog');
+      dialog.className='research-dialog';
+      dialog.setAttribute('aria-labelledby','run-trash-title');
+      dialog.innerHTML=`<form>
+        <h2 id="run-trash-title">${trash?'恢复训练运行':'移入运行回收站'}</h2>
+        <p>${esc(owner(row))} · ${stepLabel(row)}</p><small>${esc(row.run_id)}</small>
+        <p>${trash?'恢复后，该运行的检查点会重新出现在模型选择中。':'这次运行的全部检查点会退出日常模型选择。权重、日志和正式归档保留，可以从运行回收站恢复。'}</p>
+        ${trash?'':`<label>失效原因 <textarea name="reason" maxlength="300" rows="3" required></textarea></label>`}
+        <div class="row"><button type="button" autofocus>取消</button>
+        <button type="submit" class="${trash?'':'destructive'}">${trash?'恢复运行':'移入回收站'}</button></div>
+        <p role="status"></p></form>`;
+      dialog.onclose=()=>dialog.remove();
+      $('button[type=button]',dialog).onclick=()=>dialog.close();
+      $('form',dialog).onsubmit=async event=>{
+        event.preventDefault();
+        event.submitter.disabled=true;
+        try {
+          await post('training-invalidation',{id:row.run_id,invalidated:!trash,reason:$('textarea',dialog)?.value||''});
+          dialog.close();
+          await models(view,query);
+        }catch(error){
+          $('[role=status]',dialog).textContent=error.message;
+          event.submitter.disabled=false;
+        }
+      };
+      view.append(dialog);
+      dialog.showModal();
     };
     const pin=el('#model-pin');
     if(pin)pin.onclick=async()=>{

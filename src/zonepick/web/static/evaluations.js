@@ -142,7 +142,7 @@ export function evaluationPanel(container, experiment, initialStage, initialChec
     const running=stageTasks.some(task=>task.status==='running');
     form.querySelectorAll('button').forEach(button=>{button.disabled=requesting||running||!current.exists||!Object.keys(current.counts).length;});
     if (!current.exists) message.textContent='本机缺少该权重，可以查看已有档案。';
-    const comparison=record ? data.records.filter(row=>row.parts.identity.key===record.parts.identity.key &&
+    const comparison=record ? data.records.filter(row=>!row.invalidation&&row.parts.identity.key===record.parts.identity.key &&
         row.identity.neural_version===record.identity.neural_version)
       .flatMap(row=>row.summary.filter(value=>value.algorithm===(row.identity.model.name || 'neural_baseline_v0')).map(value=>({
         ...value, ...Object.fromEntries(optional.map(([key])=>[key,summaryValue(value,key)])),

@@ -9,7 +9,14 @@
 <body>
 <aside id="sidebar"></aside>
 <div class="workspace">
-<header id="topbar" aria-label="项目状态"></header>
+<header id="topbar" aria-label="工作台工具栏">
+  <div id="project-status" aria-label="项目状态"></div>
+  <div class="appearance">
+    <button id="tasks-button">任务中心</button>
+    <label>外观 <select id="appearance"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+    <label class="density-control"><input type="checkbox" id="density"> 紧凑</label>
+  </div>
+</header>
 <main id="content" aria-live="polite"></main>
 </div>
 </body>

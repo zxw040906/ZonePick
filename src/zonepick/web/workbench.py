@@ -111,7 +111,7 @@ class Workbench:
             raise FileNotFoundError("场景分片不存在")
         return config, file, number % size
 
-    def checkpoints(self, dataset=None, mic=None, algorithm=None, *, include_id=None, library=False):
+    def checkpoints(self, dataset=None, mic=None, algorithm=None, *, include_id=None, library=False, include_invalidated=False):
         from zonepick.workbench.model_library import snapshot_role
 
         root = self.project / "checkpoints"
@@ -122,6 +122,9 @@ class Workbench:
                 continue
             for run in read_archive(self.archive, exp["experiment_id"])["runs"]:
                 meta = run["metadata"]
+                invalidation = self.jobs.invalidation(meta["run_id"])
+                if invalidation and not include_invalidated:
+                    continue
                 stats = run.get("statistics.json") or {}
                 model = meta.get("model", {}).get("name", "neural_baseline_v0")
                 if ((algorithm and model != algorithm) or meta.get("training_steps") == 0
@@ -149,7 +152,7 @@ class Workbench:
                     output[key] = dict(check, exists=path.is_file(), run_id=meta["run_id"],
                                                model_config=meta.get("model", {}), parameters=stats.get("parameters"),
                                                epoch=check.get("epoch"),
-                                               status="archived",
+                                               status="archived", invalidation=invalidation,
                                                model=model, dataset=meta["dataset_version"], mic_count=meta["mic_counts"][0],
                                                experiment_id=exp["experiment_id"], group_id=stats.get("group_id"),
                                                l1_weight=train.get("l1_weight", 0.1) if model == "spatialnet_small" else None,
@@ -160,7 +163,8 @@ class Workbench:
         for job in self.jobs.list():
             cfg = job["config"]
             result = job.get("result") or {}
-            if (job["kind"] != "train" or job["status"] not in ("pending", "archived", "publication_failed")
+            invalidation = job.get("invalidation")
+            if (invalidation and not include_invalidated or job["kind"] != "train" or job["status"] not in ("pending", "archived", "publication_failed")
                     or dataset and cfg["dataset"] != dataset or mic and cfg["mic_count"] != mic
                     or algorithm and cfg["model_name"] != algorithm):
                 continue
@@ -194,17 +198,17 @@ class Workbench:
                                    model_config=cfg.get("spatial_parameters") or {"width": cfg.get("width", 16)},
                                    parameters=result.get("parameters"), pretrained_source=result.get("pretrained_source"),
                                    exists=exists, run_id=job["run_id"], step=step,
-                                   date=job["date"], status=job["status"], role=role)
+                                   date=job["date"], status=job["status"], role=role, invalidation=invalidation)
         return list(output.values())
 
-    def models(self):
+    def models(self, *, include_invalidated=False):
         from zonepick.experiments.evaluations import EvaluationArchive
         from zonepick.workbench.groups import Groups
 
         from zonepick.workbench.model_library import assessment, checked_sha
         from zonepick.workbench.series import training_series
 
-        rows = self.checkpoints(library=True)
+        rows = self.checkpoints(library=True, include_invalidated=include_invalidated)
         stages = {(stage["experiment_id"], stage["run_id"]): (series, stage)
                   for series in training_series(self.jobs, history=False) for stage in series["stages"]}
         owners = {entry["experiment_id"]: entry["number"] for entry in self.jobs.research().entries()}
@@ -221,12 +225,14 @@ class Workbench:
                     key = (owner, record["identity"]["weight_sha256"])
                     evaluations.setdefault(key, []).append(summary)
         pinned = self.results.model_pins()
+        managed = {job["run_id"]: job for job in self.jobs.list()}
         for row in rows:
             directory, _, filename = row["id"].partition(".")
             path = child(self.project / "checkpoints", directory, filename)
             sha = checked_sha(path) if row["exists"] else None
             series, stage = stages.get((row["experiment_id"], row["run_id"]), ({}, {}))
             row.update(
+                can_invalidate=managed.get(row["run_id"], {}).get("status") in ("archived", "pending", "failed", "publication_failed"),
                 experiment_number=owners.get(row["experiment_id"]),
                 group_name=groups.get(row["group_id"], {}).get("name"),
                 series_id=series.get("id", row["run_id"]),
@@ -407,6 +413,7 @@ class Workbench:
         records = []
         for item in archive.all_latest():
             record = archive.describe(item)
+            record["invalidation"] = self.jobs.invalidation(item["identity"]["stage"])
             record["revisions"] = [{name: revision[name] for name in ("revision", "run_id", "note", "provenance")}
                                    for revision in archive.revisions(item["evaluation_id"])]
             records.append(record)
@@ -468,6 +475,7 @@ class Workbench:
         root = self.archive / result["experiment"]["result_path"]
         result["description"] = (root / "README.md").read_text(encoding="utf-8")
         for run in result["runs"]:
+            run["invalidation"] = self.jobs.invalidation(run["metadata"]["run_id"])
             directory = child(root, "repetitions", run["metadata"]["run_id"])
             run["config"] = read_json(directory / "config.json")
             review = directory / "stage_review.md"

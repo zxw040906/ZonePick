@@ -48,13 +48,21 @@ export async function dashboard(view) {
   const loss=trainingRun?.config?.train?.loss;
   const lossLabel={l1:'L1 Loss',mse:'MSE Loss',zone_si_sdr:'四区联合 Loss'}[loss] || '验证 Loss';
   const count=data.versions.reduce((sum,v)=>sum+(v.quality.scenes || 0),0);
-  view.innerHTML=hero('ZonePick','车载区域拾音科研平台','真实场景、实验档案与模型训练的统一科研工作台。',true)+
-  `<nav class="toolbar quick-links" aria-label="常用操作"><a data-nav href="/scene">场景试听</a><a data-nav href="/training">配置训练</a><a data-nav href="/models">浏览模型库</a>${trainingEntry?`<a data-nav href="${esc(expLink(trainingEntry))}">查看最近训练实验</a>`:''}</nav><div class="grid four">${card('db','数据集状态',`${count.toLocaleString()} 场景`,`${data.versions.length} 个生成版本 · ${data.resources.filter(r=>r.available).length} 个原始资源目录可用`)}
-  ${card('layers','训练状态',sys.training?'运行中':'当前空闲',sys.training?.run_id || trainingEntry?.number || '暂无历史训练')}
+  view.innerHTML=`<section class="hero overview-header">
+    <div><h1>项目总览</h1><p>查看科研实验、模型训练和数据集的最新状态。</p></div>
+    <nav class="toolbar quick-links" aria-label="常用操作">
+      <a class="primary-link" data-nav href="/experiments">${icon('flask')}科研实验</a>
+      <a data-nav href="/training">${icon('layers')}配置训练</a>
+      <a data-nav href="/models">${icon('folder')}模型库</a>
+      <a data-nav href="/scene">${icon('wave')}场景试听</a>
+    </nav>
+  </section>
+  <div class="grid four overview-stats">${card('db','数据集状态',`${count.toLocaleString()} 场景`,`${data.versions.length} 个生成版本 · ${data.resources.filter(r=>r.available).length} 个原始资源目录可用`)}
+  ${card('layers','训练状态',sys.training?.status==='running'?'运行中':'当前空闲',sys.training?.run_id || trainingEntry?.number || '暂无历史训练')}
   ${card('chart','最近评测',latestEvaluation?.number || '暂无',latestEvaluation?.dataset_version || '等待评测')}
   ${card('folder','实验档案',`${list.length} 条实验`,newest(list)[0]?.number || '暂无实验')}</div>
-  <div class="grid dashrow">${panel('target','基准评测进展','Benchmark Progress',datasetProgress(data))}
-  ${panel('flask','最近实验','Latest Experiments',`<div class="grid ${list.length>1?'three':''}">${recent(list).slice(0,3).map(item=>expCard(item)).join('') || note('暂无实验')}</div>`)}</div>
+  <div class="grid dashrow overview-work">${panel('target','数据集生成进度','',datasetProgress(data))}
+  ${panel('flask','最近实验','Latest Experiments',`<div class="overview-recent">${recent(list).slice(0,3).map(item=>expCard(item)).join('') || note('暂无实验')}</div>`)}</div>
   <div class="grid dashbottom">${panel('chart','性能对比','Performance Comparison',mainRun?`<div class="row between"><small>${esc(comparison.number||comparison.experiment_id)} · ${esc(comparison.dataset_version)} · ${esc(comparison.evaluation_protocol)}</small><select id="dash-metric" aria-label="性能指标"><option value="si_sdr_db">SI-SDR</option><option value="si_sdri_db">SI-SDRi</option></select></div><div id="dash-chart"></div>`:note('暂无可比的多布局实验'))}
   ${panel('layers','模型验证','Model Validation',history.length?chart(history,{x:'step',y:'loss',group:'split',label:'步数',unit:lossLabel,numeric:true}):note('暂无验证历史'))}</div>`;
   const control=$('#dash-metric',view);
@@ -99,7 +107,10 @@ export async function experiments(view, query) {
       const detail=await archive(id,true);
       if(request!==requestId||!view.isConnected)return;
       const entry=detail.experiment;
-      const best=compareRun(detail) || detail.runs.at(-1);
+      const groups=entry.number&&!trash?await api('research-groups',{id}).catch(()=>[]):[];
+      if(request!==requestId||!view.isConnected)return;
+      const groupNames=new Map(groups.map(group=>[group.id,group.name]));
+      const best=compareRun(detail) || detail.runs.filter(run=>!run.invalidation).at(-1) || detail.runs.at(-1);
       target.innerHTML=`<section class="panel"><div class="row between"><h2>${icon('flask')} ${esc(entry.number||id)} · ${esc(title(entry))}</h2>${badge(entry.status)}</div>
       <div class="row">${[routes[entry.route]||'公共研究',...((entry.tags||[]).map(t=>catalog.tags[t]).filter(Boolean))].map(label=>`<span class="chip">${esc(label)}</span>`).join('')}</div>
       <div class="toolbar">${!entry.number?'':trash?`<button id="research-restore">恢复实验</button>${detail.runs.length||entry.linked_runs?.length?'':'<button id="research-purge">永久删除空白计划</button>'}`:
@@ -115,7 +126,9 @@ export async function experiments(view, query) {
         <button>开始评测</button><small id="classical-status"></small></form></details>`}
       <label>运行记录 <select id="exp-run">${options(detail.runs.map((run,i)=>{
         const stats=run['statistics.json']||{};
-        return [run.metadata.run_id,run.history?.length?`训练阶段 ${i+1} · ${stats.start_step??0}–${stats.end_step??run.metadata.training_steps} 步`:
+        const group=groupNames.get(stats.group_id) || stats.group_name;
+        const range=`${stats.start_step??0}–${stats.end_step??run.metadata.training_steps} 步${run.invalidation?' · 已失效':''}`;
+        return [run.metadata.run_id,run.history?.length?`${group || '训练记录 '+(i+1)} · ${range} · ${run.metadata.date} · ${run.metadata.run_id.slice(-8)}`:
           `运行 ${i+1} · ${run.metadata.date} · ${run.metadata.dataset_version}`];
       }),best?.metadata.run_id)}</select></label></section>
       ${!trash&&entry.number?'<section class="panel" id="experiment-groups"></section>':''}
@@ -170,7 +183,7 @@ export async function experiments(view, query) {
         if(!run){el('#run-detail').innerHTML=note('暂无运行记录');return;}
         const rows=run['summary.csv']||[], matrix=run['crosstalk_matrix.json']||{};
         const download=name=>uri('/api/v2/export',{id,run:run.metadata.run_id,file:name});
-        el('#run-detail').innerHTML=`${run.stage_review?panel('folder','阶段说明','',`${markdown(run.stage_review)}`):''}<div class="grid two">
+        el('#run-detail').innerHTML=`${run.invalidation?note('已失效 · '+run.invalidation.reason):''}${run.stage_review?panel('folder','阶段说明','',`${markdown(run.stage_review)}`):''}<div class="grid two">
         ${panel('chart','MIC 数量与性能','Performance',`<div class="row"><select id="experiment-metric" aria-label="指标"><option value="si_sdr_db">SI-SDR</option><option value="si_sdri_db">SI-SDRi</option><option value="rtf">RTF</option></select><select id="experiment-algorithm" aria-label="算法">${options([['','全部算法'],...new Set(rows.map(r=>r.algorithm))])}</select></div><div id="experiment-chart"></div>`)}
         ${panel('chart','四区串扰','Crosstalk',`<select id="heat-condition" aria-label="串扰条件">${options(Object.keys(matrix))}</select><div id="heatmap"></div>`)}</div>
         ${panel('chart','算法对比','Summary',table(rows,metrics))}

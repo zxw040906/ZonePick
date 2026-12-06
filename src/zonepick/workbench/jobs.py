@@ -119,6 +119,19 @@ class Jobs:
     def directory(self, run_id):
         return local_child(self.root, run_id)
 
+    def invalidation(self, run_id):
+        try:
+            job = read(local_child(self.directory(run_id), "job.json"))
+        except FileNotFoundError:
+            return None
+        return job.get("invalidation")
+
+    def ensure_checkpoint_active(self, identifier):
+        run_id = identifier.partition(".")[0]
+        original = run_id.removeprefix("archived-")
+        if self.invalidation(run_id) or (original != run_id and self.invalidation(original)):
+            raise ValueError("检查点所属运行已失效，请先恢复运行")
+
     def get(self, run_id):
         directory = self.directory(run_id)
         job = read(local_child(directory, "job.json"))
@@ -237,6 +250,7 @@ class Jobs:
         source_id = config.resume or config.warm_start
         source_sha = None
         if source_id:
+            self.ensure_checkpoint_active(source_id)
             source_path = self.checkpoint(source_id)
             source_sha = config.source_sha256
             if check_resume:
@@ -319,7 +333,7 @@ class Jobs:
                 meta = run["metadata"]
                 stats = run.get("statistics.json") or {}
                 identifier = stats.get("latest_checkpoint_id") or (meta.get("checkpoint") or {}).get("id")
-                if not identifier or identifier in existing:
+                if not identifier or identifier in existing or self.invalidation(meta["run_id"]):
                     continue
                 try:
                     self.checkpoint(identifier)
@@ -454,7 +468,8 @@ class Jobs:
                 datasets.append(dict(id=path.name, counts=info["config"]["counts"]))
         resumes = []
         for job in self.list():
-            if job["kind"] == "train" and job["status"] in ("pending", "archived", "failed", "publication_failed"):
+            if (job["kind"] == "train" and not job.get("invalidation")
+                    and job["status"] in ("pending", "archived", "failed", "publication_failed")):
                 identifier = f'{job["run_id"]}.latest.pt'
                 try:
                     self.checkpoint(identifier)
@@ -533,6 +548,7 @@ class Jobs:
             check = (source.get("result") or {}).get("best_checkpoint_id")
             if not check:
                 raise ValueError("当前运行没有最佳检查点")
+            self.ensure_checkpoint_active(check)
             path = self.checkpoint(check)
             dataset, _ = self.dataset(config["dataset"])
             return self._spawn("evaluate", dict(config=config, resolved=dict(dataset=str(dataset),
@@ -561,6 +577,7 @@ class Jobs:
         identity = plan["identity"]
         identifier = evaluation_id(identity)
         with lock(self.root / ".jobs.lock"):
+            self.ensure_checkpoint_active(plan["checkpoint_id"])
             existing = next((job for job in self.list() if job.get("evaluation_id") == identifier
                              and job["status"] == "running"), None)
             if existing:

@@ -360,3 +360,42 @@ def test_group_warm_start_uses_pinned_source_and_new_optimizer(tmp_path):
     with pytest.raises(ValueError, match="锁定"):
         groups.mutate(dict(action="edit", experiment_id=owner, id=group["id"], name=group["name"],
                            config=config | dict(seed=5)))
+
+
+def test_archived_run_recycle_bin_preserves_checkpoint_and_allows_restore(tmp_path):
+    wb = fixture_workbench(tmp_path)
+    run_id = "archived-wrong-run"
+    directory = wb.jobs.directory(run_id)
+    directory.mkdir(parents=True)
+    weights = wb.results.checkpoint_dir(run_id)
+    weights.mkdir(parents=True)
+    checkpoint = weights / "latest.pt"
+    checkpoint.write_bytes(b"test checkpoint")
+    digest = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+    identifier = f"{run_id}.latest.pt"
+    cfg = asdict(TrainingConfig.parse({"dataset": "pilot_v2"}))
+    jobs.dump(directory / "job.json", dict(kind="train", status="archived", config=cfg,
+              run_id=run_id, date="2026-12-06", result=dict(end_step=4198,
+              latest_checkpoint_id=identifier, latest_checkpoint_sha256=digest)))
+
+    assert [row["id"] for row in wb.models()] == [identifier]
+    with pytest.raises(ValueError, match="失效原因"):
+        wb.results.set_run_invalidation(run_id, True, " ")
+    state = wb.results.set_run_invalidation(run_id, True, "训练预算选错")
+    assert state["status"] == "invalidated"
+    assert wb.jobs.get(run_id)["status"] == "archived"
+    assert wb.models() == []
+    assert wb.checkpoints(include_id=identifier) == []
+    assert all(item["id"] != identifier for item in wb.jobs.settings()["resumes"])
+    recycled, = wb.models(include_invalidated=True)
+    assert recycled["invalidation"] == state
+    assert recycled["can_invalidate"]
+    assert training_series(wb.jobs) == []
+    with pytest.raises(ValueError, match="所属运行已失效"):
+        wb.jobs.resolve(cfg | {"resume": identifier})
+    assert checkpoint.read_bytes() == b"test checkpoint"
+
+    assert wb.results.set_run_invalidation(run_id, False) is None
+    assert wb.jobs.get(run_id)["last_invalidation"]["reason"] == "训练预算选错"
+    assert [row["id"] for row in wb.models()] == [identifier]
+    assert checkpoint.read_bytes() == b"test checkpoint"
