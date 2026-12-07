@@ -1,0 +1,1737 @@
+{
+  "Public": {
+    "evaluated": "2026-12-02_185510_SpatialNet-small_8MIC_small_v2_108000steps_e74257e8.best.pt",
+    "revision": "000001-2026-12-07_131400_SpatialNet-small_8MIC_small_v2_32val_d34dd3f2.json",
+    "evaluation_id": "EVAL-b680eda152be683e9988016377f013528e2762b2aaa168cf3d222c8c6fb7eee8",
+    "object_sha256": "8e201fc75cab3f2ab72d948f0ecfb70c08fa842193be56b48f2f1c78148e3a3c",
+    "condition": {
+      "algorithms": {
+        "das": {
+          "n_fft": 512,
+          "sound_speed": 343.0
+        },
+        "identity": {},
+        "mvdr": {
+          "cov_estimate": "sample",
+          "diagonal_load": 0.01,
+          "n_fft": 512,
+          "noise_frame_quantile": 0.3,
+          "sound_speed": 343.0
+        }
+      },
+      "alignment": "representative_point_tdoa",
+      "channel_ids": [
+        "M0",
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M7"
+      ],
+      "classical_version": "4358e360144b8084e7894c5d7fb4f558b75dc03342a109b97e48823f934d6a86",
+      "dataset": "small_v2",
+      "experiment": "EXP-0017",
+      "mic_count": 8,
+      "model": {
+        "mic_count": 8,
+        "name": "spatialnet_small"
+      },
+      "neural_version": "8adf3997db7f46851c3e9b5d9254dc5769144595769acff5a929c6292a15cb5f",
+      "protocol": "four-zone-development-v1",
+      "reference": "physical-M0-reverberant-v1",
+      "sample_rate": 16000,
+      "scene_ids": [
+        "val-000000",
+        "val-000001",
+        "val-000002",
+        "val-000003",
+        "val-000004",
+        "val-000005",
+        "val-000006",
+        "val-000007",
+        "val-000008",
+        "val-000009",
+        "val-000010",
+        "val-000011",
+        "val-000012",
+        "val-000013",
+        "val-000014",
+        "val-000015",
+        "val-000016",
+        "val-000017",
+        "val-000018",
+        "val-000019",
+        "val-000020",
+        "val-000021",
+        "val-000022",
+        "val-000023",
+        "val-000024",
+        "val-000025",
+        "val-000026",
+        "val-000027",
+        "val-000028",
+        "val-000029",
+        "val-000030",
+        "val-000031"
+      ],
+      "shard_sha256": {
+        "val-000000": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000001": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000002": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000003": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000004": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000005": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000006": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000007": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000008": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000009": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000010": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000011": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000012": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000013": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000014": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000015": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000016": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000017": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000018": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000019": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000020": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000021": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000022": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000023": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000024": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000025": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000026": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000027": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000028": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000029": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000030": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000031": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f"
+      },
+      "split": "val",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "stage": "2026-12-02_185510_SpatialNet-small_8MIC_small_v2_108000steps_e74257e8",
+      "weight_sha256": "0230e51c1864896c9fe3d3095937137e18692c7f07c3fa43239a01381e685fb9"
+    },
+    "best_latest_same_step": false,
+    "best_latest_inference_equal": false,
+    "snapshots": {
+      "best.pt": {
+        "file": "best.pt",
+        "step": 116000,
+        "sha256": "0230e51c1864896c9fe3d3095937137e18692c7f07c3fa43239a01381e685fb9",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000
+        },
+        "tensor_sha256": "cba44f73e00f5466e9c8604a89696fdd24cc552b9a6d990ba72700829160b714"
+      },
+      "latest.pt": {
+        "file": "latest.pt",
+        "step": 120000,
+        "sha256": "85031da06503e0fd7ac4558921bfef8c836670caadd9670270a546d3fc9d772e",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000
+        },
+        "tensor_sha256": "9078cc60cf0c795c9bb0e755b16e29dd4252cf05fd67901d6edcbdb21b61095c"
+      }
+    },
+    "training": {
+      "dataset_version": "small_v2",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "batch_size": 2,
+      "seed": 42,
+      "amp": true,
+      "lr": 0.001,
+      "loss": "zone_si_sdr",
+      "crop_samples": 64000
+    },
+    "provenance": {
+      "group_id": null,
+      "pretrained_source": null,
+      "resume_checkpoint_id": "2026-12-02_174811_SpatialNet-small_8MIC_small_v2_4000steps_8027d200.latest.pt",
+      "resume_checkpoint_sha256": "dce7449dde6ac0350754c03149712c31680af26b878b391c5c64897dff33ca61",
+      "start_step": 12000,
+      "end_step": 120000
+    }
+  },
+  "A1000": {
+    "evaluated": "2026-12-04_171356_SpatialNet-small_8MIC_small_v2_1000steps_309ea031.best.pt",
+    "revision": "000001-2026-12-04_200524_SpatialNet-small_8MIC_small_v2_32val_f0d902b7.json",
+    "evaluation_id": "EVAL-375f7a9af06a1bd47a695943081a0467091d7b8fa2db697a7ba53469de29e1d2",
+    "object_sha256": "75e32fc5c6ebdfe5af320a2db71296d28af7c75849215fadda9bcf76a01d371b",
+    "condition": {
+      "algorithms": {
+        "das": {
+          "n_fft": 512,
+          "sound_speed": 343.0
+        },
+        "identity": {},
+        "mvdr": {
+          "cov_estimate": "sample",
+          "diagonal_load": 0.01,
+          "n_fft": 512,
+          "noise_frame_quantile": 0.3,
+          "sound_speed": 343.0
+        }
+      },
+      "alignment": "representative_point_tdoa",
+      "channel_ids": [
+        "M0",
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M7"
+      ],
+      "classical_version": "4358e360144b8084e7894c5d7fb4f558b75dc03342a109b97e48823f934d6a86",
+      "dataset": "small_v2",
+      "experiment": "R-a93ac905fe9041d5829cfe8ab60feb43",
+      "mic_count": 8,
+      "model": {
+        "mic_count": 8,
+        "name": "spatialnet_small"
+      },
+      "neural_version": "8adf3997db7f46851c3e9b5d9254dc5769144595769acff5a929c6292a15cb5f",
+      "protocol": "four-zone-development-v1",
+      "reference": "physical-M0-reverberant-v1",
+      "sample_rate": 16000,
+      "scene_ids": [
+        "val-000000",
+        "val-000001",
+        "val-000002",
+        "val-000003",
+        "val-000004",
+        "val-000005",
+        "val-000006",
+        "val-000007",
+        "val-000008",
+        "val-000009",
+        "val-000010",
+        "val-000011",
+        "val-000012",
+        "val-000013",
+        "val-000014",
+        "val-000015",
+        "val-000016",
+        "val-000017",
+        "val-000018",
+        "val-000019",
+        "val-000020",
+        "val-000021",
+        "val-000022",
+        "val-000023",
+        "val-000024",
+        "val-000025",
+        "val-000026",
+        "val-000027",
+        "val-000028",
+        "val-000029",
+        "val-000030",
+        "val-000031"
+      ],
+      "shard_sha256": {
+        "val-000000": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000001": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000002": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000003": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000004": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000005": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000006": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000007": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000008": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000009": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000010": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000011": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000012": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000013": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000014": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000015": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000016": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000017": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000018": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000019": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000020": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000021": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000022": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000023": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000024": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000025": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000026": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000027": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000028": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000029": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000030": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000031": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f"
+      },
+      "split": "val",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "stage": "2026-12-04_171356_SpatialNet-small_8MIC_small_v2_1000steps_309ea031",
+      "weight_sha256": "179bac64826e9f0025e9a4c9ac92ac8dd71ecb494920a9c217c793033cf64a03"
+    },
+    "best_latest_same_step": true,
+    "best_latest_inference_equal": true,
+    "snapshots": {
+      "best.pt": {
+        "file": "best.pt",
+        "step": 1000,
+        "sha256": "179bac64826e9f0025e9a4c9ac92ac8dd71ecb494920a9c217c793033cf64a03",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 0.1
+        },
+        "tensor_sha256": "8c8c68d3a8280c4301d03ba172279ad0dce75f9dfecf7c588416800dd6d4f667"
+      },
+      "latest.pt": {
+        "file": "latest.pt",
+        "step": 1000,
+        "sha256": "fbb0332f58ff13d8b781f1d494afe12ea082242ad867fc627bae409f85e48ac9",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 0.1
+        },
+        "tensor_sha256": "8c8c68d3a8280c4301d03ba172279ad0dce75f9dfecf7c588416800dd6d4f667"
+      }
+    },
+    "training": {
+      "dataset_version": "small_v2",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "batch_size": 2,
+      "seed": 42,
+      "amp": true,
+      "lr": 0.0001,
+      "loss": "zone_si_sdr",
+      "crop_samples": 64000,
+      "l1_weight": 0.1
+    },
+    "provenance": {
+      "group_id": "G-d03c60059619485e96378c675d2a4fa7",
+      "pretrained_source": {
+        "id": "2026-12-02_185510_SpatialNet-small_8MIC_small_v2_108000steps_e74257e8.best.pt",
+        "sha256": "0230e51c1864896c9fe3d3095937137e18692c7f07c3fa43239a01381e685fb9",
+        "step": 116000
+      },
+      "resume_checkpoint_id": null,
+      "resume_checkpoint_sha256": null,
+      "start_step": 0,
+      "end_step": 1000
+    }
+  },
+  "B1000": {
+    "evaluated": "2026-12-04_172106_SpatialNet-small_8MIC_small_v2_1000steps_a0ea802d.best.pt",
+    "revision": "000001-2026-12-04_201228_SpatialNet-small_8MIC_small_v2_32val_fea6cff9.json",
+    "evaluation_id": "EVAL-88211e114427b104dff0a3af43b6fb72a8aa366852c830d001b1d1a3f640cce0",
+    "object_sha256": "92d0014b363f884c182a70a904eeaa4d6665ef782995d8920f34aebeeb38e346",
+    "condition": {
+      "algorithms": {
+        "das": {
+          "n_fft": 512,
+          "sound_speed": 343.0
+        },
+        "identity": {},
+        "mvdr": {
+          "cov_estimate": "sample",
+          "diagonal_load": 0.01,
+          "n_fft": 512,
+          "noise_frame_quantile": 0.3,
+          "sound_speed": 343.0
+        }
+      },
+      "alignment": "representative_point_tdoa",
+      "channel_ids": [
+        "M0",
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M7"
+      ],
+      "classical_version": "4358e360144b8084e7894c5d7fb4f558b75dc03342a109b97e48823f934d6a86",
+      "dataset": "small_v2",
+      "experiment": "R-a93ac905fe9041d5829cfe8ab60feb43",
+      "mic_count": 8,
+      "model": {
+        "mic_count": 8,
+        "name": "spatialnet_small"
+      },
+      "neural_version": "8adf3997db7f46851c3e9b5d9254dc5769144595769acff5a929c6292a15cb5f",
+      "protocol": "four-zone-development-v1",
+      "reference": "physical-M0-reverberant-v1",
+      "sample_rate": 16000,
+      "scene_ids": [
+        "val-000000",
+        "val-000001",
+        "val-000002",
+        "val-000003",
+        "val-000004",
+        "val-000005",
+        "val-000006",
+        "val-000007",
+        "val-000008",
+        "val-000009",
+        "val-000010",
+        "val-000011",
+        "val-000012",
+        "val-000013",
+        "val-000014",
+        "val-000015",
+        "val-000016",
+        "val-000017",
+        "val-000018",
+        "val-000019",
+        "val-000020",
+        "val-000021",
+        "val-000022",
+        "val-000023",
+        "val-000024",
+        "val-000025",
+        "val-000026",
+        "val-000027",
+        "val-000028",
+        "val-000029",
+        "val-000030",
+        "val-000031"
+      ],
+      "shard_sha256": {
+        "val-000000": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000001": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000002": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000003": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000004": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000005": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000006": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000007": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000008": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000009": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000010": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000011": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000012": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000013": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000014": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000015": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000016": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000017": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000018": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000019": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000020": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000021": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000022": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000023": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000024": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000025": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000026": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000027": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000028": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000029": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000030": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000031": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f"
+      },
+      "split": "val",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "stage": "2026-12-04_172106_SpatialNet-small_8MIC_small_v2_1000steps_a0ea802d",
+      "weight_sha256": "8b8b9b493e5ae32f1d8459821b738b28eb09ef589e37fd8f7fd2ab5e3fd34096"
+    },
+    "best_latest_same_step": true,
+    "best_latest_inference_equal": true,
+    "snapshots": {
+      "best.pt": {
+        "file": "best.pt",
+        "step": 1000,
+        "sha256": "8b8b9b493e5ae32f1d8459821b738b28eb09ef589e37fd8f7fd2ab5e3fd34096",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 0.5
+        },
+        "tensor_sha256": "2141544e71faf83fe8f2e2ad878562ae3289a6012168ccec12b601021333d9a2"
+      },
+      "latest.pt": {
+        "file": "latest.pt",
+        "step": 1000,
+        "sha256": "1f9d6044d6abd1775d37e2b87627ad1d94b2a0f71394a27e74b5b9d239af0ddf",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 0.5
+        },
+        "tensor_sha256": "2141544e71faf83fe8f2e2ad878562ae3289a6012168ccec12b601021333d9a2"
+      }
+    },
+    "training": {
+      "dataset_version": "small_v2",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "batch_size": 2,
+      "seed": 42,
+      "amp": true,
+      "lr": 0.0001,
+      "loss": "zone_si_sdr",
+      "crop_samples": 64000,
+      "l1_weight": 0.5
+    },
+    "provenance": {
+      "group_id": "G-720530ae3300462082fd272eb16c6ed2",
+      "pretrained_source": {
+        "id": "2026-12-02_185510_SpatialNet-small_8MIC_small_v2_108000steps_e74257e8.best.pt",
+        "sha256": "0230e51c1864896c9fe3d3095937137e18692c7f07c3fa43239a01381e685fb9",
+        "step": 116000
+      },
+      "resume_checkpoint_id": null,
+      "resume_checkpoint_sha256": null,
+      "start_step": 0,
+      "end_step": 1000
+    }
+  },
+  "C1000": {
+    "evaluated": "2026-12-06_131343_SpatialNet-small_8MIC_small_v2_1000steps_37c56183.best.pt",
+    "revision": "000001-2026-12-06_145342_SpatialNet-small_8MIC_small_v2_32val_f9a01808.json",
+    "evaluation_id": "EVAL-18943abdd7f72718272dde28965986bc4830f9d510f1d2b6e3668daa5d762ffa",
+    "object_sha256": "c60095c4cf8a01c48f24d7e332f1ac604bfa9fee08b371d764802318a9c7cf0e",
+    "condition": {
+      "algorithms": {
+        "das": {
+          "n_fft": 512,
+          "sound_speed": 343.0
+        },
+        "identity": {},
+        "mvdr": {
+          "cov_estimate": "sample",
+          "diagonal_load": 0.01,
+          "n_fft": 512,
+          "noise_frame_quantile": 0.3,
+          "sound_speed": 343.0
+        }
+      },
+      "alignment": "representative_point_tdoa",
+      "channel_ids": [
+        "M0",
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M7"
+      ],
+      "classical_version": "4358e360144b8084e7894c5d7fb4f558b75dc03342a109b97e48823f934d6a86",
+      "dataset": "small_v2",
+      "experiment": "R-a93ac905fe9041d5829cfe8ab60feb43",
+      "mic_count": 8,
+      "model": {
+        "mic_count": 8,
+        "name": "spatialnet_small"
+      },
+      "neural_version": "8adf3997db7f46851c3e9b5d9254dc5769144595769acff5a929c6292a15cb5f",
+      "protocol": "four-zone-development-v1",
+      "reference": "physical-M0-reverberant-v1",
+      "sample_rate": 16000,
+      "scene_ids": [
+        "val-000000",
+        "val-000001",
+        "val-000002",
+        "val-000003",
+        "val-000004",
+        "val-000005",
+        "val-000006",
+        "val-000007",
+        "val-000008",
+        "val-000009",
+        "val-000010",
+        "val-000011",
+        "val-000012",
+        "val-000013",
+        "val-000014",
+        "val-000015",
+        "val-000016",
+        "val-000017",
+        "val-000018",
+        "val-000019",
+        "val-000020",
+        "val-000021",
+        "val-000022",
+        "val-000023",
+        "val-000024",
+        "val-000025",
+        "val-000026",
+        "val-000027",
+        "val-000028",
+        "val-000029",
+        "val-000030",
+        "val-000031"
+      ],
+      "shard_sha256": {
+        "val-000000": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000001": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000002": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000003": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000004": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000005": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000006": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000007": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000008": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000009": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000010": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000011": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000012": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000013": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000014": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000015": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000016": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000017": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000018": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000019": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000020": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000021": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000022": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000023": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000024": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000025": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000026": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000027": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000028": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000029": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000030": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000031": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f"
+      },
+      "split": "val",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "stage": "2026-12-06_131343_SpatialNet-small_8MIC_small_v2_1000steps_37c56183",
+      "weight_sha256": "6c5853b16d9ad7fa278bf50b4b5e59b015406ef15396de10785436b15841a758"
+    },
+    "best_latest_same_step": true,
+    "best_latest_inference_equal": true,
+    "snapshots": {
+      "best.pt": {
+        "file": "best.pt",
+        "step": 1000,
+        "sha256": "6c5853b16d9ad7fa278bf50b4b5e59b015406ef15396de10785436b15841a758",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 1
+        },
+        "tensor_sha256": "d3339faefb4d9250f5183d000cc305ee83627b1dd18de6ea60a8b983194d5c3c"
+      },
+      "latest.pt": {
+        "file": "latest.pt",
+        "step": 1000,
+        "sha256": "be6bea168e4dff19f518f00c6d3c1611d54b38ecd25c9d835dab1f2b83760739",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 1
+        },
+        "tensor_sha256": "d3339faefb4d9250f5183d000cc305ee83627b1dd18de6ea60a8b983194d5c3c"
+      }
+    },
+    "training": {
+      "dataset_version": "small_v2",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "batch_size": 2,
+      "seed": 42,
+      "amp": true,
+      "lr": 0.0001,
+      "loss": "zone_si_sdr",
+      "crop_samples": 64000,
+      "l1_weight": 1
+    },
+    "provenance": {
+      "group_id": "G-b091b1ab808e41ee88d15e6cf8554ebe",
+      "pretrained_source": {
+        "id": "2026-12-02_185510_SpatialNet-small_8MIC_small_v2_108000steps_e74257e8.best.pt",
+        "sha256": "0230e51c1864896c9fe3d3095937137e18692c7f07c3fa43239a01381e685fb9",
+        "step": 116000
+      },
+      "resume_checkpoint_id": null,
+      "resume_checkpoint_sha256": null,
+      "start_step": 0,
+      "end_step": 1000
+    }
+  },
+  "D1000": {
+    "evaluated": "2026-12-06_132116_SpatialNet-small_8MIC_small_v2_1000steps_836de744.best.pt",
+    "revision": "000001-2026-12-06_143326_SpatialNet-small_8MIC_small_v2_32val_2b17798e.json",
+    "evaluation_id": "EVAL-69dc0e2cbac8292c41ab0fc0cfd7cb147f1003bfdb7bbe82686e0970ef658d6f",
+    "object_sha256": "61e5d14ebe3bc9601b5530f9a1229aee32b3dd0eeca090483a078e0872cd6363",
+    "condition": {
+      "algorithms": {
+        "das": {
+          "n_fft": 512,
+          "sound_speed": 343.0
+        },
+        "identity": {},
+        "mvdr": {
+          "cov_estimate": "sample",
+          "diagonal_load": 0.01,
+          "n_fft": 512,
+          "noise_frame_quantile": 0.3,
+          "sound_speed": 343.0
+        }
+      },
+      "alignment": "representative_point_tdoa",
+      "channel_ids": [
+        "M0",
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M7"
+      ],
+      "classical_version": "4358e360144b8084e7894c5d7fb4f558b75dc03342a109b97e48823f934d6a86",
+      "dataset": "small_v2",
+      "experiment": "R-a93ac905fe9041d5829cfe8ab60feb43",
+      "mic_count": 8,
+      "model": {
+        "mic_count": 8,
+        "name": "spatialnet_small"
+      },
+      "neural_version": "8adf3997db7f46851c3e9b5d9254dc5769144595769acff5a929c6292a15cb5f",
+      "protocol": "four-zone-development-v1",
+      "reference": "physical-M0-reverberant-v1",
+      "sample_rate": 16000,
+      "scene_ids": [
+        "val-000000",
+        "val-000001",
+        "val-000002",
+        "val-000003",
+        "val-000004",
+        "val-000005",
+        "val-000006",
+        "val-000007",
+        "val-000008",
+        "val-000009",
+        "val-000010",
+        "val-000011",
+        "val-000012",
+        "val-000013",
+        "val-000014",
+        "val-000015",
+        "val-000016",
+        "val-000017",
+        "val-000018",
+        "val-000019",
+        "val-000020",
+        "val-000021",
+        "val-000022",
+        "val-000023",
+        "val-000024",
+        "val-000025",
+        "val-000026",
+        "val-000027",
+        "val-000028",
+        "val-000029",
+        "val-000030",
+        "val-000031"
+      ],
+      "shard_sha256": {
+        "val-000000": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000001": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000002": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000003": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000004": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000005": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000006": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000007": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000008": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000009": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000010": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000011": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000012": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000013": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000014": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000015": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000016": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000017": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000018": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000019": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000020": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000021": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000022": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000023": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000024": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000025": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000026": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000027": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000028": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000029": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000030": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000031": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f"
+      },
+      "split": "val",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "stage": "2026-12-06_132116_SpatialNet-small_8MIC_small_v2_1000steps_836de744",
+      "weight_sha256": "fd31c510c36559186e1476cae806eaba577d7eea05091327861ea14762000a46"
+    },
+    "best_latest_same_step": true,
+    "best_latest_inference_equal": true,
+    "snapshots": {
+      "best.pt": {
+        "file": "best.pt",
+        "step": 1000,
+        "sha256": "fd31c510c36559186e1476cae806eaba577d7eea05091327861ea14762000a46",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 5
+        },
+        "tensor_sha256": "0d0edf2b5a5925d31df087999e71e4b45f8fc91ee255fd929459de37d320cae8"
+      },
+      "latest.pt": {
+        "file": "latest.pt",
+        "step": 1000,
+        "sha256": "d8a1d04c4cb72402afc1ee2623f4c1d0c4a1030814d8dc240e69526a5033514f",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 5
+        },
+        "tensor_sha256": "0d0edf2b5a5925d31df087999e71e4b45f8fc91ee255fd929459de37d320cae8"
+      }
+    },
+    "training": {
+      "dataset_version": "small_v2",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "batch_size": 2,
+      "seed": 42,
+      "amp": true,
+      "lr": 0.0001,
+      "loss": "zone_si_sdr",
+      "crop_samples": 64000,
+      "l1_weight": 5
+    },
+    "provenance": {
+      "group_id": "G-e89cff1c4e3748fd981bde57abb1ee0c",
+      "pretrained_source": {
+        "id": "2026-12-02_185510_SpatialNet-small_8MIC_small_v2_108000steps_e74257e8.best.pt",
+        "sha256": "0230e51c1864896c9fe3d3095937137e18692c7f07c3fa43239a01381e685fb9",
+        "step": 116000
+      },
+      "resume_checkpoint_id": null,
+      "resume_checkpoint_sha256": null,
+      "start_step": 0,
+      "end_step": 1000
+    }
+  },
+  "A4000": {
+    "evaluated": "2026-12-06_142348_SpatialNet-small_8MIC_small_v2_3000steps_80941f28.best.pt",
+    "revision": "000002-2026-12-06_145058_SpatialNet-small_8MIC_small_v2_32val_93b40b93.json",
+    "evaluation_id": "EVAL-041e237e5b8ac2a541a3162ef6334a76d0e414170c4a5fb37ff85ed06c1e227f",
+    "object_sha256": "1e8088967605bbe87c1a0ad587066613e6763641c5d8e5e0044745ea210a971b",
+    "condition": {
+      "algorithms": {
+        "das": {
+          "n_fft": 512,
+          "sound_speed": 343.0
+        },
+        "identity": {},
+        "mvdr": {
+          "cov_estimate": "sample",
+          "diagonal_load": 0.01,
+          "n_fft": 512,
+          "noise_frame_quantile": 0.3,
+          "sound_speed": 343.0
+        }
+      },
+      "alignment": "representative_point_tdoa",
+      "channel_ids": [
+        "M0",
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M7"
+      ],
+      "classical_version": "4358e360144b8084e7894c5d7fb4f558b75dc03342a109b97e48823f934d6a86",
+      "dataset": "small_v2",
+      "experiment": "R-a93ac905fe9041d5829cfe8ab60feb43",
+      "mic_count": 8,
+      "model": {
+        "mic_count": 8,
+        "name": "spatialnet_small"
+      },
+      "neural_version": "8adf3997db7f46851c3e9b5d9254dc5769144595769acff5a929c6292a15cb5f",
+      "protocol": "four-zone-development-v1",
+      "reference": "physical-M0-reverberant-v1",
+      "sample_rate": 16000,
+      "scene_ids": [
+        "val-000000",
+        "val-000001",
+        "val-000002",
+        "val-000003",
+        "val-000004",
+        "val-000005",
+        "val-000006",
+        "val-000007",
+        "val-000008",
+        "val-000009",
+        "val-000010",
+        "val-000011",
+        "val-000012",
+        "val-000013",
+        "val-000014",
+        "val-000015",
+        "val-000016",
+        "val-000017",
+        "val-000018",
+        "val-000019",
+        "val-000020",
+        "val-000021",
+        "val-000022",
+        "val-000023",
+        "val-000024",
+        "val-000025",
+        "val-000026",
+        "val-000027",
+        "val-000028",
+        "val-000029",
+        "val-000030",
+        "val-000031"
+      ],
+      "shard_sha256": {
+        "val-000000": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000001": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000002": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000003": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000004": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000005": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000006": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000007": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000008": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000009": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000010": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000011": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000012": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000013": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000014": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000015": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000016": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000017": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000018": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000019": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000020": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000021": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000022": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000023": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000024": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000025": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000026": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000027": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000028": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000029": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000030": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000031": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f"
+      },
+      "split": "val",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "stage": "2026-12-06_142348_SpatialNet-small_8MIC_small_v2_3000steps_80941f28",
+      "weight_sha256": "d31fb1e897e80f2e025917664cb8dd6abeaf6e121ba63659e81a2ffd906ef0d0"
+    },
+    "best_latest_same_step": true,
+    "best_latest_inference_equal": true,
+    "snapshots": {
+      "best.pt": {
+        "file": "best.pt",
+        "step": 4000,
+        "sha256": "d31fb1e897e80f2e025917664cb8dd6abeaf6e121ba63659e81a2ffd906ef0d0",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 0.1
+        },
+        "tensor_sha256": "5419e5e2c480413bf033171d08f0c67a4735280ca248b9cb32616e2568f8a6df"
+      },
+      "latest.pt": {
+        "file": "latest.pt",
+        "step": 4000,
+        "sha256": "46fae306bf8d41653fcfeb8850af88d4dbcf044a6750f182c7ab77324c533135",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 0.1
+        },
+        "tensor_sha256": "5419e5e2c480413bf033171d08f0c67a4735280ca248b9cb32616e2568f8a6df"
+      }
+    },
+    "training": {
+      "dataset_version": "small_v2",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "batch_size": 2,
+      "seed": 42,
+      "amp": true,
+      "lr": 0.0001,
+      "loss": "zone_si_sdr",
+      "crop_samples": 64000,
+      "l1_weight": 0.1
+    },
+    "provenance": {
+      "group_id": "G-d03c60059619485e96378c675d2a4fa7",
+      "pretrained_source": null,
+      "resume_checkpoint_id": "2026-12-04_171356_SpatialNet-small_8MIC_small_v2_1000steps_309ea031.latest.pt",
+      "resume_checkpoint_sha256": "fbb0332f58ff13d8b781f1d494afe12ea082242ad867fc627bae409f85e48ac9",
+      "start_step": 1000,
+      "end_step": 4000
+    }
+  },
+  "D4000": {
+    "evaluated": "2026-12-06_140717_SpatialNet-small_8MIC_small_v2_3000steps_e63a6195.best.pt",
+    "revision": "000001-2026-12-06_143305_SpatialNet-small_8MIC_small_v2_32val_8274d5de.json",
+    "evaluation_id": "EVAL-e3a32e438298ed356579617f51e3418ceba59f81c5b8a8de9815ec0d0ff83378",
+    "object_sha256": "ee99af89d07694c2423475c503bc3128588310862dfa066c3eb326d6518e1513",
+    "condition": {
+      "algorithms": {
+        "das": {
+          "n_fft": 512,
+          "sound_speed": 343.0
+        },
+        "identity": {},
+        "mvdr": {
+          "cov_estimate": "sample",
+          "diagonal_load": 0.01,
+          "n_fft": 512,
+          "noise_frame_quantile": 0.3,
+          "sound_speed": 343.0
+        }
+      },
+      "alignment": "representative_point_tdoa",
+      "channel_ids": [
+        "M0",
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M7"
+      ],
+      "classical_version": "4358e360144b8084e7894c5d7fb4f558b75dc03342a109b97e48823f934d6a86",
+      "dataset": "small_v2",
+      "experiment": "R-a93ac905fe9041d5829cfe8ab60feb43",
+      "mic_count": 8,
+      "model": {
+        "mic_count": 8,
+        "name": "spatialnet_small"
+      },
+      "neural_version": "8adf3997db7f46851c3e9b5d9254dc5769144595769acff5a929c6292a15cb5f",
+      "protocol": "four-zone-development-v1",
+      "reference": "physical-M0-reverberant-v1",
+      "sample_rate": 16000,
+      "scene_ids": [
+        "val-000000",
+        "val-000001",
+        "val-000002",
+        "val-000003",
+        "val-000004",
+        "val-000005",
+        "val-000006",
+        "val-000007",
+        "val-000008",
+        "val-000009",
+        "val-000010",
+        "val-000011",
+        "val-000012",
+        "val-000013",
+        "val-000014",
+        "val-000015",
+        "val-000016",
+        "val-000017",
+        "val-000018",
+        "val-000019",
+        "val-000020",
+        "val-000021",
+        "val-000022",
+        "val-000023",
+        "val-000024",
+        "val-000025",
+        "val-000026",
+        "val-000027",
+        "val-000028",
+        "val-000029",
+        "val-000030",
+        "val-000031"
+      ],
+      "shard_sha256": {
+        "val-000000": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000001": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000002": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000003": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000004": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000005": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000006": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000007": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000008": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000009": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000010": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000011": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000012": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000013": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000014": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000015": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000016": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000017": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000018": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000019": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000020": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000021": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000022": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000023": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000024": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000025": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000026": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000027": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000028": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000029": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000030": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000031": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f"
+      },
+      "split": "val",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "stage": "2026-12-06_140717_SpatialNet-small_8MIC_small_v2_3000steps_e63a6195",
+      "weight_sha256": "923ee3dda21afc622be5b6f1c6a0bc823370de1b8bcba39d29e9602d9909802b"
+    },
+    "best_latest_same_step": true,
+    "best_latest_inference_equal": true,
+    "snapshots": {
+      "best.pt": {
+        "file": "best.pt",
+        "step": 4000,
+        "sha256": "923ee3dda21afc622be5b6f1c6a0bc823370de1b8bcba39d29e9602d9909802b",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 5
+        },
+        "tensor_sha256": "e863169cdffad13d47a58e2126b4d3d2c5e8899b3f0f0286f864b333ea06c829"
+      },
+      "latest.pt": {
+        "file": "latest.pt",
+        "step": 4000,
+        "sha256": "59cd939ebf648a50b068ffe40021c31b646d85445977ee0ddd54fb9d9b523d20",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 5
+        },
+        "tensor_sha256": "e863169cdffad13d47a58e2126b4d3d2c5e8899b3f0f0286f864b333ea06c829"
+      }
+    },
+    "training": {
+      "dataset_version": "small_v2",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "batch_size": 2,
+      "seed": 42,
+      "amp": true,
+      "lr": 0.0001,
+      "loss": "zone_si_sdr",
+      "crop_samples": 64000,
+      "l1_weight": 5
+    },
+    "provenance": {
+      "group_id": "G-e89cff1c4e3748fd981bde57abb1ee0c",
+      "pretrained_source": null,
+      "resume_checkpoint_id": "2026-12-06_132116_SpatialNet-small_8MIC_small_v2_1000steps_836de744.latest.pt",
+      "resume_checkpoint_sha256": "d8a1d04c4cb72402afc1ee2623f4c1d0c4a1030814d8dc240e69526a5033514f",
+      "start_step": 1000,
+      "end_step": 4000
+    }
+  },
+  "A12000": {
+    "evaluated": "2026-12-06_161030_SpatialNet-small_8MIC_small_v2_8000steps_a1a54104.best.pt",
+    "revision": "000002-2026-12-07_124013_SpatialNet-small_8MIC_small_v2_32val_fbf51ebe.json",
+    "evaluation_id": "EVAL-634731086a8e767a5cfa3df8e7099eefa5ba09a9b21c47dd74ee476a2e337d41",
+    "object_sha256": "f987d93de228dfd08319e63aa38fb9efd5699a6a3c85df8097865a6ef3f8d22b",
+    "condition": {
+      "algorithms": {
+        "das": {
+          "n_fft": 512,
+          "sound_speed": 343.0
+        },
+        "identity": {},
+        "mvdr": {
+          "cov_estimate": "sample",
+          "diagonal_load": 0.01,
+          "n_fft": 512,
+          "noise_frame_quantile": 0.3,
+          "sound_speed": 343.0
+        }
+      },
+      "alignment": "representative_point_tdoa",
+      "channel_ids": [
+        "M0",
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M7"
+      ],
+      "classical_version": "4358e360144b8084e7894c5d7fb4f558b75dc03342a109b97e48823f934d6a86",
+      "dataset": "small_v2",
+      "experiment": "R-a93ac905fe9041d5829cfe8ab60feb43",
+      "mic_count": 8,
+      "model": {
+        "mic_count": 8,
+        "name": "spatialnet_small"
+      },
+      "neural_version": "8adf3997db7f46851c3e9b5d9254dc5769144595769acff5a929c6292a15cb5f",
+      "protocol": "four-zone-development-v1",
+      "reference": "physical-M0-reverberant-v1",
+      "sample_rate": 16000,
+      "scene_ids": [
+        "val-000000",
+        "val-000001",
+        "val-000002",
+        "val-000003",
+        "val-000004",
+        "val-000005",
+        "val-000006",
+        "val-000007",
+        "val-000008",
+        "val-000009",
+        "val-000010",
+        "val-000011",
+        "val-000012",
+        "val-000013",
+        "val-000014",
+        "val-000015",
+        "val-000016",
+        "val-000017",
+        "val-000018",
+        "val-000019",
+        "val-000020",
+        "val-000021",
+        "val-000022",
+        "val-000023",
+        "val-000024",
+        "val-000025",
+        "val-000026",
+        "val-000027",
+        "val-000028",
+        "val-000029",
+        "val-000030",
+        "val-000031"
+      ],
+      "shard_sha256": {
+        "val-000000": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000001": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000002": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000003": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000004": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000005": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000006": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000007": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000008": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000009": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000010": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000011": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000012": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000013": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000014": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000015": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000016": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000017": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000018": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000019": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000020": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000021": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000022": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000023": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000024": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000025": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000026": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000027": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000028": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000029": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000030": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000031": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f"
+      },
+      "split": "val",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "stage": "2026-12-06_161030_SpatialNet-small_8MIC_small_v2_8000steps_a1a54104",
+      "weight_sha256": "5329dd81424cf0ab138451a556918c71dd7c43d27441fcdabf37c6b9a1cdd049"
+    },
+    "best_latest_same_step": true,
+    "best_latest_inference_equal": true,
+    "snapshots": {
+      "best.pt": {
+        "file": "best.pt",
+        "step": 12000,
+        "sha256": "5329dd81424cf0ab138451a556918c71dd7c43d27441fcdabf37c6b9a1cdd049",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 0.1
+        },
+        "tensor_sha256": "5343e3716973b539f5d4b4d1219c55618851a20c2664b0812a52c31c90af3f37"
+      },
+      "keep-12000.pt": {
+        "file": "keep-12000.pt",
+        "step": 12000,
+        "sha256": "a3ed94122927e1bd0e34688c036fa51beaea889b035a4b587ea46c89018f5e61",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 0.1
+        },
+        "tensor_sha256": "5343e3716973b539f5d4b4d1219c55618851a20c2664b0812a52c31c90af3f37"
+      },
+      "keep-8000.pt": {
+        "file": "keep-8000.pt",
+        "step": 8000,
+        "sha256": "228e5f69ccbe7f4eee23ab5997ff35fbbae7531d367799f1fe7e13085d907539",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 0.1
+        },
+        "tensor_sha256": "35f2b519a3c9d3e20b90340d43b25bad9d6fd005ab4fe6a8aa54be7349d3a8f4"
+      },
+      "latest.pt": {
+        "file": "latest.pt",
+        "step": 12000,
+        "sha256": "a3ed94122927e1bd0e34688c036fa51beaea889b035a4b587ea46c89018f5e61",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 0.1
+        },
+        "tensor_sha256": "5343e3716973b539f5d4b4d1219c55618851a20c2664b0812a52c31c90af3f37"
+      }
+    },
+    "training": {
+      "dataset_version": "small_v2",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "batch_size": 2,
+      "seed": 42,
+      "amp": true,
+      "lr": 0.0001,
+      "loss": "zone_si_sdr",
+      "crop_samples": 64000,
+      "l1_weight": 0.1
+    },
+    "provenance": {
+      "group_id": "G-d03c60059619485e96378c675d2a4fa7",
+      "pretrained_source": null,
+      "resume_checkpoint_id": "2026-12-06_142348_SpatialNet-small_8MIC_small_v2_3000steps_80941f28.latest.pt",
+      "resume_checkpoint_sha256": "46fae306bf8d41653fcfeb8850af88d4dbcf044a6750f182c7ab77324c533135",
+      "start_step": 4000,
+      "end_step": 12000
+    }
+  },
+  "D12000": {
+    "evaluated": "2026-12-06_152224_SpatialNet-small_8MIC_small_v2_8000steps_739417af.best.pt",
+    "revision": "000001-2026-12-06_161111_SpatialNet-small_8MIC_small_v2_32val_5aa93c28.json",
+    "evaluation_id": "EVAL-79216058fffa147fb98c8185b09664172a19aca0c4e14378acc05014a343a976",
+    "object_sha256": "8380063fd0187a661da64df445f26d87109e9b32c3ab1d8f6ffbe9fae1d09741",
+    "condition": {
+      "algorithms": {
+        "das": {
+          "n_fft": 512,
+          "sound_speed": 343.0
+        },
+        "identity": {},
+        "mvdr": {
+          "cov_estimate": "sample",
+          "diagonal_load": 0.01,
+          "n_fft": 512,
+          "noise_frame_quantile": 0.3,
+          "sound_speed": 343.0
+        }
+      },
+      "alignment": "representative_point_tdoa",
+      "channel_ids": [
+        "M0",
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        "M6",
+        "M7"
+      ],
+      "classical_version": "4358e360144b8084e7894c5d7fb4f558b75dc03342a109b97e48823f934d6a86",
+      "dataset": "small_v2",
+      "experiment": "R-a93ac905fe9041d5829cfe8ab60feb43",
+      "mic_count": 8,
+      "model": {
+        "mic_count": 8,
+        "name": "spatialnet_small"
+      },
+      "neural_version": "8adf3997db7f46851c3e9b5d9254dc5769144595769acff5a929c6292a15cb5f",
+      "protocol": "four-zone-development-v1",
+      "reference": "physical-M0-reverberant-v1",
+      "sample_rate": 16000,
+      "scene_ids": [
+        "val-000000",
+        "val-000001",
+        "val-000002",
+        "val-000003",
+        "val-000004",
+        "val-000005",
+        "val-000006",
+        "val-000007",
+        "val-000008",
+        "val-000009",
+        "val-000010",
+        "val-000011",
+        "val-000012",
+        "val-000013",
+        "val-000014",
+        "val-000015",
+        "val-000016",
+        "val-000017",
+        "val-000018",
+        "val-000019",
+        "val-000020",
+        "val-000021",
+        "val-000022",
+        "val-000023",
+        "val-000024",
+        "val-000025",
+        "val-000026",
+        "val-000027",
+        "val-000028",
+        "val-000029",
+        "val-000030",
+        "val-000031"
+      ],
+      "shard_sha256": {
+        "val-000000": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000001": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000002": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000003": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000004": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000005": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000006": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000007": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000008": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000009": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000010": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000011": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000012": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000013": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000014": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000015": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000016": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000017": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000018": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000019": "4b60e91d49dbe95de5f6de471b1bd2fb52a853c4fbd06148b6aadd018b5721bb",
+        "val-000020": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000021": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000022": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000023": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000024": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000025": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000026": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000027": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000028": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000029": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000030": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f",
+        "val-000031": "00d0bfee769284970ec7c41946a22b33aea5d46d50c288721509074da88f3e0f"
+      },
+      "split": "val",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "stage": "2026-12-06_152224_SpatialNet-small_8MIC_small_v2_8000steps_739417af",
+      "weight_sha256": "4627afa173612516ede480024ed578648b67e33299c62077a58475354f345585"
+    },
+    "best_latest_same_step": true,
+    "best_latest_inference_equal": true,
+    "snapshots": {
+      "best.pt": {
+        "file": "best.pt",
+        "step": 12000,
+        "sha256": "4627afa173612516ede480024ed578648b67e33299c62077a58475354f345585",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 5
+        },
+        "tensor_sha256": "6f0e3b92be9f7dc22270fcf3f175222d9b5e17b5734ee35baacdf5af15d78de6"
+      },
+      "keep-12000.pt": {
+        "file": "keep-12000.pt",
+        "step": 12000,
+        "sha256": "c5139871a4e75ab52826975ce26d44332da193c8dabe652d1a6556712a2fc8b3",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 5
+        },
+        "tensor_sha256": "6f0e3b92be9f7dc22270fcf3f175222d9b5e17b5734ee35baacdf5af15d78de6"
+      },
+      "keep-8000.pt": {
+        "file": "keep-8000.pt",
+        "step": 8000,
+        "sha256": "869f959a18b0a874b15fb37ef5bdfb6c6586631a8ca6792ac8fab44f8e51ab87",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 5
+        },
+        "tensor_sha256": "35f1cd54d1d0c60d5628c7df064424083b6af7734be04e99bcb28445cb3fdbe4"
+      },
+      "latest.pt": {
+        "file": "latest.pt",
+        "step": 12000,
+        "sha256": "c5139871a4e75ab52826975ce26d44332da193c8dabe652d1a6556712a2fc8b3",
+        "model_config": {
+          "name": "spatialnet_small",
+          "mic_count": 8
+        },
+        "compatibility": {
+          "dataset_version": "small_v2",
+          "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+          "batch_size": 2,
+          "seed": 42,
+          "amp": true,
+          "lr": 0.0001,
+          "loss": "zone_si_sdr",
+          "crop_samples": 64000,
+          "l1_weight": 5
+        },
+        "tensor_sha256": "6f0e3b92be9f7dc22270fcf3f175222d9b5e17b5734ee35baacdf5af15d78de6"
+      }
+    },
+    "training": {
+      "dataset_version": "small_v2",
+      "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+      "batch_size": 2,
+      "seed": 42,
+      "amp": true,
+      "lr": 0.0001,
+      "loss": "zone_si_sdr",
+      "crop_samples": 64000,
+      "l1_weight": 5
+    },
+    "provenance": {
+      "group_id": "G-e89cff1c4e3748fd981bde57abb1ee0c",
+      "pretrained_source": null,
+      "resume_checkpoint_id": "2026-12-06_140717_SpatialNet-small_8MIC_small_v2_3000steps_e63a6195.latest.pt",
+      "resume_checkpoint_sha256": "59cd939ebf648a50b068ffe40021c31b646d85445977ee0ddd54fb9d9b523d20",
+      "start_step": 4000,
+      "end_step": 12000
+    }
+  }
+}

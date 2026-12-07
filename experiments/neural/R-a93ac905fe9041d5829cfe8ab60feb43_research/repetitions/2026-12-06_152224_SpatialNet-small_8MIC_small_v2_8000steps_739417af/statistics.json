@@ -1,0 +1,80 @@
+{
+  "start_step": 4000,
+  "end_step": 12000,
+  "elapsed_s": 2391.6983827541117,
+  "checkpoint_reloaded": true,
+  "best_val_loss": -19.874081313610077,
+  "last_val_loss": -19.874081313610077,
+  "train_steps": 8000,
+  "world_size": 1,
+  "ddp_parameters_identical": false,
+  "parameters": 1589688,
+  "reload_output_shape": [
+    1,
+    4,
+    64000
+  ],
+  "stop_reason": "steps",
+  "best_checkpoint_id": "2026-12-06_152224_SpatialNet-small_8MIC_small_v2_8000steps_739417af.best.pt",
+  "latest_checkpoint_id": "2026-12-06_152224_SpatialNet-small_8MIC_small_v2_8000steps_739417af.latest.pt",
+  "device_memory_peak_bytes": 9196407296,
+  "group_id": "G-e89cff1c4e3748fd981bde57abb1ee0c",
+  "resume_checkpoint_id": "2026-12-06_140717_SpatialNet-small_8MIC_small_v2_3000steps_e63a6195.latest.pt",
+  "resume_checkpoint_sha256": "59cd939ebf648a50b068ffe40021c31b646d85445977ee0ddd54fb9d9b523d20",
+  "latest_checkpoint_sha256": "c5139871a4e75ab52826975ce26d44332da193c8dabe652d1a6556712a2fc8b3",
+  "epoch": 3,
+  "steps_per_epoch": 4000,
+  "first_epoch_end": 8000,
+  "checkpoint_snapshots": [
+    {
+      "id": "2026-12-06_152224_SpatialNet-small_8MIC_small_v2_8000steps_739417af.best.pt",
+      "step": 12000,
+      "epoch": 3,
+      "sha256": "4627afa173612516ede480024ed578648b67e33299c62077a58475354f345585",
+      "bytes": 19446205
+    },
+    {
+      "id": "2026-12-06_152224_SpatialNet-small_8MIC_small_v2_8000steps_739417af.keep-12000.pt",
+      "step": 12000,
+      "epoch": 3,
+      "sha256": "c5139871a4e75ab52826975ce26d44332da193c8dabe652d1a6556712a2fc8b3",
+      "bytes": 19449149
+    },
+    {
+      "id": "2026-12-06_152224_SpatialNet-small_8MIC_small_v2_8000steps_739417af.keep-8000.pt",
+      "step": 8000,
+      "epoch": 2,
+      "sha256": "869f959a18b0a874b15fb37ef5bdfb6c6586631a8ca6792ac8fab44f8e51ab87",
+      "bytes": 19449149
+    },
+    {
+      "id": "2026-12-06_152224_SpatialNet-small_8MIC_small_v2_8000steps_739417af.latest.pt",
+      "step": 12000,
+      "epoch": 3,
+      "sha256": "c5139871a4e75ab52826975ce26d44332da193c8dabe652d1a6556712a2fc8b3",
+      "bytes": 19449149
+    }
+  ],
+  "best_checkpoint_step": 12000,
+  "training_history": {
+    "schema_version": 2,
+    "raw_sha256": "1021a1b2ae7b82c5ab5433796048fec649c860478ed7c138df0fc28c5c72a042",
+    "raw_rows": 8009,
+    "train_rows": 8000,
+    "validation_rows": 9,
+    "window_steps": 8,
+    "aggregation": "arithmetic_mean_by_step_window",
+    "window_metrics": [
+      "loss",
+      "si_sdr_db",
+      "gradient_norm",
+      "step_seconds"
+    ],
+    "epoch_steps": 4000,
+    "first_epoch_end": 8000
+  },
+  "training_series_id": "2026-12-06_152224_SpatialNet-small_8MIC_small_v2_8000steps_739417af",
+  "training_series_stage": 1,
+  "ending_checkpoint_sha256": "c5139871a4e75ab52826975ce26d44332da193c8dabe652d1a6556712a2fc8b3",
+  "best_checkpoint_sha256": "4627afa173612516ede480024ed578648b67e33299c62077a58475354f345585"
+}

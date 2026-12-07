@@ -1,0 +1,102 @@
+{
+  "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+  "models": {
+    "Public": {
+      "scenes": [
+        "train-000000",
+        "train-000001",
+        "train-000002",
+        "train-000003",
+        "train-000004",
+        "train-000005",
+        "train-000006",
+        "train-000007",
+        "train-000008",
+        "train-000009",
+        "train-000010",
+        "train-000011",
+        "train-000012",
+        "train-000013",
+        "train-000014",
+        "train-000015"
+      ],
+      "gains": [
+        0.04744709830224902,
+        -0.04163817189495167,
+        0.04056590743505889,
+        -0.03384273914905941
+      ],
+      "cross": [
+        93762.14688263852,
+        -67646.9972794039,
+        31080.066763682862,
+        -28323.144629087306
+      ],
+      "energy": [
+        1976140.8018115652,
+        1624638.983912875,
+        766162.2463009928,
+        836904.6165069204
+      ]
+    },
+    "D12000": {
+      "scenes": [
+        "train-000000",
+        "train-000001",
+        "train-000002",
+        "train-000003",
+        "train-000004",
+        "train-000005",
+        "train-000006",
+        "train-000007",
+        "train-000008",
+        "train-000009",
+        "train-000010",
+        "train-000011",
+        "train-000012",
+        "train-000013",
+        "train-000014",
+        "train-000015"
+      ],
+      "gains": [
+        0.0923664786437395,
+        -0.08557076564827706,
+        0.08283491001035638,
+        -0.0739340083370122
+      ],
+      "cross": [
+        48189.434336478116,
+        -32942.98144958329,
+        15240.82729567025,
+        -12988.4664651934
+      ],
+      "energy": [
+        521719.9469338474,
+        384979.3933712054,
+        183990.38875957945,
+        175676.48173474218
+      ]
+    }
+  },
+  "zone_order": [
+    "FL",
+    "FR",
+    "RL",
+    "RR"
+  ],
+  "train_shards": {
+    "000000.h5": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5"
+  },
+  "adaptive": {
+    "ridge": 0.01,
+    "relative_output_rms_floor": 0.01,
+    "absolute_output_rms_floor": 1e-08,
+    "gain_cap": 1,
+    "mixture_channel": "M0"
+  },
+  "holdout": {
+    "first": "val-000032",
+    "last": "val-000159",
+    "rule": "Any deployable method improves mean absolute RMS error, reversal rate and output SNR with SI-SDR loss under 0.2 dB and no increase in mean empty-zone power."
+  }
+}

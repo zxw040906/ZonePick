@@ -1,0 +1,37 @@
+{
+  "experiment_id": "R-a93ac905fe9041d5829cfe8ab60feb43",
+  "display_id": "EXP-0010",
+  "reference": "physical-M0-reverberant-v1",
+  "range_start": 0,
+  "calibration_scenes": [
+    "train-000000",
+    "train-000001",
+    "train-000002",
+    "train-000003",
+    "train-000004",
+    "train-000005",
+    "train-000006",
+    "train-000007",
+    "train-000008",
+    "train-000009",
+    "train-000010",
+    "train-000011",
+    "train-000012",
+    "train-000013",
+    "train-000014",
+    "train-000015"
+  ],
+  "adaptive": {
+    "ridge": 0.01,
+    "relative_output_rms_floor": 0.01,
+    "absolute_output_rms_floor": 1e-08,
+    "gain_cap": 1,
+    "mixture_channel": "M0"
+  },
+  "loss_epsilons": [
+    1e-12,
+    1e-10,
+    1e-08
+  ],
+  "holdout_start": 32
+}

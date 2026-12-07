@@ -1,0 +1,26 @@
+{
+  "holdout_gate": [
+    [
+      "Public",
+      "fixed"
+    ],
+    [
+      "Public",
+      "adaptive"
+    ],
+    [
+      "D12000",
+      "fixed"
+    ],
+    [
+      "D12000",
+      "adaptive"
+    ]
+  ],
+  "stage_count": 9,
+  "split_counts": {
+    "train_calibration": 16,
+    "val": 32,
+    "val_holdout": 128
+  }
+}
