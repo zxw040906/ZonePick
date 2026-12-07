@@ -13,6 +13,7 @@ import h5py
 import numpy as np
 import torch
 
+from zonepick.calibration import apply_zone_gains, fit_zone_gains
 from zonepick.datasets.generate import digest as object_digest
 from zonepick.evaluation.incremental import condition, file_sha, prediction_keys
 from zonepick.evaluation.metrics import AMPLITUDE_FIELDS, amplitude_scores, si_sdr
@@ -370,7 +371,7 @@ def scale_scores(out, selected, indices, subset, coefficients):
             if not np.isfinite(raw).all() or raw.shape != targets.shape:
                 raise ValueError(f"Malformed prediction: {label} {scene}")
             start = perf_counter()
-            fixed = raw * np.asarray(coefficients[label])[:, None]
+            fixed = apply_zone_gains(raw, coefficients[label])
             fixed_ms = (perf_counter() - start) * 1000
             start = perf_counter()
             adaptive, diagnostic = adaptive_gains(mix[0], raw)
@@ -414,16 +415,17 @@ def scale_scores(out, selected, indices, subset, coefficients):
 def fit_fixed(out):
     output, evidence = {}, {}
     for label in CAL_MODELS:
-        cross, energy = np.zeros(4), np.zeros(4)
         scenes = []
-        for index in CAL_INDICES:
-            _, target, metadata = scene_data("train", index)
-            scene = metadata["scene_id"]
-            raw = np.load(out / f"{label}-{scene}.npy", allow_pickle=False).astype(np.float64)
-            cross += np.einsum("zt,zt->z", raw, target)
-            energy += np.einsum("zt,zt->z", raw, raw)
-            scenes.append(scene)
-        output[label] = np.divide(cross, energy, out=np.zeros(4), where=energy > 0).tolist()
+        def examples():
+            for index in CAL_INDICES:
+                _, target, metadata = scene_data("train", index)
+                scene = metadata["scene_id"]
+                raw = np.load(out / f"{label}-{scene}.npy", allow_pickle=False)
+                scenes.append(scene)
+                yield raw, target
+
+        gains, cross, energy = fit_zone_gains(examples())
+        output[label] = gains.tolist()
         evidence[label] = dict(scenes=scenes, gains=output[label], cross=cross.tolist(), energy=energy.tolist())
     _, tasks, _ = condition(ROOT, DATA, CONFIG, "train", CAL_INDICES.start, len(CAL_INDICES), 8)
     dump(out / "calibration.json", dict(

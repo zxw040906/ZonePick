@@ -566,14 +566,15 @@ class Jobs:
                 config=dict(dataset=dataset, model_name="identity", mic_count=mic),
                 resolved=dict(dataset=str(directory), limit=limit)))
 
-    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None):
+    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None, *, calibrated=False):
         from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
         from zonepick.workbench.evaluations import build_plan
 
         owner = self.research().get(experiment, include_deleted=True)
         if owner and (owner.get("deleted_at") or owner["status"] == "invalidated"):
             raise ValueError("所属实验处于回收站或已失效")
-        plan = build_plan(self, experiment, stage, role, split, start, limit, metrics, force, expected_sha256, expected_checkpoint)
+        plan = build_plan(self, experiment, stage, role, split, start, limit, metrics, force,
+                          expected_sha256, expected_checkpoint, calibrated=calibrated)
         identity = plan["identity"]
         identifier = evaluation_id(identity)
         with lock(self.root / ".jobs.lock"):

@@ -1,0 +1,75 @@
+{
+  "algorithm": "fixed-zone-gain-v1",
+  "checkpoint_id": "2026-12-02_185510_SpatialNet-small_8MIC_small_v2_108000steps_e74257e8.best.pt",
+  "binding": {
+    "weight_sha256": "0230e51c1864896c9fe3d3095937137e18692c7f07c3fa43239a01381e685fb9",
+    "model": {
+      "mic_count": 8,
+      "name": "spatialnet_small"
+    },
+    "neural_version": "8adf3997db7f46851c3e9b5d9254dc5769144595769acff5a929c6292a15cb5f",
+    "dataset": "small_v2",
+    "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+    "mic_count": 8,
+    "channel_ids": [
+      "M0",
+      "M1",
+      "M2",
+      "M3",
+      "M4",
+      "M5",
+      "M6",
+      "M7"
+    ],
+    "sample_rate": 16000,
+    "reference": "physical-M0-reverberant-v1"
+  },
+  "zone_order": [
+    "FL",
+    "FR",
+    "RL",
+    "RR"
+  ],
+  "train_scene_ids": [
+    "train-000000",
+    "train-000001",
+    "train-000002",
+    "train-000003",
+    "train-000004",
+    "train-000005",
+    "train-000006",
+    "train-000007",
+    "train-000008",
+    "train-000009",
+    "train-000010",
+    "train-000011",
+    "train-000012",
+    "train-000013",
+    "train-000014",
+    "train-000015"
+  ],
+  "train_shard_sha256": {
+    "train-000000": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000001": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000002": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000003": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000004": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000005": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000006": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000007": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000008": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000009": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000010": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000011": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000012": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000013": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000014": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5",
+    "train-000015": "7ac20a3f79fe06004a57d9b68afe12d7290d478c337d1b18b60efe6c6ebe2ae5"
+  },
+  "gains": [
+    0.04744709830224902,
+    -0.04163817189495167,
+    0.04056590743505889,
+    -0.03384273914905941
+  ]
+}

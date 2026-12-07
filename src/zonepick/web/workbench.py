@@ -446,6 +446,7 @@ class Workbench:
             return record
 
     def evaluations(self, experiment):
+        from zonepick.calibration import profiles
         from zonepick.experiments.evaluations import EvaluationArchive
         from zonepick.workbench.evaluations import available_snapshots
 
@@ -457,7 +458,9 @@ class Workbench:
             return dict(snapshots=[], records=[], tasks=self.evaluation_tasks(experiment))
         metadata = self.evaluation_metadata(experiment)
         snapshots = available_snapshots(self.jobs, experiment)
+        calibrated = {profile["binding"]["weight_sha256"] for profile in profiles(self.jobs.project)}
         for snapshot in snapshots:
+            snapshot["calibrated_available"] = snapshot["sha256"] in calibrated
             try:
                 _, dataset = self.jobs.dataset(snapshot["dataset"])
                 snapshot["counts"] = dataset["config"]["counts"]

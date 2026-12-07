@@ -123,6 +123,7 @@ export function evaluationPanel(container, entry, {
     <label>起始场景序号 <input name="start" type="number" min="0" value="0" required></label>
     <label>场景上限 <input name="limit" type="number" min="1" max="1000" value="12" required></label>
     <div class="row">${optional.map(([key,label],index)=>`<label><input name="metric" type="checkbox" value="${key}" ${index<2?'checked':''}> ${label}</label>`).join('')}</div>
+    <label data-eval-calibration hidden><input name="calibrated" type="checkbox"> 固定分区增益（独立评测）</label>
     <button type="submit" data-eval-run>评测 / 补充缺失指标</button>
     <button type="submit" data-eval-repeat>重新评测</button>
     </form><p data-eval-hint></p><details data-eval-batch><summary>同条件批量评测</summary><label>加入模型检查点 <select data-batch-picker></select></label>
@@ -199,7 +200,7 @@ export function evaluationPanel(container, entry, {
       const identity=row.identity;
       const step=data.snapshots.find(item=>item.stage===identity.stage&&item.sha256===identity.weight_sha256)?.step;
       add('检查点评测',row.evaluation_id,
-        `${nameOf(row)} · ${step==null?'':step.toLocaleString()+' 步 · '}${identity.weight_sha256.slice(0,12)} · ${row.evaluation_id.slice(5,13)}${row.invalidation?' · 已失效':''}`);
+        `${nameOf(row)}${identity.postprocess?' · 固定分区增益':''} · ${step==null?'':step.toLocaleString()+' 步 · '}${identity.weight_sha256.slice(0,12)} · ${row.evaluation_id.slice(5,13)}${row.invalidation?' · 已失效':''}`);
     }
     for(const run of runs) {
       if(stateOf(run)!==state.value)continue;
@@ -221,6 +222,10 @@ export function evaluationPanel(container, entry, {
     const running=current&&data.tasks.some(task=>task.status==='running'&&task.source_run===current.stage&&
       task.weight_sha256===current.sha256);
     form.hidden=!data.snapshots.length;
+    const calibrated=field('calibrated');
+    calibrated.disabled=!current?.exists||!current?.calibrated_available;
+    el('[data-eval-calibration]').hidden=calibrated.disabled;
+    if(calibrated.disabled)calibrated.checked=false;
     el('[data-eval-batch]').hidden=data.snapshots.filter(item=>item.exists).length<2;
     el('[data-eval-hint]').textContent=!data.snapshots.length?'此实验暂无可选检查点。'
       :current&&!current.exists?'本机缺少该权重，可查看历史结果。':'';
@@ -248,7 +253,8 @@ export function evaluationPanel(container, entry, {
     const model=identity.model.name||'neural_baseline_v0';
     const comparison=stateOf(record)==='active'&&!record.invalidation?data.records.filter(row=>stateOf(row)==='active'&&!row.invalidation&&
       row.parts.identity.key===record.parts.identity.key&&row.identity.neural_version===identity.neural_version&&
-      row.identity.model.name===identity.model.name).flatMap(row=>{
+      row.identity.model.name===identity.model.name&&
+      row.identity.postprocess?.algorithm===identity.postprocess?.algorithm).flatMap(row=>{
         const step=data.snapshots.find(item=>item.sha256===row.identity.weight_sha256&&item.stage===row.identity.stage)?.step;
         const source=runs.find(run=>run.metadata.run_id===row.identity.stage)?.['statistics.json'];
         const group=groupNames.get(source?.group_id)||source?.group_name||row.identity.weight_sha256.slice(0,12);
@@ -258,7 +264,7 @@ export function evaluationPanel(container, entry, {
     if(!plottedMetrics.some(([key])=>key===historyMetric))historyMetric='si_sdri_db';
     const summaries=record.summary.map(row=>({...row,...Object.fromEntries(
       optional.map(([key])=>[key,summaryValue(row,key)]))}));
-    content.innerHTML=`<p><strong>${esc(record.display?.name||'检查点评测')}</strong> · ${esc(groupRange(record))} · ${esc(identity.dataset)} · ${identity.mic_count} MIC · 修订 ${record.revision}</p>
+    content.innerHTML=`<p><strong>${esc(record.display?.name||'检查点评测')}</strong>${identity.postprocess?' · 固定分区增益':''} · ${esc(groupRange(record))} · ${esc(identity.dataset)} · ${identity.mic_count} MIC · 修订 ${record.revision}</p>
       ${record.invalidation?note('来源训练已失效 · '+record.invalidation.reason):''}
       <details><summary>评测口径与检查点</summary><p>${esc(identity.reference)} · ${esc(record.checkpoint_id)} · SHA-256 <small>${esc(identity.weight_sha256)}</small></p>
       <p>缺失指标 ${esc([...record.missing,...(record.missing_amplitude||[])].map(key=>optional.find(item=>item[0]===key)?.[1]||key).join('、')||'无')}</p></details>
@@ -294,6 +300,7 @@ export function evaluationPanel(container, entry, {
       mode.value='model';mode.onchange();
       el('[data-eval-new]').open=true;
       pick(record);
+      field('calibrated').checked=Boolean(snapshot()?.calibrated_available&&identity.postprocess);
       render();
       chooser.focus();
     };
@@ -339,7 +346,10 @@ export function evaluationPanel(container, entry, {
       item.exists=false;
     }
     updateChooser=mountModelPicker(chooser,rows,{key:keyOf,value:prior||'',scope:row=>row.stage});
-    chooser.onchange=()=>sessionStorage.setItem(storageKey,chooser.value);
+    chooser.onchange=()=>{
+      sessionStorage.setItem(storageKey,chooser.value);
+      field('calibrated').checked=false;
+    };
     mountModelPicker(batchPicker,rows.filter(row=>row.exists&&!row.integrity_error),{key:keyOf});
     renderBatch();
     if(finished?.classical&&reloadRuns){runs=await reloadRuns();state.value='active';}
@@ -435,7 +445,7 @@ export function evaluationPanel(container, entry, {
       const response=await api('experiment-evaluate',null,{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({id:experiment,stage:current.stage,role:current.role,sha256:current.sha256,checkpoint:current.checkpoint,split:field('split').value,
           start:Number(field('start').value),limit:Number(field('limit').value),metrics:new FormData(form).getAll('metric'),
-          force:event.submitter?.matches('[data-eval-repeat]')||false})});
+          calibrated:field('calibrated').checked,force:event.submitter?.matches('[data-eval-repeat]')||false})});
       submitted=response;
 
       message.textContent=response.status==='reused'?'已复用现有评测。':'CPU 评测已提交。';

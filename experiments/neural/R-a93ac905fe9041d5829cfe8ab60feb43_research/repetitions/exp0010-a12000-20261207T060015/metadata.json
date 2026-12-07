@@ -1,0 +1,36 @@
+{
+  "run_id": "exp0010-a12000-20261207T060015",
+  "date": "2026-12-07",
+  "code_commit": "b0174b654048b48e2194f67dda9b5c41aa3cfb75",
+  "dataset_version": "small_v2",
+  "split_hash": "f0e3947207807cbcda7f0139fdcbb936d354684b082b8e85d65e69b467f93774",
+  "evaluation_protocol": "four-zone-development-v1",
+  "mic_counts": [
+    8
+  ],
+  "algorithms": {
+    "spatialnet_small": {}
+  },
+  "model": {
+    "mic_count": 8,
+    "name": "spatialnet_small"
+  },
+  "checkpoint": {
+    "id": "2026-12-06_161030_SpatialNet-small_8MIC_small_v2_8000steps_a1a54104.best.pt",
+    "sha256": "5329dd81424cf0ab138451a556918c71dd7c43d27441fcdabf37c6b9a1cdd049"
+  },
+  "seed": null,
+  "environment": {
+    "device": "cpu",
+    "torch": "2.11.0+cu128",
+    "numpy": "2.2.6"
+  },
+  "training_steps": null,
+  "splits": {
+    "train_calibration": 16,
+    "val": 32,
+    "val_holdout": 128
+  },
+  "status": "completed",
+  "development_validation": true
+}

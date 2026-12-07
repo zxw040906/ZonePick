@@ -44,6 +44,38 @@ def classical_estimates(algorithm, mixture, geometry, layout, rate, *, align=Tru
     return np.asarray(estimates)
 
 
+def _read_prediction(path, shape):
+    if path and not path.is_symlink():
+        try:
+            output = np.load(path, allow_pickle=False)
+            if output.shape == shape and np.isfinite(output).all():
+                return output
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def _write_prediction(path, output, *, preserve=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / "prediction.npy"
+        np.save(staged, output, allow_pickle=False)
+        if preserve:
+            try:
+                path.hardlink_to(staged)
+            except FileExistsError:
+                pass
+        else:
+            staged.replace(path)
+
+
+def _prediction_path(directory, key, scene, count):
+    if directory and key:
+        name = hashlib.sha256(f"{key}:{scene}:{count}".encode()).hexdigest()
+        return Path(directory) / (name + ".npy")
+    return None
+
+
 def _records(task):
     path, rate, algorithms, mic_counts, limit, checkpoint, perceptual, native, *extra = task
     settings = extra[0] if extra else {}
@@ -56,11 +88,12 @@ def _records(task):
     plugins = {name: get_algorithm(name, **params) for name, params in algorithms.items()}
     if any(plugin.kind == "oracle" for plugin in plugins.values()):
         raise ValueError("Oracle cannot enter the ordinary benchmark")
+    gains = settings.get("gains")
     if checkpoint:
         import torch
         from zonepick.training.train import load_model
         torch.set_num_threads(1)
-        model, state = load_model(checkpoint)
+        model, state = load_model(checkpoint, expected_sha256=settings.get("weight_sha256"))
         model_name = state["model_config"].get("name", "neural_baseline_v0")
     output = []
     with h5py.File(path) as store:
@@ -90,33 +123,33 @@ def _records(task):
                     error = None
                     try:
                         key = settings.get("prediction_keys", {}).get(name)
-                        cache_path = Path(cached) / (hashlib.sha256(f"{key}:{scene}:{count}".encode()).hexdigest() + ".npy") if cached and key else None
-                        estimates = None
-                        if cache_path and settings.get("reuse_predictions") and not cache_path.is_symlink():
-                            try:
-                                estimates = np.load(cache_path, allow_pickle=False)
-                                if estimates.shape != target.shape or not np.isfinite(estimates).all():
-                                    estimates = None
-                            except (OSError, ValueError):
-                                pass
+                        cache_path = _prediction_path(cached, key, scene, count)
+                        estimates = (_read_prediction(cache_path, target.shape)
+                                     if settings.get("reuse_predictions") else None)
                         hit = estimates is not None
                         if not hit:
                             if notify:
                                 notify(("inference", name, scene, None))
                             if plugin is None:
-                                with torch.inference_mode():
-                                    estimates = model(torch.from_numpy(mix[None]))[0].numpy()
+                                raw_path = _prediction_path(cached, settings.get("raw_key"), scene, count)
+                                estimates = (_read_prediction(raw_path, target.shape)
+                                             if settings.get("reuse_raw") else None)
+                                if estimates is None:
+                                    with torch.inference_mode():
+                                        estimates = model(torch.from_numpy(mix[None]))[0].numpy()
+                                    if raw_path and estimates.shape == target.shape and np.isfinite(estimates).all():
+                                        _write_prediction(raw_path, estimates, preserve=True)
+                                if gains is not None:
+                                    from zonepick.calibration import apply_zone_gains
+
+                                    estimates = apply_zone_gains(estimates, gains)
                             else:
                                 estimates = classical_estimates(plugin, mix, geometry, layout, rate, align=not native)
                             if estimates.shape != target.shape or not np.isfinite(estimates).all():
                                 raise ValueError("Invalid estimate")
                         elapsed = perf_counter() - start
                         if cache_path and not hit:
-                            cache_path.parent.mkdir(parents=True, exist_ok=True)
-                            with tempfile.TemporaryDirectory(dir=cache_path.parent) as tmp:
-                                staged = Path(tmp) / "prediction.npy"
-                                np.save(staged, estimates, allow_pickle=False)
-                                staged.replace(cache_path)
+                            _write_prediction(cache_path, estimates)
                     except (ValueError, RuntimeError, ArithmeticError, np.linalg.LinAlgError) as exc:
                         error = type(exc).__name__
                         estimates = [None] * 4

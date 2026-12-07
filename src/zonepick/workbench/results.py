@@ -88,6 +88,11 @@ class Results:
             if identifier:
                 refs.setdefault(identifier, set()).add(source)
 
+        from zonepick.calibration import profiles
+
+        for profile in profiles(self.jobs.project):
+            add(profile["checkpoint_id"], profile["algorithm"])
+
         for identifier in self.model_pins():
             add(identifier, "用户固定")
 

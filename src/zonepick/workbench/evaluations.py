@@ -6,6 +6,7 @@ from pathlib import Path
 import platform
 import re
 
+from zonepick.calibration import matching_profile
 from zonepick.evaluation.benchmark import summarize
 from zonepick.evaluation.incremental import CLASSICAL, METRICS, condition, file_sha, merge_rows, prediction_keys, score
 from zonepick.experiments import _bundle, read_archive
@@ -48,12 +49,12 @@ def available_snapshots(jobs, experiment):
     return snapshots
 
 
-def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None):
+def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None, *, calibrated=False):
     if not isinstance(role, str) or split not in ("val", "test"):
         raise ValueError("请选择可用的权重与验证或测试划分")
     if (type(start) is not int or start < 0 or type(limit) is not int or not 1 <= limit <= 1000
             or not isinstance(metrics, list) or any(metric not in METRICS for metric in metrics)
-            or type(force) is not bool):
+            or type(force) is not bool or type(calibrated) is not bool):
         raise ValueError("无效的场景范围或指标选项")
     snapshot = next((item for item in available_snapshots(jobs, experiment)
                      if item["stage"] == stage and item["role"] == role), None)
@@ -76,6 +77,11 @@ def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, forc
     identity, _, neural = condition(jobs.project, dataset, config, split, start, limit, snapshot["mic"], state["model_config"])
     identity.update(experiment=experiment, stage=stage, weight_sha256=snapshot["sha256"],
                     model=state["model_config"], neural_version=neural)
+    if calibrated:
+        profile = matching_profile(jobs.project, identity)
+        if profile is None:
+            raise ValueError("此权重和推理条件没有匹配的固定分区增益")
+        identity["postprocess"] = profile
     return dict(identity=identity, checkpoint_id=snapshot["checkpoint"], metrics=sorted(set(metrics)), force=force,
                 role=role, step=snapshot["step"])
 

@@ -289,3 +289,56 @@ def test_worker_retains_failed_progress(trial, monkeypatch, archive_error):
     assert task["progress"]["failure"] == "isolated failure"
     assert task["progress"]["percent"] < 100
     assert task["progress"]["units_done"] == (4 if archive_error else 0)
+
+
+def test_fixed_gain_plan_isolated_and_protects_source(trial):
+    import numpy as np
+
+    from zonepick.calibration import ALGORITHM, BINDINGS, apply_zone_gains, fit_zone_gains
+    from zonepick.evaluation.incremental import prediction_keys
+    from zonepick.regions.car_zones import ZONE_ORDER
+    from zonepick.workbench.results import Results
+
+    wb, experiment = trial
+    raw = plan(wb, experiment)
+    identity = raw["identity"]
+    source = np.arange(12, dtype=float).reshape(4, 3)
+    source[3] = 0
+    original = source.copy()
+    desired = np.array([2, -0.5, 1, 0])
+    gains, _, _ = fit_zone_gains([(source, source * desired[:, None])])
+    np.testing.assert_array_equal(gains, desired)
+    np.testing.assert_array_equal(apply_zone_gains(source, gains), source * desired[:, None])
+    np.testing.assert_array_equal(source, original)
+    with pytest.raises(ValueError):
+        apply_zone_gains(source, [1, 1, 1, np.nan])
+
+    profile = dict(algorithm=ALGORITHM, checkpoint_id=raw["checkpoint_id"], zone_order=list(ZONE_ORDER),
+                   binding={key: identity[key] for key in BINDINGS},
+                   train_scene_ids=["train-000000"], train_shard_sha256={"train-000000": "b"*64},
+                   gains=gains.tolist())
+    path = wb.project / "configs/calibration" / (identity["weight_sha256"] + ".json")
+    path.parent.mkdir(parents=True)
+    dump(path, profile)
+    assert ALGORITHM in Results(wb).reference_details()[raw["checkpoint_id"]]
+
+    def corrected(stage=100):
+        return evaluations.build_plan(wb.jobs, experiment, f"stage-{stage}", "best",
+                                      "val", 0, 1, [], calibrated=True)
+
+    calibrated = corrected()
+    assert evaluation_id(identity) != evaluation_id(calibrated["identity"])
+    raw_keys = prediction_keys(identity)
+    corrected_keys = prediction_keys(calibrated["identity"])
+    assert all(raw_keys[name] == corrected_keys[name] for name in CLASSICAL)
+    assert raw_keys["neural_baseline_v0"] != corrected_keys["neural_baseline_v0"]
+    first = evaluations.perform(wb.jobs, raw, "raw-reference", workers=1)
+    second = evaluations.perform(wb.jobs, calibrated, "fixed-reference", workers=1)
+    assert first["parts"]["neural_baseline_v0"]["rows_sha256"] != second["parts"]["neural_baseline_v0"]["rows_sha256"]
+    archive = EvaluationArchive(wb.archive, experiment)
+    assert archive.latest(first["evaluation_id"]) == first
+    with pytest.raises(ValueError):
+        corrected(stage=400)
+    dump(path, profile | {"zone_order": list(reversed(ZONE_ORDER))})
+    with pytest.raises(ValueError):
+        corrected()
