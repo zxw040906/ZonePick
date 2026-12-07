@@ -575,6 +575,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             from zonepick.workbench.groups import Groups
 
             actions = {
+                "evaluation-edit": lambda: workbench.edit_evaluation(data),
                 "research-evaluate-batch": lambda: start(workbench, "evaluation-batch", data),
                 "research-model-comparison": lambda: workbench.model_comparison(data),
                 "model-pin": lambda: workbench.results.pin_model(data),
@@ -606,7 +607,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
 
         def do_POST(self):
             path = urlsplit(self.path).path
-            if path in ("/api/v2/experiment-evaluate", "/api/v2/model-pin") or path.startswith(("/api/v2/training-", "/api/v2/storage-", "/api/v2/research-")):
+            if (path in ("/api/v2/experiment-evaluate", "/api/v2/model-pin", "/api/v2/evaluation-edit")
+                    or path.startswith(("/api/v2/training-", "/api/v2/storage-", "/api/v2/research-"))):
                 try:
                     self._local_action(path.rsplit("/", 1)[-1])
                 except (BrokenPipeError, ConnectionResetError):

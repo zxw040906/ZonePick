@@ -116,12 +116,13 @@ async function stop(service) {
     assert.equal((await page.request.get(new URL(await page.locator('audio#estimate-FL').getAttribute('src'),url).href)).status(),200);
     await page.goto(url+'/experiments?id=EXP-0001&stage='+encodeURIComponent(resumed));
     const evaluation=page.locator('#experiment-eval');
-    await evaluation.locator('select[name=snapshot] option').first().waitFor({state:'attached'});
-    await evaluation.locator('input[name=limit]').fill('1');
+    await page.waitForFunction(()=>document.querySelector('#experiment-eval select[name=snapshot]')?.value);
+    await evaluation.getByText('新建评测',{exact:true}).click();
+    await evaluation.locator('[data-eval-form] input[name=limit]').fill('1');
     await evaluation.locator('input[name=metric][value=stoi]').uncheck();
     await evaluation.locator('input[name=metric][value=pesq_wb]').uncheck();
     await evaluation.locator('[data-eval-run]').click();
-    await evaluation.locator('[data-eval-result]').getByRole('cell',{name:'mvdr',exact:true}).waitFor();
+    await evaluation.locator('[data-history-plots]').getByText('MVDR',{exact:true}).waitFor();
     await page.goto(url+'/training');
     await page.waitForFunction(()=>document.querySelector('#job-select')?.options.length===2);
     await page.goto(url+'/experiments');

@@ -82,6 +82,8 @@ def paired_comparison(workbench, data):
         if (owner, identifier, sha) not in catalog:
             raise ValueError("检查点和实验归属不匹配")
         archive = EvaluationArchive(workbench.archive, owner)
+        if workbench.evaluation_metadata(owner).get(choice["evaluation"], {}).get("state", "active") != "active":
+            raise ValueError("请选择当前评测记录")
         record = archive.latest(choice["evaluation"])
         if not record or record["identity"]["weight_sha256"] != sha:
             raise ValueError("正式评测与检查点不匹配")

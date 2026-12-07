@@ -220,7 +220,10 @@ class Workbench:
                 archive = EvaluationArchive(self.archive, owner)
             except FileNotFoundError:
                 continue
+            metadata = self.evaluation_metadata(owner)
             for record in archive.all_latest():
+                if metadata.get(record["evaluation_id"], {}).get("state", "active") != "active":
+                    continue
                 if (summary := assessment(archive, record)) is not None:
                     key = (owner, record["identity"]["weight_sha256"])
                     evaluations.setdefault(key, []).append(summary)
@@ -398,11 +401,61 @@ class Workbench:
             raise FileNotFoundError("本地诊断试听不存在")
         return path.read_bytes()
 
+    def evaluation_metadata(self, experiment):
+        from zonepick.workbench.jobs import local_child, read
+
+        try:
+            return read(local_child(self.jobs.root, f"evaluation-{experiment}.json"))
+        except FileNotFoundError:
+            return {}
+
+    def edit_evaluation(self, data):
+        from zonepick.experiments.evaluations import EvaluationArchive
+        from zonepick.workbench.jobs import dump, local_child, lock
+
+        experiment, identifier, action = (data[key] for key in ("id", "record", "action"))
+        result = read_archive(self.archive, experiment)
+        entry = self.jobs.research().get(experiment, include_deleted=True)
+        if entry and entry.get("deleted_at"):
+            raise ValueError("请先恢复所属实验")
+        if not EvaluationArchive(self.archive, experiment).latest(identifier) and not any(
+                run["metadata"]["run_id"] == identifier and
+                run["metadata"]["evaluation_protocol"] != "neural-training-validation-v1"
+                for run in result["runs"]):
+            raise ValueError("评测记录不存在")
+        path = local_child(self.jobs.root, f"evaluation-{experiment}.json")
+        with lock(self.jobs.root / ".evaluation-metadata.lock"):
+            records = self.evaluation_metadata(experiment)
+            record = records.setdefault(identifier, {})
+            if action == "rename":
+                if not isinstance(data["name"], str):
+                    raise ValueError("名称须为文本")
+                name = data["name"].strip()
+                if len(name) > 120:
+                    raise ValueError("名称最多 120 个字符")
+                record["name"] = name
+            elif action == "archive" and record.get("state", "active") == "active":
+                record["state"] = "archived"
+            elif action == "trash" and record.get("state") != "trashed":
+                record.update(previous_state=record.get("state", "active"), state="trashed")
+            elif action == "restore":
+                record["state"] = record.pop("previous_state", "active")
+            else:
+                raise ValueError("当前状态无法执行该操作")
+            dump(path, records)
+            return record
+
     def evaluations(self, experiment):
         from zonepick.experiments.evaluations import EvaluationArchive
         from zonepick.workbench.evaluations import available_snapshots
 
-        archive = EvaluationArchive(self.archive, experiment)
+        try:
+            archive = EvaluationArchive(self.archive, experiment)
+        except FileNotFoundError:
+            if self.jobs.research().get(experiment) is None:
+                raise
+            return dict(snapshots=[], records=[], tasks=self.evaluation_tasks(experiment))
+        metadata = self.evaluation_metadata(experiment)
         snapshots = available_snapshots(self.jobs, experiment)
         for snapshot in snapshots:
             try:
@@ -413,6 +466,7 @@ class Workbench:
         records = []
         for item in archive.all_latest():
             record = archive.describe(item)
+            record["display"] = metadata.get(item["evaluation_id"], {})
             record["invalidation"] = self.jobs.invalidation(item["identity"]["stage"])
             record["revisions"] = [{name: revision[name] for name in ("revision", "run_id", "note", "provenance")}
                                    for revision in archive.revisions(item["evaluation_id"])]
@@ -425,6 +479,9 @@ class Workbench:
             if job["kind"] != "evaluate" or job.get("experiment_id") != experiment:
                 continue
             task = {key: job.get(key) for key in ("run_id", "source_run", "evaluation_id", "status", "failure")}
+            if job.get("classical"):
+                task.update(classical=True, dataset=job["config"]["dataset"],
+                            failure=job.get("failure") or job.get("archive_failure"))
             plan = job.get("evaluation")
             if plan:
                 identity = plan["identity"]
@@ -474,7 +531,9 @@ class Workbench:
             result["experiment"].update(research)
         root = self.archive / result["experiment"]["result_path"]
         result["description"] = (root / "README.md").read_text(encoding="utf-8")
+        metadata = self.evaluation_metadata(identifier)
         for run in result["runs"]:
+            run["display"] = metadata.get(run["metadata"]["run_id"], {})
             run["invalidation"] = self.jobs.invalidation(run["metadata"]["run_id"])
             directory = child(root, "repetitions", run["metadata"]["run_id"])
             run["config"] = read_json(directory / "config.json")

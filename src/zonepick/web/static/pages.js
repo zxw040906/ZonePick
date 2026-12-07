@@ -1,7 +1,7 @@
 import { experimentGroups } from './groups.js';
 import { algorithms, routes, markdown, description, editResearch, manageTags, confirmTrash } from './research.js';
 import { trainingCharts } from './training-charts.js';
-import { evaluationPanel } from './evaluations.js';
+import { evaluationPanel, metricBars } from './evaluations.js';
 import {trainingConsole, storageConsole} from './console.js';
 import { $, api, badge, chart, esc, hero, icon, note, num, options, panel, post, table, units, uri } from './ui.js';
 
@@ -26,7 +26,7 @@ const research = entry => entry.visibility !== 'development';
 const numberOf = (entries,id) => entries.find(entry=>entry.experiment_id===id)?.number||id;
 const recent = rows => [...rows].sort((a,b)=>(b.date||"").localeCompare(a.date||"") || (b.created_at||"").localeCompare(a.created_at||""));
 const newest = rows => [...rows].sort((a,b)=>(b.number||b.experiment_id).localeCompare(a.number||a.experiment_id));
-function compareRun(item) { return item?.runs.find(run=>new Set((run['summary.csv']||[]).map(row=>row.mic_count)).size>1); }
+function compareRun(item) { return item?.runs.find(run=>(run.display?.state||'active')==='active' && new Set((run['summary.csv']||[]).map(row=>row.mic_count)).size>1); }
 function datasetProgress(data) {
   const ids=[...new Set(['smoke_v1','pilot_v1',...data.versions.map(v=>v.id),...Object.keys(data.development_plans || {}),data.plan.version])];
   return ids.map(id=>{
@@ -119,26 +119,14 @@ export async function experiments(view, query) {
       ${(entry.linked_runs||[]).map(run=>`<p><a data-nav href="${esc(uri('/training',{run}))}">关联训练 · ${esc(run)}</a></p>`).join('')}
       <details><summary>档案身份与时间</summary><p>内部编号 ${esc(id)} · 创建 ${esc(entry.created_at||entry.date)} · 修改 ${esc(entry.updated_at||entry.date)}</p></details>
       ${description(entry,['question','purpose','hypothesis','principle','design','procedure'])||`<details><summary>原始实验说明</summary>${markdown(detail.description)}</details>`}
-      ${trash||!entry.number?'':`<details><summary>运行传统算法 CPU 评测</summary><form id="classical-eval" class="toolbar">
-        <label>数据版本 <input name="dataset" required value="${esc(entry.plan?.dataset||entry.dataset_version)}"></label>
-        <label>MIC <select name="mic">${options([8,6,4,3,2],entry.plan?.mic_count||8)}</select></label>
-        <label>验证场景 <input name="limit" type="number" min="1" max="1000" value="12" required></label>
-        <button>开始评测</button><small id="classical-status"></small></form></details>`}
-      <label>运行记录 <select id="exp-run">${options(detail.runs.map((run,i)=>{
-        const stats=run['statistics.json']||{};
-        const group=groupNames.get(stats.group_id) || stats.group_name;
-        const range=`${stats.start_step??0}–${stats.end_step??run.metadata.training_steps} 步${run.invalidation?' · 已失效':''}`;
-        return [run.metadata.run_id,run.history?.length?`${group || '训练记录 '+(i+1)} · ${range} · ${run.metadata.date} · ${run.metadata.run_id.slice(-8)}`:
-          `运行 ${i+1} · ${run.metadata.date} · ${run.metadata.dataset_version}`];
-      }),best?.metadata.run_id)}</select></label></section>
+      </section>
+      <div id="experiment-eval"></div>
       ${!trash&&entry.number?'<section class="panel" id="experiment-groups"></section>':''}
-      <div id="run-detail" class="stack"></div>${detail.runs.some(run=>run.metadata.evaluation_protocol==='neural-training-validation-v1')?'<div id="experiment-eval"></div>':''}
       ${panel('folder','分析与结论','',description(entry,['analysis','conclusion','next_steps','note'])||note('尚无研究结论'))}`;
       if(el('#experiment-groups')) {
         const groups=el('#experiment-groups');
         experimentGroups(groups,entry).catch(error=>{groups.innerHTML=note(error.message,true);});
       }
-      evaluationPanel(el('#experiment-eval'),id,query.get('stage'),query.get('checkpoint'));
       const bind=(selector,fn)=>{if(el(selector))el(selector).onclick=async()=>{try{await fn();}catch(error){alert(error.message);}};};
       bind('#research-edit',()=>editResearch(view,entry,catalog.tags,refresh));
       bind('#research-link',async()=>{
@@ -162,44 +150,40 @@ export async function experiments(view, query) {
       bind('#research-copy',async()=>refresh((await post('research-edit',{action:'copy',id})).id));
       bind('#research-trash',async()=>confirmTrash(view,entry,await api('research-impact',{id}),()=>refresh()));
       bind('#research-restore',async()=>{await post('research-edit',{action:'restore',id,revision:entry.revision});history.replaceState({},'',uri('/experiments',{id}));await experiments(view,new URLSearchParams({id}));});
-      if(el('#classical-eval'))el('#classical-eval').onsubmit=async event=>{
-        event.preventDefault();
-        const form=new FormData(event.target), text=el('#classical-status'), button=event.submitter;
-        button.disabled=true;
-        try {
-          const job=await post('research-evaluate',{id,dataset:form.get('dataset'),mic:Number(form.get('mic')),limit:Number(form.get('limit'))});
-          text.textContent='评测执行中，完成后自动追加';
-          while(text.isConnected){
-            await new Promise(resolve=>setTimeout(resolve,1500));
-            const task=(await api('training-runs')).find(row=>row.run_id===job.run_id);
-            if(task?.status==='archived'){await refresh(id);break;}
-            if(task?.status==='failed'||task?.archive_failure)throw Error(task.failure||task.archive_failure);
-          }
-        }catch(error){text.textContent=error.message;}finally{button.disabled=false;}
-      };
-      const select=el('#exp-run');
-      const render=()=>{
-        const run=detail.runs.find(r=>r.metadata.run_id===select.value);
-        if(!run){el('#run-detail').innerHTML=note('暂无运行记录');return;}
+      function renderRun(run, target) {
         const rows=run['summary.csv']||[], matrix=run['crosstalk_matrix.json']||{};
         const download=name=>uri('/api/v2/export',{id,run:run.metadata.run_id,file:name});
-        el('#run-detail').innerHTML=`${run.invalidation?note('已失效 · '+run.invalidation.reason):''}${run.stage_review?panel('folder','阶段说明','',`${markdown(run.stage_review)}`):''}<div class="grid two">
-        ${panel('chart','MIC 数量与性能','Performance',`<div class="row"><select id="experiment-metric" aria-label="指标"><option value="si_sdr_db">SI-SDR</option><option value="si_sdri_db">SI-SDRi</option><option value="rtf">RTF</option></select><select id="experiment-algorithm" aria-label="算法">${options([['','全部算法'],...new Set(rows.map(r=>r.algorithm))])}</select></div><div id="experiment-chart"></div>`)}
-        ${panel('chart','四区串扰','Crosstalk',`<select id="heat-condition" aria-label="串扰条件">${options(Object.keys(matrix))}</select><div id="heatmap"></div>`)}</div>
-        ${panel('chart','算法对比','Summary',table(rows,metrics))}
+        target.innerHTML=`${run.invalidation?note('已失效 · '+run.invalidation.reason):''}${run.stage_review?panel('folder','阶段说明','',`${markdown(run.stage_review)}`):''}${rows.length||Object.keys(matrix).length?`<div class="grid two">
+        ${rows.length?panel('chart','算法表现','',`<div class="row"><label>指标 <select id="experiment-metric"><option value="si_sdr_db">SI-SDR</option><option value="si_sdri_db">SI-SDRi</option><option value="rtf">RTF</option></select></label><label>算法 <select id="experiment-algorithm">${options([['','全部算法'],...new Set(rows.map(row=>row.algorithm))])}</select></label></div><div id="experiment-chart"></div>`):''}
+        ${Object.keys(matrix).length?panel('chart','四区串扰','',`<select id="heat-condition" aria-label="串扰条件">${options(Object.keys(matrix))}</select><div id="heatmap"></div>`):''}</div>`:''}
+        ${rows.length?panel('chart','算法指标明细','',table(rows,metrics)):''}
         ${run['per_zone_metrics.csv']?panel('chart','逐区指标','Four Zones',`<details><summary>展开逐区明细</summary>${table(run['per_zone_metrics.csv'],[['zone','区域'],...metrics])}</details>`):''}
         ${run.files.includes('per_scene_metrics.csv')?panel('chart','逐场景指标','Scene Metrics',`<details id="scene-metrics-detail"><summary>展开分页明细</summary><div id="scene-metrics-table"></div><div class="row"><button id="scene-metrics-prev">上一页</button><span id="scene-metrics-page"></span><button id="scene-metrics-next">下一页</button></div></details>`):''}
-        ${run.history?.length?panel('chart','训练历史','Training History',chart(run.history,{x:'step',y:'loss',group:'split',label:'步数',unit:'Loss'})):''}
+        ${run.history?.length?`<div class="grid two">
+          ${panel('chart','训练与验证损失','',chart(run.history,{x:'step',y:'loss',group:'split',label:'累计步',unit:'Loss',numeric:true}))}
+          ${run.history.some(row=>row.split==='val'&&num(row.si_sdri_db)!=='—')?panel('chart','训练验证 SI-SDRi','',
+            chart(run.history.filter(row=>row.split==='val'),{x:'step',y:'si_sdri_db',group:'split',label:'累计步',unit:'SI-SDRi (dB)',numeric:true})):''}
+        </div>`:''}
         ${panel('folder','归档信息与导出','Archive',`<div class="row">${run.files.map(name=>`<a class="chip" href="${esc(download(name))}" download="${esc(name)}">${esc(name)} ↓</a>`).join('')}</div>
         <details><summary>配置、提交与检查点</summary><pre>${esc(JSON.stringify({metadata:run.metadata,config:run.config,statistics:run['statistics.json']},null,2))}</pre></details>
         <details><summary>归档图表（${run.figures.length}）</summary><div class="gallery">${run.figures.filter(f=>f.endsWith('.png')).map(name=>`<div><a href="${esc(download(name))}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(download(name))}" alt="${esc(name)}"></a><a href="${esc(download(name.replace(/png$/,'svg')))}" download>SVG ↓</a></div>`).join('') || note(empty)}</div></details>`)}
         ${run.attachments?.length?panel('wave','本地实验附件','',run.attachments.map(name=>`<p><a href="${esc(uri('/api/v2/attachment',{id,run:run.metadata.run_id,file:name}))}" download="${esc(name)}">${esc(name)} ↓</a></p>`).join('')):''}
         ${run.diagnostic_listening ? panel('wave','未训练模型的 CPU 诊断试听','',`<p class="muted">随机初始化，0 步训练。只验证音频通路，无法用于性能结论。</p><div class="grid two">${['mixture','FL','FR','RL','RR','FL-reference','FR-reference','RL-reference','RR-reference'].map(name=>`<div>${esc(name)}<audio controls preload="none" src="${esc(uri('/api/v2/diagnostic-audio',{id,run:run.metadata.run_id,name}))}"></audio></div>`).join('')}</div>`) : panel('wave','试听样例','Audio',`<p class="muted">该历史归档未保存试听音频。可使用同数据版本打开场景试听。</p><a data-nav href="${esc(uri('/scene',{dataset:entry.dataset_version,mic:run.metadata.mic_counts[0] || 8,algorithm:rows[0]?.algorithm || 'identity'}))}">前往场景试听 →</a>`)}`;
-        const metric=el('#experiment-metric'), algorithm=el('#experiment-algorithm'), heat=el('#heat-condition');
-        const plot=()=>{el('#experiment-chart').innerHTML=chart(rows.filter(r=>!algorithm.value||r.algorithm===algorithm.value),{y:metric.value,unit:metric.selectedOptions[0].text});};
-        metric.onchange=algorithm.onchange=plot;plot();
-        const matrixPlot=()=>{el('#heatmap').innerHTML=heatmap(matrix[heat.value]);};
-        heat.onchange=matrixPlot;matrixPlot();
+        const metric=el('#experiment-metric'), heat=el('#heat-condition'), algorithm=el('#experiment-algorithm');
+        if(metric){
+          const plot=()=>{
+            const unit=metric.selectedOptions[0].text;
+            const multiple=new Set(rows.map(row=>row.mic_count)).size>1;
+            const selected=rows.filter(row=>!algorithm.value||row.algorithm===algorithm.value);
+            el('#experiment-chart').innerHTML=multiple?chart(selected,{y:metric.value,unit})
+              :metricBars(selected,metric.value,row=>algorithms[row.algorithm]||row.algorithm,unit);
+          };
+          metric.onchange=algorithm.onchange=plot;plot();
+        }
+        if(heat){
+          const matrixPlot=()=>{el('#heatmap').innerHTML=heatmap(matrix[heat.value]);};
+          heat.onchange=matrixPlot;matrixPlot();
+        }
         const sceneMetrics=el('#scene-metrics-detail');
         if(sceneMetrics){
           let page=1, token=0;
@@ -209,18 +193,22 @@ export async function experiments(view, query) {
             const current=++token,target=el('#scene-metrics-table');
             previous.disabled=next.disabled=true;
             try {
-              const data=await api('scene-metrics',{id,run:run.metadata.run_id,page,algorithm:algorithm.value});
+              const data=await api('scene-metrics',{id,run:run.metadata.run_id,page,algorithm:algorithm?.value||''});
               if(current!==token || !target.isConnected)return;
               target.innerHTML=table(data.rows,[['scene_id','场景'],['zone','区域'],['snr_db','SNR',num],...metrics]);
               el('#scene-metrics-page').textContent=`第 ${page} 页 · ${data.total} 行`;
               previous.disabled=page<=1;next.disabled=page*data.page_size>=data.total;
             }catch(error){if(current===token)target.innerHTML=note(error.message,true);}
           };
+          if(algorithm){const plot=algorithm.onchange;algorithm.onchange=()=>{plot();page=1;load();};}
           sceneMetrics.ontoggle=load;previous.onclick=()=>{page--;load();};next.onclick=()=>{page++;load();};
-          algorithm.onchange=()=>{plot();page=1;load();};
         }
       };
-      select.onchange=render;render();
+      evaluationPanel(el('#experiment-eval'),entry,{
+        initialStage:query.get('stage'),initialCheckpoint:query.get('checkpoint'),
+        runs:detail.runs,preferredRun:best?.metadata.run_id,groupNames,renderRun,readOnly:trash,
+        reloadRuns:async()=> (await archive(id,true)).runs,
+      });
     } catch(error){if(selected===id) target.innerHTML=note(error.message,true);}
   }
   function filter() {
@@ -275,7 +263,7 @@ export async function training(view, query) {
         </details>`).join('')}<div data-series-eval></div>`;
     trainingCharts($('[data-training-charts]',seriesDetail),series);
     const stage=series.stages.findLast(item=>item.experiment_id);
-    if(stage) evaluationPanel($('[data-series-eval]',seriesDetail),stage.experiment_id,stage.run_id);
+    if(stage) evaluationPanel($('[data-series-eval]',seriesDetail),{experiment_id:stage.experiment_id},{initialStage:stage.run_id});
   }
   function filterSeries() {
     const filtered=seriesList.filter(item=>item.visibility===seriesScope.value);

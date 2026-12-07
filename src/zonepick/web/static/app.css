@@ -281,3 +281,36 @@ main,dialog { overflow-wrap:anywhere }
 .model-trend [data-point]:hover { stroke:var(--ink); stroke-width:2 }
 
 button.destructive { color:var(--error); border-color:currentColor }
+
+.evaluation-bars { margin: .5rem 0; }
+.evaluation-bars ul { list-style: none; margin: .5rem 0; padding: 0; }
+.evaluation-bars li {
+  display: grid;
+  grid-template-columns: minmax(0, 9rem) minmax(2rem, 1fr) minmax(4.5rem, auto);
+  align-items: center;
+  gap: .5rem;
+  padding: .2rem 0;
+  overflow-wrap: anywhere;
+}
+.evaluation-bar-track { position: relative; min-height: .8rem; background: var(--surface); }
+.evaluation-bar-track::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: var(--zero);
+  border-left: 1px solid currentColor;
+}
+.evaluation-bar-track i {
+  position: absolute;
+  inset-block: .1rem;
+  left: var(--start);
+  width: var(--length);
+  background: var(--blue);
+}
+
+#experiment-eval [hidden], [data-series-eval] [hidden] { display: none; }
+.toolbar select[data-eval-history] { width: min(36rem, 100%); max-width: 100%; }
+[data-eval-history], [data-eval-new] select { overflow: hidden; text-overflow: ellipsis; }
+[data-eval-new] > summary, [data-eval-actions], [data-eval-content] > p { margin-block-end: .6rem; }
+
+.evaluation-trend { grid-column: 1 / -1; }

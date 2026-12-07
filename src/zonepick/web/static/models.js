@@ -44,7 +44,7 @@ export function groupModels(rows) {
 
 // The original control retains the exact form value. The series control changes
 // the available choices and explicitly clears the checkpoint on series changes.
-export function mountModelPicker(select, rows, {empty='选择检查点', value=select.value, key=row=>row.id}={}) {
+export function mountModelPicker(select, rows, {empty='选择检查点', value=select.value, key=row=>row.id, scope=()=>''}={}) {
   const previous = select.parentElement.querySelector('.series-picker');
   const priorSeries=previous?.value;
   previous?.remove();
@@ -66,9 +66,17 @@ export function mountModelPicker(select, rows, {empty='选择检查点', value=s
     const chosen=byValue.get(next);
     if(chosen)series.value=seriesKey(chosen);
     const item=bySeries.find(item=>item.key===series.value);
-    select.innerHTML=options([['',empty],...(item?.weights || []).flatMap(weight=>weight.aliases.map(row=>[
-      key(row),`${stepLabel(row)} · ${checkpointRole(row.role)} · ${row.sha256.slice(0,12)}`
-    ]))],next);
+    const aliases=new Map();
+    for (const weight of item?.weights || []) for (const row of weight.aliases) {
+      const identity=JSON.stringify([scope(row),weight.key]);
+      if(!aliases.has(identity))aliases.set(identity,[]);
+      aliases.get(identity).push(row);
+    }
+    const choices=[...aliases.values()].map(rows=>{
+      const row=rows.find(row=>String(key(row))===next)||rows[0];
+      return [key(row),`${stepLabel(row)} · ${[...new Set(rows.map(item=>checkpointRole(item.role)))].join(' / ')} · ${row.sha256.slice(0,12)}`];
+    });
+    select.innerHTML=options([['',empty],...choices],next);
     summary.textContent=chosen?`SHA-256 ${chosen.sha256.slice(0,12)}… · ${loss(chosen)}`:'';
     summary.title=chosen?JSON.stringify(chosen.configuration || chosen.model_config || {},null,2):'';
   }
