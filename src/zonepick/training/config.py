@@ -53,6 +53,7 @@ class TrainingConfig:
     optimizer_parameters: dict | None = None
     scheduler: str = "exponential"
     gradient_clip: float = 5.0
+    training_calibration: dict | None = None
 
     def architecture(self):
         return (dict(name=self.model_name, mic_count=self.mic_count, **spatial_options(self.model_name, self.spatial_parameters))
@@ -112,6 +113,15 @@ class TrainingConfig:
                 raise ValueError("无效检查点")
         if self.resume and self.warm_start:
             raise ValueError("预训练初始化与断点续训只能选择一种")
+        if self.training_calibration is not None:
+            from zonepick.calibration import validate_calibration
+
+            if not isinstance(self.training_calibration, dict) or not (self.resume or self.warm_start):
+                raise ValueError("训练内固定增益需要已登记的预训练来源或同配置续训")
+            try:
+                validate_calibration(self.training_calibration, self.training_calibration["binding"])
+            except (TypeError, KeyError) as error:
+                raise ValueError("无效的训练内固定增益配置") from error
         if self.warm_start and not self.source_sha256:
             raise ValueError("请选择含 SHA-256 的预训练检查点")
         if self.source_sha256 is not None and (
@@ -133,7 +143,7 @@ class TrainingConfig:
                 if value:
                     args.append(flag)
             elif value is not None:
-                args.extend((flag, json.dumps(value) if name in ("loss", "spatial_parameters", "optimizer_parameters") else str(value)))
+                args.extend((flag, json.dumps(value) if name in ("loss", "spatial_parameters", "optimizer_parameters", "training_calibration") else str(value)))
         return args
 
 
@@ -156,6 +166,7 @@ def add_train_arguments(parser):
     parser.add_argument("--width", type=int, default=defaults.width)
     parser.add_argument("--loss", type=json.loads)
     parser.add_argument("--spatial-parameters", type=json.loads)
+    parser.add_argument("--training-calibration", type=json.loads)
     parser.add_argument("--optimizer")
     parser.add_argument("--optimizer-parameters", type=json.loads)
     parser.add_argument("--scheduler", default=defaults.scheduler)

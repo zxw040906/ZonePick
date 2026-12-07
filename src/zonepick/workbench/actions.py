@@ -37,7 +37,8 @@ def status(workbench, identifier):
     process = read(local_child(path, "process.json"))
     live = process["started"] and process_started(process["pid"]) == process["started"]
     if live:
-        return {"status": "running"}
+        progress = path / "progress.json"
+        return {"status": "running", **(read(progress) if progress.is_file() else {})}
     if result.is_file():
         return read(result)
     return {"status": "failed", "error": "后台任务进程退出，请重试"}
@@ -68,37 +69,40 @@ def recent(workbench, limit=20):
 
 def evaluate_batch(workbench, request, path):
     from time import sleep
-    from zonepick.workbench.evaluations import build_plan
+    from zonepick.workbench.evaluation_profiles import Collections, Protocols, preview
 
-    experiment = request["id"]
-    models = request["models"]
-    if not isinstance(models, list) or not 2 <= len(models) <= 8:
-        raise ValueError("请选择 2 到 8 个检查点")
-    keys = ("split", "start", "limit", "metrics", "force")
-    scope = [request[key] for key in keys]
-    selected = [(model["stage"], model["role"], model["sha256"], model.get("checkpoint")) for model in models]
-    if len(set(selected)) != len(selected):
-        raise ValueError("请移除重复检查点")
-    plans = [build_plan(workbench.jobs, experiment, stage, role, *scope, digest, checkpoint)
-             for stage, role, digest, checkpoint in selected]
-    if len({plan["identity"]["weight_sha256"] for plan in plans}) != len(plans):
-        raise ValueError("请移除同一权重的重复保存身份")
-    condition_keys = ("dataset", "split_hash", "split", "scene_ids", "shard_sha256", "mic_count",
-                      "channel_ids", "reference", "alignment", "protocol", "sample_rate", "classical_version")
-    if any(any(plan["identity"][key] != plans[0]["identity"][key] for key in condition_keys)
-           for plan in plans[1:]):
-        raise ValueError("模型对应的数据、布局、参考或场景范围不可比")
+    resolved = preview(workbench.jobs, request)
+    if not resolved["can_submit"]:
+        raise ValueError("评测方案不可比或包含不可用对象，请查看实际计划")
+    expected = request.get("preview_digest")
+    if expected and resolved["preview_digest"] != expected:
+        raise ValueError("评测条件已变化，请重新预览")
+    Protocols(workbench.jobs).saved(request["id"], resolved["profile_id"])
     results = []
-    for stage, role, digest, checkpoint in selected:
-        job = workbench.jobs.evaluate_experiment(experiment, stage, role, *scope, digest, checkpoint)
+    for item in resolved["items"]:
+        if (path / "cancel-pending").exists():
+            break
+        model = item["model"]
+        job = workbench.jobs.evaluate_experiment(
+            item["source"], model["stage"], model["role"], **resolved["scope"], force=resolved["force"],
+            expected_sha256=model.get("sha256"), expected_checkpoint=model.get("checkpoint"),
+            calibrated=model.get("calibrated", False), output_mode=model.get("output_mode"),
+            calibration_id=model.get("calibration_id"))
         while job["status"] == "running":
-            dump(path / "progress.json", dict(done=len(results), total=len(selected), run_id=job["run_id"]))
+            dump(path / "progress.json", dict(done=len(results), total=len(resolved["items"]), run_id=job["run_id"]))
             sleep(1)
             job = workbench.jobs.get(job["run_id"])
-        results.append(dict(run_id=job["run_id"], status=job["status"], failure=job.get("failure")))
-    if any(item["status"] not in {"archived", "reused"} for item in results):
+        revision = (job.get("result") or {}).get("revision") or item["revision"]
+        if revision is None and job["status"] in ("archived", "reused"):
+            from zonepick.experiments.evaluations import EvaluationArchive
+
+            finished = EvaluationArchive(workbench.archive, item["source"]).latest(item["evaluation_id"])
+            revision = finished["revision"] if finished else None
+        results.append(dict(run_id=job["run_id"], status=job["status"], failure=job.get("failure"),
+                            source=item["source"], evaluation_id=job.get("evaluation_id", item["evaluation_id"]),
+                            revision=revision, output_mode=item["output_mode"]))
         dump(path / "batch-results.json", results)
-        raise ValueError("对照评测有失败，详情见各模型的后台评测记录")
+        Collections(workbench.jobs).add(path.name, resolved, results)
     return results
 
 def run(path):
@@ -115,6 +119,10 @@ def run(path):
             value = wb.results.add_attachments(*args)
         elif kind == "evaluation-batch":
             value = evaluate_batch(wb, args, path)
+        elif kind == "calibration-fit":
+            from zonepick.workbench.calibrations import fit
+
+            value = fit(wb.jobs, args, path)
         elif kind == "save":
             value = wb.results.save(args["id"], **{k: v for k, v in args.items() if k != "id"})
         else:
@@ -123,6 +131,14 @@ def run(path):
     except Exception as error:
         dump(path / "result.json", {"status": "failed", "error": str(error)})
         raise
+
+
+def cancel_pending(workbench, identifier):
+    path = local_child(workbench.runs / ".actions", identifier)
+    if read(path / "request.json")["kind"] != "evaluation-batch":
+        raise ValueError("该任务无可取消的评测子项")
+    (path / "cancel-pending").touch()
+    return {"pending_cancelled": True}
 
 
 if __name__ == "__main__":

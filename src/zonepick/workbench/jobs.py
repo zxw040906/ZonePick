@@ -261,6 +261,13 @@ class Jobs:
                 spec = state["model_config"]
                 if spec != config.architecture():
                     raise ValueError("检查点与模型结构不兼容")
+        if config.training_calibration and check_resume:
+            from zonepick.calibration import profiles, training_gains
+
+            training_gains(config.training_calibration, config.architecture(), cfg,
+                           source_sha if config.warm_start else None)
+            if config.warm_start and config.training_calibration not in list(profiles(self.project, self.root)):
+                raise ValueError("请选择已登记并绑定预训练来源的固定增益")
         if config.resume:
             resume_path = source_path
             if check_resume:
@@ -283,7 +290,8 @@ class Jobs:
                             and old.get("l1_weight", 0.1) != config.l1_weight)
                         or old.get("optimizer", default_optimizer) != (config.optimizer or default_optimizer)
                         or old.get("optimizer_parameters") != config.optimizer_parameters
-                        or old.get("gradient_clip", 5.0) != config.gradient_clip):
+                        or old.get("gradient_clip", 5.0) != config.gradient_clip
+                        or state.get("training_calibration") != config.training_calibration):
                     raise ValueError("续训须保持数据划分、模型、阵列和关键训练参数一致")
                 gamma = 1.0 if config.scheduler == "constant" else (config.lr_decay or (0.99 if config.model_name == "spatialnet_small" else 0.995))
                 if not math.isclose(state["scheduler"]["gamma"], gamma):
@@ -351,6 +359,7 @@ class Jobs:
                         spatial_parameters={key:value for key,value in recorded.get("architecture", {}).items()
                                             if key not in ("name", "mic_count", "width")} or None,
                         width=meta["model"].get("width", 16), l1_weight=before.get("l1_weight", 0.1),
+                        training_calibration=before.get("training_calibration"),
                         loss=before["loss"] if isinstance(before.get("loss"), list) else None,
                         optimizer=before.get("optimizer"), optimizer_parameters=before.get("optimizer_parameters"),
                         gradient_clip=before.get("gradient_clip", 5.0),
@@ -478,14 +487,16 @@ class Jobs:
                 resumes.append(dict(id=identifier, config=job["config"]))
         resumes.extend(self._historical_resumes({item["id"] for item in resumes}))
         from zonepick.training.components import LOSSES, OPTIMIZERS, OPTIMIZER_PARAMETERS, SCHEDULERS, SPATIAL_PARAMETERS
-        return dict(components=dict(losses=LOSSES, optimizers=OPTIMIZERS, schedulers=SCHEDULERS, spatial=SPATIAL_PARAMETERS, optimizer_parameters=OPTIMIZER_PARAMETERS),
+        from zonepick.workbench.calibrations import catalog
+
+        return dict(calibrations=catalog(self), components=dict(losses=LOSSES, optimizers=OPTIMIZERS, schedulers=SCHEDULERS, spatial=SPATIAL_PARAMETERS, optimizer_parameters=OPTIMIZER_PARAMETERS),
                     models=MODELS, datasets=datasets, presets=BUILTINS | user, resumes=resumes, gpus=devices.inventory(self.project))
 
     def preset(self, name, payload):
         if not isinstance(name, str) or not name.strip() or len(name) > 48 or name in BUILTINS:
             raise ValueError("请输入独立的预设名称")
         config = self.resolve(payload, check_resume=False)["config"]
-        config.update(resume=None, warm_start=None, source_sha256=None)
+        config.update(resume=None, warm_start=None, source_sha256=None, training_calibration=None)
         path = self.root / ".training-presets.json"
         with lock(self.root / ".jobs.lock"):
             saved = read(path) if path.is_file() else {}
@@ -561,12 +572,14 @@ class Jobs:
             owner = self.research().get(identifier)
             if owner is None or owner["status"] == "invalidated":
                 raise ValueError("所属科研实验不可用")
-            directory, _ = self.dataset(dataset)
+            directory, info = self.dataset(dataset)
+            if limit > info["config"]["counts"]["val"]:
+                raise ValueError("请求场景数超过验证集可用数量")
             return self._spawn("evaluate", dict(experiment_id=identifier, classical=True,
                 config=dict(dataset=dataset, model_name="identity", mic_count=mic),
                 resolved=dict(dataset=str(directory), limit=limit)))
 
-    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None, *, calibrated=False):
+    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None, *, calibrated=False, output_mode=None, calibration_id=None):
         from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
         from zonepick.workbench.evaluations import build_plan
 
@@ -574,7 +587,8 @@ class Jobs:
         if owner and (owner.get("deleted_at") or owner["status"] == "invalidated"):
             raise ValueError("所属实验处于回收站或已失效")
         plan = build_plan(self, experiment, stage, role, split, start, limit, metrics, force,
-                          expected_sha256, expected_checkpoint, calibrated=calibrated)
+                          expected_sha256, expected_checkpoint, calibrated=calibrated,
+                          output_mode=output_mode, calibration_id=calibration_id)
         identity = plan["identity"]
         identifier = evaluation_id(identity)
         with lock(self.root / ".jobs.lock"):

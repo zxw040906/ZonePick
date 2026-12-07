@@ -1,5 +1,6 @@
+import { outputModes, profileChoices } from './calibration.js';
 import { mountModelPicker } from './models.js';
-import { $, api, chart, esc, note, num, options, panel, post, table } from './ui.js';
+import { $, api, chart, esc, note, num, options, panel, post, table, waitAction } from './ui.js';
 
 const optional = [['stoi','STOI'],['pesq_wb','PESQ-WB'],['rms_ratio','RMS 比值'],
   ['rms_error','RMS 偏差 (dB)'],['signed_gain','投影系数'],['projection_error','|α−1|'],
@@ -113,22 +114,47 @@ export function evaluationPanel(container, entry, {
 }) {
   if (!container || !entry) return;
   const experiment=entry.experiment_id;
+  const novelty=entry.number==='EXP-0011'&&entry.experiment_id.startsWith('R-');
+  const baselineOwner='R-a93ac905fe9041d5829cfe8ab60feb43';
+  const baselineSha='5329dd81424cf0ab138451a556918c71dd7c43d27441fcdabf37c6b9a1cdd049';
+  const stateKey=`zonepick.eval.scope.${experiment}`;
+  const savedScope=JSON.parse(sessionStorage.getItem(stateKey)||'{}');
   const el = selector => $(selector,container);
   container.innerHTML = panel('chart','评测工作台','',`<details data-eval-new ${readOnly?'hidden':''}><summary>新建评测</summary>
     <label>评测类型 <select data-eval-mode>${options([['model','检查点与传统基线'],
       ...(entry.number?[['classical','仅传统算法（验证集）']]:[])])}</select></label>
-    <div data-eval-model><form class="toolbar" data-eval-form hidden>
+    <div data-eval-model>
+    <div class="toolbar" data-protocol-toolbar>
+      <label>评测方案 <select data-profile-picker></select></label>
+      <label>方案名称 <input data-profile-name maxlength="100"></label>
+      <button data-profile-action="create">保存新方案</button><button data-profile-action="edit">保存修改</button>
+      <button data-profile-action="copy">复制</button><button data-profile-action="archive">归档</button>
+      <button data-profile-action="restore">恢复</button>
+    </div>
+    <form class="toolbar" data-eval-form hidden>
     <label>模型检查点 <select name="snapshot"></select></label>
-    <label>划分 <select name="split"><option value="val">验证集</option><option value="test">测试集</option></select></label>
+    <label>划分 <select name="split"><option value="train">训练集</option><option value="val" selected>验证集</option><option value="test">测试集</option></select></label>
     <label>起始场景序号 <input name="start" type="number" min="0" value="0" required></label>
-    <label>场景上限 <input name="limit" type="number" min="1" max="1000" value="12" required></label>
-    <div class="row">${optional.map(([key,label],index)=>`<label><input name="metric" type="checkbox" value="${key}" ${index<2?'checked':''}> ${label}</label>`).join('')}</div>
-    <label data-eval-calibration hidden><input name="calibrated" type="checkbox"> 固定分区增益（独立评测）</label>
-    <button type="submit" data-eval-run>评测 / 补充缺失指标</button>
-    <button type="submit" data-eval-repeat>重新评测</button>
+    <label>场景上限 <input name="limit" type="number" min="1" max="1000" value="${novelty?32:12}" required></label>
+    <label>模型输出 <select name="output_mode">${options(outputModes)}</select></label>
+    <label>增益配置 <select name="calibration_id"></select></label>
+    <label>指标预设 <select name="metric_preset">${options([['basic','基础分离'],['amplitude','幅度与极性'],['quality','语音质量'],['all','完整科研评测'],['custom','自定义']],novelty?'all':'quality')}</select></label>
+    <details><summary>具体指标</summary><div class="row">${optional.map(([key,label],index)=>`<label><input name="metric" type="checkbox" value="${key}" ${novelty||index<2?'checked':''}> ${label}</label>`).join('')}</div></details>
+    <button type="submit" data-eval-run>预览评测 / 补充指标</button>
+    <button type="submit" data-eval-repeat>预览重新评测</button>
     </form><p data-eval-hint></p><details data-eval-batch><summary>同条件批量评测</summary><label>加入模型检查点 <select data-batch-picker></select></label>
-    <button type="button" data-batch-add>加入对照</button><ul data-batch-models></ul>
-    <button data-batch-start>提交对照评测</button></details></div>
+    <button type="button" data-batch-add>加入所选输出</button>
+    <div class="toolbar"><label>固定训练步数 <input type="number" data-group-budget min="1" value="1000"></label>
+    <label>检查点规则 <select data-group-rule><option value="final">该步最终状态</option><option value="best">训练验证最优</option></select></label>
+    <button type="button" data-batch-groups>加入勾选组</button>
+    <button type="button" data-baseline-add>加入公共 A12000</button>
+    <button type="button" data-mechanism>完整机制对照</button></div>
+    <details><summary>允许变化的研究变量</summary>
+    <label><input type="checkbox" data-variable="architecture"> 模型结构</label>
+    <label><input type="checkbox" data-variable="mic_count"> MIC 与通道布局</label>
+    <p>实验组、训练步数及输出策略可变化。数据、实际场景与参考协议保持一致。</p></details>
+    <div data-group-picks></div><ul data-batch-models></ul>
+    <button data-batch-start>预览对照评测</button></details><div data-plan-preview></div></div>
     <form class="toolbar" data-eval-classical hidden>
       <label>数据版本 <input name="dataset" required value="${esc(entry.plan?.dataset||entry.dataset_version)}"></label>
       <label>MIC <select name="mic">${options([8,6,4,3,2],entry.plan?.mic_count||8)}</select></label>
@@ -137,12 +163,14 @@ export function evaluationPanel(container, entry, {
     </form></details>
     <p data-eval-message role="status"></p><div data-eval-progress></div>
     <div class="toolbar"><label>记录状态 <select data-eval-state>${options(recordStateOptions)}</select></label>
+      <label>评测协议 <select data-history-protocol></select></label>
       <label>记录 <select data-eval-history></select></label></div>
-    <div data-eval-result></div>`);
+    <div data-eval-result></div><details><summary>历史对照集合</summary><div data-comparison-sets></div></details>`);
   const form=el('[data-eval-form]'), message=el('[data-eval-message]'), result=el('[data-eval-result]');
   const field=name=>form.elements.namedItem(name);
   const chooser=field('snapshot');
   const history=el('[data-eval-history]'), state=el('[data-eval-state]');
+  const protocolFilter=el('[data-history-protocol]');
   const mode=el('[data-eval-mode]'), classical=el('[data-eval-classical]');
   const library=readOnly?Promise.resolve([]):api('models').catch(()=>[]);
   let historyMetric='si_sdri_db';
@@ -150,7 +178,95 @@ export function evaluationPanel(container, entry, {
     classical.hidden=mode.value!=='classical';
     el('[data-eval-model]').hidden=!classical.hidden;
   };
-  const batch=new Set();
+  const batch=new Map();
+  let profileRows=[], currentProfile=savedScope.profile_id||'', profiles=[];
+  const profilePicker=el('[data-profile-picker]');
+  const plans=el('[data-plan-preview]');
+  const formScope=()=>({split:field('split').value,start:Number(field('start').value),
+    limit:Number(field('limit').value),metrics:new FormData(form).getAll('metric')});
+  const profileFor=()=>profileRows.find(row=>row.id===currentProfile);
+  function applyScope(scope) {
+    for(const key of ['split','start','limit'])if(scope[key]!=null)field(key).value=scope[key];
+    if(scope.training_budget!=null)el('[data-group-budget]').value=scope.training_budget;
+    if(scope.model_rule)el('[data-group-rule]').value=scope.model_rule;
+    if(scope.output_mode)field('output_mode').value=scope.output_mode;
+    if(scope.baseline_checkpoint&&scope.output_mode==='frozen'){
+      const baseline=profiles.find(row=>row.profile.checkpoint_id===scope.baseline_checkpoint);
+      if(baseline)field('calibration_id').value=baseline.id;
+    }
+    if(scope.metrics){
+      form.querySelectorAll('[name="metric"]').forEach(input=>input.checked=scope.metrics.includes(input.value));
+      field('metric_preset').value='custom';
+    }
+  }
+  applyScope(savedScope);
+  function remember() {
+    sessionStorage.setItem(stateKey,JSON.stringify({...formScope(),profile_id:currentProfile}));
+  }
+  async function refreshProfiles() {
+    profileRows=await api('evaluation-profiles',{id:experiment});
+    profilePicker.innerHTML=options([['','手动指定范围'],...profileRows.map(row=>[row.id,`${row.name}${row.archived?' · 已归档':''}`])],currentProfile);
+  }
+  profilePicker.onchange=()=>{
+    currentProfile=profilePicker.value;
+    plans.replaceChildren();
+    if(profileFor())applyScope(profileFor().scope);
+    if(data)render();
+    remember();
+  };
+  el('[data-protocol-toolbar]').onclick=async event=>{
+    const action=event.target.dataset.profileAction;
+    if(!action)return;
+    try{
+      const current=snapshot();
+      const config={id:experiment,action,profile_id:currentProfile,name:el('[data-profile-name]').value,
+        ...(action==='create'||action==='edit'?{scope:{...formScope(),dataset:current?.dataset||'small_v2',
+          mic:current?.mic||8,training_budget:Number(el('[data-group-budget]').value),
+          model_rule:el('[data-group-rule]').value,output_mode:field('output_mode').value}}:{})};
+      const record=await post('evaluation-profiles',config);
+      currentProfile=record.archived?'':record.id;
+      await refreshProfiles();
+      remember();
+      message.textContent='已保存评测方案状态。';
+    }catch(error){message.textContent=error.message;}
+  };
+  function modelRequest(item, mode=field('output_mode').value) {
+    return {experiment:item.experiment||experiment,stage:item.stage,role:item.role,
+      sha256:item.sha256,checkpoint:item.checkpoint,output_mode:mode,
+      calibration_id:field('calibration_id').value||null};
+  }
+  async function showPreview(models,force=false) {
+    const request={id:experiment,models,...formScope(),profile_id:currentProfile||null,
+      variables:['group','step','output',...[...container.querySelectorAll('[data-variable]:checked')].map(el=>el.dataset.variable)],force,include_scenes:true};
+    const result=await post('evaluation-preview',request);
+    const actual=result.controls;
+    const stateLabels={reuse:'已有结果',supplement:'补算指标',derive:'复用原始预测并应用处理',inference:'需要推理',repeat:'显式重新评测'};
+    plans.innerHTML=`<section class="panel"><h3>提交前核验</h3>
+      <p>${actual.scene_ids?.length||0} 个场景 · ${esc(actual.scene_ids?.at(0)||'')}${actual.scene_ids?' 至 ':''}${esc(actual.scene_ids?.at(-1)||'')}</p>
+      <p>${esc(actual.dataset||'')} · ${esc(actual.split||'')} · ${actual.mic_count||''} MIC · ${esc((actual.channel_ids||[]).join(' / '))} · ${actual.sample_rate||''} Hz · ${esc(actual.reference||'')}</p>
+      <p>允许变化：实验组、训练阶段与输出。请求起点 ${request.start}，请求数量 ${request.limit}。</p>
+      <ul>${result.items.map(item=>`<li>${item.error?esc(item.error):`${esc(groupNames.get(item.model.group_id)||item.source)} · ${item.step} 步 · ${esc(outputModes.find(([k])=>k===item.output_mode)?.[1]||'')} · ${esc(stateLabels[item.execution])} · 原始缓存 ${item.raw_cached}`}</li>`).join('')}</ul>
+      <details><summary>解析后的协议、数据摘要、完整场景与逐项比较</summary>
+      <pre>${esc(JSON.stringify({protocol:actual,checks:result.checks,scenes:result.scenes},null,2))}</pre></details>
+      ${result.can_submit?'<button type="button" data-plan-submit>确认并提交</button>':'<p role="status">请先解决不可用项或未声明的条件差异。</p>'}</section>`;
+    const button=$('[data-plan-submit]',plans);
+    if(button)button.onclick=async()=>{
+      button.disabled=true;
+      try {
+        remember();
+        const {task}=await post('research-evaluate-batch',{...request,preview_digest:result.preview_digest});
+        message.textContent='评测已提交。';
+        const cancel=document.createElement('button');
+        cancel.type='button';cancel.dataset.taskCancel='';cancel.textContent='取消未启动子任务';
+        cancel.onclick=async()=>{await post('evaluation-cancel',{task});cancel.disabled=true;};
+        plans.append(cancel);
+        const complete=await waitAction(task,()=>!container.isConnected);
+        cancel.remove();
+        if(complete){message.textContent=`已处理 ${complete.length} 个方案，可查阅对照集合。`;await refresh();await loadCollections();}
+      }catch(error){message.textContent=error.message;}
+      finally{button.disabled=false;}
+    };
+  }
   const batchPicker=el('[data-batch-picker]');
   let data, timer, initialized=false, requesting=false, submitted;
   const snapshot=()=>data?.snapshots.find(item=>keyOf(item)===chooser.value);
@@ -199,8 +315,10 @@ export function evaluationPanel(container, entry, {
       if(stateOf(row)!==state.value)continue;
       const identity=row.identity;
       const step=data.snapshots.find(item=>item.stage===identity.stage&&item.sha256===identity.weight_sha256)?.step;
-      add('检查点评测',row.evaluation_id,
-        `${nameOf(row)}${identity.postprocess?' · 固定分区增益':''} · ${step==null?'':step.toLocaleString()+' 步 · '}${identity.weight_sha256.slice(0,12)} · ${row.evaluation_id.slice(5,13)}${row.invalidation?' · 已失效':''}`);
+      const snapshot=data.snapshots.find(item=>item.stage===identity.stage&&item.sha256===identity.weight_sha256);
+      const group=groupNames.get(snapshot?.group_id);
+      add(groupRange(row)+' · '+identity.dataset+' · '+identity.reference+' · '+identity.mic_count+' MIC · '+row.parts.identity.key.slice(0,8),row.evaluation_id,
+        `${group||nameOf(row)}${identity.postprocess||identity.output_processing?' · '+(identity.output_processing?.algorithm||'固定分区增益'):''} · ${step==null?'':step.toLocaleString()+' 步 · '}${row.evaluation_id.slice(5,13)}${row.invalidation?' · 已失效':''}`);
     }
     for(const run of runs) {
       if(stateOf(run)!==state.value)continue;
@@ -211,10 +329,15 @@ export function evaluationPanel(container, entry, {
         :`${meta.dataset_version} · ${meta.evaluation_protocol} · ${meta.mic_counts.join('/')} MIC`);
       add(group,meta.run_id,`${name} · ${meta.date} · ${meta.run_id.slice(-8)}${run.invalidation?' · 已失效':''}`);
     }
-    const wanted=[...groups.values()].some(rows=>rows.some(([id])=>id===preferred))?preferred:undefined;
-    history.innerHTML=groups.size?[...groups].map(([group,items])=>
+    const prior=protocolFilter.value;
+    const selectedGroup=[...groups].find(([,rows])=>rows.some(([id])=>id===preferred))?.[0];
+    protocolFilter.innerHTML=options([['','全部评测协议'],...[...groups.keys()].map(group=>[group,group])],prior||'');
+    if(prior&&selectedGroup&&selectedGroup!==prior)protocolFilter.value=selectedGroup;
+    const shown=protocolFilter.value?new Map([...groups].filter(([key])=>key===protocolFilter.value)):groups;
+    const wanted=[...shown.values()].some(rows=>rows.some(([id])=>id===preferred))?preferred:undefined;
+    history.innerHTML=shown.size?[...shown].map(([group,items])=>
       `<optgroup label="${esc(group)}">${options(items,wanted)}</optgroup>`).join(''):options([['','暂无记录']]);
-    history.disabled=!groups.size;
+    history.disabled=!shown.size;
     renderResult();
   }
   function render() {
@@ -222,13 +345,13 @@ export function evaluationPanel(container, entry, {
     const running=current&&data.tasks.some(task=>task.status==='running'&&task.source_run===current.stage&&
       task.weight_sha256===current.sha256);
     form.hidden=!data.snapshots.length;
-    const calibrated=field('calibrated');
-    calibrated.disabled=!current?.exists||!current?.calibrated_available;
-    el('[data-eval-calibration]').hidden=calibrated.disabled;
-    if(calibrated.disabled)calibrated.checked=false;
-    el('[data-eval-batch]').hidden=data.snapshots.filter(item=>item.exists).length<2;
+    el('[data-eval-batch]').hidden=readOnly;
+    const isRegistered=['fixed','frozen'].includes(field('output_mode').value);
+    field('calibration_id').closest('label').hidden=!isRegistered;
+    if(!isRegistered)field('calibration_id').value='';
     el('[data-eval-hint]').textContent=!data.snapshots.length?'此实验暂无可选检查点。'
-      :current&&!current.exists?'本机缺少该权重，可查看历史结果。':'';
+      :current&&!current.exists?'本机缺少该权重，可查看历史结果。'
+      :current&&field('output_mode').value==='fixed'&&!current.calibrated_available?current.calibration_reason:'';
     form.querySelectorAll('button').forEach(button=>{
       button.disabled=requesting||running||!current?.exists||!Object.keys(current.counts).length;
     });
@@ -254,7 +377,9 @@ export function evaluationPanel(container, entry, {
     const comparison=stateOf(record)==='active'&&!record.invalidation?data.records.filter(row=>stateOf(row)==='active'&&!row.invalidation&&
       row.parts.identity.key===record.parts.identity.key&&row.identity.neural_version===identity.neural_version&&
       row.identity.model.name===identity.model.name&&
-      row.identity.postprocess?.algorithm===identity.postprocess?.algorithm).flatMap(row=>{
+      data.snapshots.some(a=>a.stage===identity.stage&&data.snapshots.some(b=>b.stage===row.identity.stage&&b.series_id===a.series_id))&&
+      row.identity.postprocess?.algorithm===identity.postprocess?.algorithm&&
+      row.identity.output_processing?.algorithm===identity.output_processing?.algorithm).flatMap(row=>{
         const step=data.snapshots.find(item=>item.sha256===row.identity.weight_sha256&&item.stage===row.identity.stage)?.step;
         const source=runs.find(run=>run.metadata.run_id===row.identity.stage)?.['statistics.json'];
         const group=groupNames.get(source?.group_id)||source?.group_name||row.identity.weight_sha256.slice(0,12);
@@ -264,7 +389,7 @@ export function evaluationPanel(container, entry, {
     if(!plottedMetrics.some(([key])=>key===historyMetric))historyMetric='si_sdri_db';
     const summaries=record.summary.map(row=>({...row,...Object.fromEntries(
       optional.map(([key])=>[key,summaryValue(row,key)]))}));
-    content.innerHTML=`<p><strong>${esc(record.display?.name||'检查点评测')}</strong>${identity.postprocess?' · 固定分区增益':''} · ${esc(groupRange(record))} · ${esc(identity.dataset)} · ${identity.mic_count} MIC · 修订 ${record.revision}</p>
+    content.innerHTML=`<p><strong>${esc(record.display?.name||'检查点评测')}</strong>${identity.postprocess||identity.output_processing?' · '+(identity.output_processing?.algorithm||'固定分区增益'):''} · ${esc(groupRange(record))} · ${esc(identity.dataset)} · ${identity.mic_count} MIC · 修订 ${record.revision}</p>
       ${record.invalidation?note('来源训练已失效 · '+record.invalidation.reason):''}
       <details><summary>评测口径与检查点</summary><p>${esc(identity.reference)} · ${esc(record.checkpoint_id)} · SHA-256 <small>${esc(identity.weight_sha256)}</small></p>
       <p>缺失指标 ${esc([...record.missing,...(record.missing_amplitude||[])].map(key=>optional.find(item=>item[0]===key)?.[1]||key).join('、')||'无')}</p></details>
@@ -300,13 +425,14 @@ export function evaluationPanel(container, entry, {
       mode.value='model';mode.onchange();
       el('[data-eval-new]').open=true;
       pick(record);
-      field('calibrated').checked=Boolean(snapshot()?.calibrated_available&&identity.postprocess);
+      field('output_mode').value=identity.postprocess?'fixed':'deployment';
       render();
       chooser.focus();
     };
     detailRows(record);
   }
   history.onchange=renderResult;
+  protocolFilter.onchange=()=>renderHistory('');
   state.onchange=()=>renderHistory();
   let updateChooser;
   function renderProgress() {
@@ -326,6 +452,16 @@ export function evaluationPanel(container, entry, {
   el('[data-eval-new]').ontoggle=()=>{if(data)renderProgress();};
   async function refresh(finished) {
     const next=await api('experiment-evaluations',{id:experiment});
+    if(!initialized){
+      await refreshProfiles();
+      profiles=await api('calibrations');
+      field('calibration_id').innerHTML=options(profileChoices(profiles));
+      if(profileFor()){
+        applyScope(profileFor().scope);
+        const output=profileFor().scope.output_mode;
+        if(output)field('output_mode').value=output;
+      }
+    }
     if(!container.isConnected)return;
     data=next;
     const picks=[...data.snapshots].sort((a,b)=>b.step-a.step);
@@ -333,7 +469,7 @@ export function evaluationPanel(container, entry, {
     if(!container.isConnected)return;
     const rows=picks.map(item=>({...indexed.find(row=>row.id===item.checkpoint&&row.experiment_id===experiment),...item}));
     const preferred=initialCheckpoint ? picks.find(item=>item.checkpoint===initialCheckpoint) :
-      picks.find(item=>(!initialStage||item.stage===initialStage)&&item.role==='best');
+      picks.find(item=>(!initialStage||item.stage===initialStage)&&item.role==='latest');
     finished ||= submitted && data.tasks.find(item=>item.run_id===submitted.run_id && item.status==='archived');
     const task=(finished && data.tasks.find(item=>item.run_id===finished.run_id)) || (!initialized && !initialCheckpoint && data.tasks.find(item=>item.status==='running' && item.scene_range));
     const matching=task && picks.find(item=>item.stage===task.source_run && item.sha256===task.weight_sha256
@@ -348,7 +484,8 @@ export function evaluationPanel(container, entry, {
     updateChooser=mountModelPicker(chooser,rows,{key:keyOf,value:prior||'',scope:row=>row.stage});
     chooser.onchange=()=>{
       sessionStorage.setItem(storageKey,chooser.value);
-      field('calibrated').checked=false;
+      field('output_mode').value='deployment';
+      field('calibration_id').value='';
     };
     mountModelPicker(batchPicker,rows.filter(row=>row.exists&&!row.integrity_error),{key:keyOf});
     renderBatch();
@@ -357,9 +494,9 @@ export function evaluationPanel(container, entry, {
     if(!initialized&&initialCheckpoint&&!readOnly)el('[data-eval-new]').open=true;
     const record=finished?.evaluation_id?data.records.find(row=>row.evaluation_id===finished.evaluation_id)
       :!initialized&&current?owned(current).find(row=>stateOf(row)==='active'&&row.identity.split==='val'):null;
-    if(record)pick(record);
+    if(record)renderHistory(record.evaluation_id);
     else renderHistory(finished?.classical?finished.run_id:history.value||preferredRun||data.records.find(row=>stateOf(row)==='active')?.evaluation_id);
-    if(!initialized&&!data.snapshots.length&&entry.number)mode.value='classical';
+    if(!initialized&&!data.snapshots.length&&entry.number&&!novelty)mode.value='classical';
     mode.onchange();
     initialized=true;
     render();
@@ -400,74 +537,175 @@ export function evaluationPanel(container, entry, {
   }
   function renderBatch() {
     const list=el('[data-batch-models]');
-    list.innerHTML=(data?.snapshots||[]).filter(item=>batch.has(keyOf(item))).map(item=>
-      `<li>${item.step} 步 · ${esc(item.role.split(':')[0])} · SHA-256 ${esc(item.sha256.slice(0,12))}
-      <button type="button" data-remove-model="${esc(keyOf(item))}">移除</button></li>`).join('');
-    list.onclick=event=>{
-      const key=event.target.dataset.removeModel;
-      if(key){batch.delete(key);renderBatch();}
-    };
+    list.innerHTML=[...batch].map(([key,item])=>
+      `<li>${esc(groupNames.get(item.group_id)||item.experiment)} · ${item.step} 步 · ${esc(item.role)} ·
+      ${esc(outputModes.find(([mode])=>mode===item.output_mode)?.[1]||'')}
+      <details><summary>检查点详情</summary>${esc(item.checkpoint)} · ${esc(item.sha256)}</details>
+      <button type="button" data-remove-model="${esc(key)}">移除</button></li>`).join('');
+    list.onclick=event=>{if(batch.delete(event.target.dataset.removeModel))renderBatch();};
+    el('[data-group-picks]').innerHTML=[...groupNames].map(([id,label])=>
+      `<label><input type="checkbox" value="${esc(id)}"> ${esc(label)}</label>`).join('');
   }
+  const append=(item,mode,profile)=>{
+    const request={...modelRequest(item,mode),group_id:item.group_id,step:item.step,
+      ...(profile?{calibration_id:profile}:{})};
+    batch.set(JSON.stringify([request.sha256,mode,request.calibration_id]),request);
+  };
   el('[data-batch-add]').onclick=()=>{
     const picked=data?.snapshots.find(item=>keyOf(item)===batchPicker.value);
-    if(!picked||batch.size>=8)return;
-    if(data.snapshots.some(item=>batch.has(keyOf(item))&&item.sha256===picked.sha256)){
-      message.textContent='该权重已加入对照。';return;
-    }
-    batch.add(keyOf(picked));renderBatch();
+    if(picked){append(picked,field('output_mode').value);renderBatch();}
   };
-  el('[data-batch-start]').onclick=async event=>{
-    const button=event.currentTarget;
-    const selected=batch;
-    const models=data?.snapshots.filter(item=>selected.has(keyOf(item))).map(({stage,role,sha256,checkpoint})=>({stage,role,sha256,checkpoint}))||[];
-    if(models.length<2||models.length>8){message.textContent='请选择 2 到 8 个检查点';return;}
-    if(!form.reportValidity())return;
-    button.disabled=true;
+  function selectedGroups() {
+    const picked=[...el('[data-group-picks]').querySelectorAll(':checked')].map(row=>row.value);
+    const step=Number(el('[data-group-budget]').value);
+    const best=el('[data-group-rule]').value==='best';
+    return picked.map(groupId=>{
+      const group=data.snapshots.filter(row=>row.group_id===groupId&&row.exists);
+      const available=group.filter(row=>row.step===step&&(best?row.role==='best':row.role!=='best'));
+      if(new Set(available.map(row=>row.series_id)).size!==1){
+        throw Error(`${groupNames.get(groupId)} 缺少指定步数的唯一训练系列，请手动明确选择检查点。`);
+      }
+      return available.find(row=>row.role==='latest')||available[0];
+    });
+  }
+  el('[data-batch-groups]').onclick=()=>{
+    try{for(const item of selectedGroups())append(item,field('output_mode').value);renderBatch();}
+    catch(error){message.textContent=error.message;}
+  };
+  async function publicBaseline() {
+    const baseline=await api('experiment-evaluations',{id:baselineOwner});
+    const picked=baseline.snapshots.find(row=>row.sha256===baselineSha&&row.role==='best'&&row.exists);
+    if(!picked)throw Error('本机缺少已核对的 A12000 best。');
+    return {...picked,experiment:baselineOwner};
+  }
+  el('[data-baseline-add]').onclick=async()=>{
+    try{append(await publicBaseline(),field('output_mode').value);renderBatch();}
+    catch(error){message.textContent=error.message;}
+  };
+  el('[data-mechanism]').onclick=async()=>{
     try {
-      await post('research-evaluate-batch',{id:experiment,models,split:field('split').value,
-        start:Number(field('start').value),limit:Number(field('limit').value),metrics:new FormData(form).getAll('metric'),force:false});
-      message.textContent='对照评测已提交，可在任务中心查看。';
+      const baseline=await publicBaseline();
+      const profile=profiles.find(row=>row.profile.binding.weight_sha256===baselineSha);
+      if(!profile)throw Error('缺少公共 A12000 的冻结增益配置。');
+      for(const item of selectedGroups()){
+        append(item,'raw');append(item,'frozen',profile.id);append(item,'deployment');
+      }
+      append(baseline,'raw');append(baseline,'fixed',profile.id);
+      renderBatch();
     }catch(error){message.textContent=error.message;}
-    finally{button.disabled=false;}
+  };
+  el('[data-batch-start]').onclick=async()=>{
+    if(!batch.size){message.textContent='请先加入检查点或公共基线。';return;}
+    if(!form.reportValidity())return;
+    try{await showPreview([...batch.values()]);}catch(error){message.textContent=error.message;}
   };
   form.oninput=event=>{
     if(event.target.name==='start'||event.target.name==='limit')render();
   };
   form.onchange=event=>{
-    if(event.target.name!=='metric'){render();renderProgress();}
+    if (!$("[data-task-cancel]",plans))plans.replaceChildren();
+    const name=event.target.name;
+    if(name==='metric_preset'&&field('metric_preset').value!=='custom'){
+      const preset=field('metric_preset').value;
+      form.querySelectorAll('[name="metric"]').forEach(input=>{
+        input.checked=preset==='all'||(preset==='quality'&&['stoi','pesq_wb'].includes(input.value))
+          ||(preset==='amplitude'&&!['stoi','pesq_wb'].includes(input.value));
+      });
+    }
+    if(name==='metric')field('metric_preset').value='custom';
+    if(['split','start','limit','metric','metric_preset'].includes(name)){
+      currentProfile='';profilePicker.value='';remember();
+    }
+    render();renderProgress();
   };
   form.onsubmit=async event=>{
     event.preventDefault();
-    if(requesting || !snapshot())return;
-    const current=snapshot();
-    requesting=true; submitted=null;render();
-    try {
-      const response=await api('experiment-evaluate',null,{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({id:experiment,stage:current.stage,role:current.role,sha256:current.sha256,checkpoint:current.checkpoint,split:field('split').value,
-          start:Number(field('start').value),limit:Number(field('limit').value),metrics:new FormData(form).getAll('metric'),
-          calibrated:field('calibrated').checked,force:event.submitter?.matches('[data-eval-repeat]')||false})});
-      submitted=response;
-
-      message.textContent=response.status==='reused'?'已复用现有评测。':'CPU 评测已提交。';
-    }catch(error){message.textContent=error.message;}
-    finally{
-      try {await refresh(submitted?.status==='reused'?submitted:null);}
-      catch {message.textContent='暂时无法读取进度，正在重连。';}
-      finally {requesting=false;submitted=null;if(data)render();schedule();}
-    }
+    if(!snapshot())return;
+    const mode=field('output_mode').value;
+    try{await showPreview([modelRequest(snapshot(),mode)],event.submitter?.matches('[data-eval-repeat]')||false);}
+    catch(error){message.textContent=error.message;}
   };
+  async function loadCollections() {
+    const target=el('[data-comparison-sets]');
+    if(!target)return;
+    const records=await api('evaluation-collections',{id:experiment});
+    target.innerHTML=records.map(row=>`<details><summary>${esc(row.name)}${row.archived?' · 已归档':''}</summary>
+      <ul>${row.results.map(result=>`<li>${esc(result.source)} · ${esc(result.output_mode)} · ${esc(result.status)} · ${esc(result.evaluation_id||'')} · 修订 ${result.revision??'未记录'}</li>`).join('')}</ul>
+      <button data-collection="${esc(row.id)}" data-action="rename">改名</button>
+      <button data-collection="${esc(row.id)}" data-action="${row.archived?'restore':'archive'}">${row.archived?'恢复':'归档'}</button>
+      <button data-collection="${esc(row.id)}" data-action="scope">仅复用范围</button>
+      <button data-collection="${esc(row.id)}" data-action="compare">对照指标</button><div data-collection-content></div></details>`).join('')||'<p>暂无对照集合。</p>';
+    target.onclick=async event=>{
+      const {collection,action}=event.target.dataset;
+      if(!collection)return;
+      const row=records.find(item=>item.id===collection);
+      if(action==='scope'){currentProfile='';profilePicker.value='';applyScope(row.scope);remember();return;}
+      if(action==='compare'){
+        const section=event.target.parentElement.querySelector('[data-collection-content]');
+        try{
+          const detail=await api('evaluation-collections',{id:experiment,collection});
+          const headers=detail.results.map(({model,result},index)=>[`v${index}`,
+            `${groupNames.get(model.model.group_id)||result.source} · ${model.step} 步 · ${outputModes.find(([k])=>k===result.output_mode)?.[1]||''}`]);
+          const fields=[...columns,...optional].slice(0,13);
+          const compare=detail.results.length?table(fields.map(([metric,label])=>({metric:label,
+            ...Object.fromEntries(detail.results.map(({summary},i)=>[`v${i}`,
+              summary[metric]??summaryValue(summary,metric)]))})),[['metric','指标'],...headers]):note('尚无已归档的可用评测。');
+          const comparisons=Object.entries(detail.comparisons||{}).map(([metric,rows])=>
+            `<details><summary>${esc(metric)} · 相对第一个方案的配对差值</summary>${table(Object.entries(rows).map(([effect,value])=>({effect,...value})),
+              [['effect','方案差'],['scenes','场景数'],['rows','共同有效区'],['median','差值中位数']])}</details>`).join('');
+          const contrasts=Object.entries(detail.contrasts).map(([metric,rows])=>
+            `<details><summary>${esc(metric)} · 统一冻结增益析因比较</summary>${table(Object.entries(rows).map(([effect,value])=>({effect,...value})),
+              [['effect','配对效应'],['scenes','场景数'],['rows','共同有效区'],['median','差值中位数']])}</details>`).join('');
+          section.innerHTML=`<label>对照视图 <select data-collection-view>
+            <option value="comparison">指标为行</option><option value="transpose">方案为行</option>
+            <option value="zones">按区域查看</option></select></label><div data-collection-table>${compare}</div>${comparisons}${contrasts}`;
+          $('[data-collection-view]',section).onchange=event=>{
+            const format=event.target.value;
+            const body=$('[data-collection-table]',section);
+            if(format==='comparison'){body.innerHTML=compare;return;}
+            const fieldsToShow=fields.slice(0,9);
+            const rows=detail.results.flatMap(({summary,zones},index)=>(
+              format==='zones'?zones:[summary]).map(values=>({label:headers[index][1],...values})));
+            body.innerHTML=table(rows,[['label','方案'],...(format==='zones'?[['zone','区域']]:[]),...fieldsToShow]);
+          };
+        }catch(error){section.textContent=error.message;}
+        return;
+      }
+      const name=action==='rename'?prompt('对照集合名称',row.name):null;
+      if(action==='rename'&&!name)return;
+      try{await post('evaluation-collections',{id:experiment,collection,action,name});await loadCollections();}
+      catch(error){message.textContent=error.message;}
+    };
+  }
+  loadCollections().catch(error=>{message.textContent=error.message;});
   classical.onsubmit=async event=>{
     event.preventDefault();
     if(requesting||!data)return;
-    requesting=true;renderProgress();
     const fields=new FormData(classical);
+    const request={id:experiment,dataset:fields.get('dataset'),mic:Number(fields.get('mic')),
+      limit:Number(fields.get('limit')),classical:true,include_scenes:true};
+    const old=el('[data-classical-preview]');
+    old?.remove();
     try{
-      submitted=await post('research-evaluate',{id:experiment,dataset:fields.get('dataset'),
-        mic:Number(fields.get('mic')),limit:Number(fields.get('limit'))});
-      message.textContent='传统算法评测已提交。';
-      await refresh();
+      const preview=await post('evaluation-preview',request);
+      const box=document.createElement('div');
+      box.dataset.classicalPreview='';
+      box.innerHTML=`<h3>传统算法协议预览</h3><p>${esc(preview.controls.dataset)} · ${preview.controls.scene_ids.length} 场景 · ${esc(preview.controls.reference)} · ${esc(preview.controls.channel_ids.join(' / '))}</p>
+        <details><summary>查看实际场景和数据摘要</summary><pre>${esc(JSON.stringify({protocol:preview.controls,scenes:preview.scenes},null,2))}</pre></details>
+        <button type="button">确认提交传统算法评测</button>`;
+      classical.after(box);
+      const button=$('button',box);
+      button.onclick=async()=>{
+        button.disabled=true;
+        requesting=true;renderProgress();
+        try{
+          submitted=await post('research-evaluate',{...request,preview_digest:preview.preview_digest});
+          message.textContent='传统算法评测已提交。';
+          await refresh();
+        }catch(error){message.textContent=error.message;}
+        finally{requesting=false;submitted=null;renderProgress();schedule();}
+      };
     }catch(error){message.textContent=error.message;}
-    finally{requesting=false;submitted=null;if(data){render();renderProgress();}schedule();}
   };
   renderHistory(preferredRun);
   poll();

@@ -68,6 +68,19 @@ def assessment(archive, record, *, include_values=False):
                 date=record["run_id"][:10] if record["run_id"][:4].isdigit() else None)
 
 
+def paired_differences(samples, coefficients):
+    """Summarize a contrast on common scene/zone keys, weighting scenes equally."""
+    common = set.intersection(*(set(values) for values in samples))
+    by_scene = {}
+    for scene, zone in sorted(common):
+        by_scene.setdefault(scene, []).append(sum(weight * values[scene, zone]
+                                                  for weight, values in zip(coefficients, samples)))
+    differences = [mean(items) for items in by_scene.values()]
+    return dict(scenes=len(differences), rows=len(common),
+                excluded=[len(values) - len(common) for values in samples],
+                **(distribution(differences) if differences else {}))
+
+
 def paired_comparison(workbench, data):
     from zonepick.experiments.evaluations import EvaluationArchive
 
@@ -97,10 +110,6 @@ def paired_comparison(workbench, data):
             continue
         baseline, reference = cohort[0]
         for identifier, values in cohort[1:]:
-            by_scene = {}
-            for (scene, zone), value in values.items():
-                by_scene.setdefault(scene, []).append(value - reference[scene, zone])
-            differences = [mean(items) for items in by_scene.values()]
-            results.append(dict(baseline=baseline, checkpoint=identifier, scenes=len(differences),
-                                **distribution(differences)))
+            results.append(dict(baseline=baseline, checkpoint=identifier,
+                                **paired_differences([reference, values], [-1, 1])))
     return results

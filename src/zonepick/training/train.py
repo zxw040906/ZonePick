@@ -51,10 +51,17 @@ def read_checkpoint(checkpoint, expected_sha256=None):
         return torch.load(stream, map_location="cpu", weights_only=False)
 
 
-def load_model(checkpoint, device="cpu", *, expected_sha256=None):
+def load_model(checkpoint, device="cpu", *, expected_sha256=None, raw=False):
     state = read_checkpoint(checkpoint, expected_sha256)
     model = build_model(**state["model_config"])
     model.load_state_dict(state["model"])
+    if not raw and state.get("training_calibration") is not None:
+        from zonepick.calibration import multiply_training, validate_calibration
+
+        profile = state["training_calibration"]
+        gain = validate_calibration(profile, profile["binding"])
+        model.register_forward_hook(lambda _model, _inputs, output:
+                                    multiply_training(output, output.new_tensor(gain, dtype=torch.float32)[None, :, None]))
     return model.to(device).eval(), state
 
 
@@ -115,7 +122,7 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
           validation_samples=None, time_budget=None, validate_initial=False, epochs=None,
           lr_decay=None, keep_recent=0, keep_every=None, managed_run=None, poll_stop=None,
           l1_weight=0.1, warm_start=None, source_sha256=None, group_id=None,
-          loss=None, optimizer=None, scheduler="exponential", gradient_clip=5.0, spatial_parameters=None, optimizer_parameters=None):
+          loss=None, optimizer=None, scheduler="exponential", gradient_clip=5.0, spatial_parameters=None, optimizer_parameters=None, training_calibration=None):
     from zonepick.training.components import validate_components
 
     validate_components(model_name, width, loss, optimizer, scheduler, gradient_clip)
@@ -140,7 +147,7 @@ def train(dataset, *, mic_count=8, steps=12, batch_size=2, workers=0, width=16,
                           validation_interval, validation_samples, time_budget, validate_initial,
                           lambda: stop_requested() or (poll_stop is not None and poll_stop()),
                           perf_counter(), epochs, lr_decay, keep_recent, keep_every, managed_run, l1_weight, warm_start, source_sha256, group_id,
-                          loss, optimizer, scheduler, gradient_clip, spatial_parameters, optimizer_parameters)
+                          loss, optimizer, scheduler, gradient_clip, spatial_parameters, optimizer_parameters, training_calibration)
     finally:
         if dist.is_initialized():
             dist.destroy_process_group()
@@ -150,7 +157,8 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
            amp, resume, loss_name, validation_batches, lr, model_name, crop_seconds,
            validation_interval, validation_samples, time_budget, validate_initial, stop_requested, started, epochs, lr_decay,
            keep_recent, keep_every, managed_run, l1_weight, warm_start, source_sha256, group_id,
-           custom_loss, optimizer_name, scheduler_name, gradient_clip, spatial_parameters, optimizer_parameters):
+           custom_loss, optimizer_name, scheduler_name, gradient_clip, spatial_parameters, optimizer_parameters, training_calibration):
+    from zonepick.calibration import multiply_training, training_gains
     from zonepick.training.components import combined_loss, spatial_options, torch_optimizer_options
     world = dist.get_world_size() if dist.is_initialized() else 1
     rank = dist.get_rank() if dist.is_initialized() else 0
@@ -182,6 +190,12 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                     else dict(mic_count=mic_count, width=width))
     compatibility = dict(dataset_version=config["dataset_version"], split_hash=config["split_hash"],
                          batch_size=batch_size, seed=seed, amp=amp, lr=lr, loss=loss_name)
+    frozen = training_gains(training_calibration, train_config, config, source_sha256 if warm_start else None)
+    if frozen is not None:
+        if not (warm_start or resume):
+            raise ValueError("训练内固定增益须绑定预训练来源或原续训配置")
+        compatibility["training_calibration"] = training_calibration
+        frozen = torch.as_tensor(frozen, dtype=torch.float32, device=device)[None, :, None]
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -235,7 +249,8 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
         previous = dict(state["compatibility"])
         if previous.get("loss") == "zone_si_sdr":
             previous.setdefault("l1_weight", 0.1)
-        if previous != compatibility or state["model_config"] != train_config:
+        if (previous != compatibility or state["model_config"] != train_config or
+                state.get("training_calibration") != training_calibration):
             raise ValueError("Checkpoint and current training configuration differ")
         model.load_state_dict(state["model"])
         optimizer.load_state_dict(state["optimizer"])
@@ -298,6 +313,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                     consumed=consumed, best=best, best_checkpoint=best_checkpoint,
                     validation_indices=validation_indices, model_config=train_config, compatibility=compatibility,
                     **({"pretrained_source": source} if source else {}),
+                    **({"training_calibration": training_calibration} if training_calibration else {}),
                     torch_rng=torch.get_rng_state(), numpy_rng=np.random.get_state(), python_rng=random.getstate(),
                     cuda_rng=torch.cuda.get_rng_state(device) if device.type == "cuda" else None)
 
@@ -362,7 +378,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                 with torch.inference_mode():
                     for mixture, target in validation:
                         mixture, target = mixture.to(device), target.to(device)
-                        prediction = model(mixture)
+                        prediction = multiply_training(model(mixture), frozen)
                         loss, components = compute_loss(prediction, target)
                         for name, amount in components.items():
                             previous_amount, previous_count = measures.get(name, (0., 0))
@@ -431,6 +447,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                 mixture, target = mixture.to(device), target.to(device)
                 with torch.autocast("cuda", enabled=amp, dtype=torch.bfloat16 if bf16 else torch.float16):
                     prediction = network(mixture)
+                prediction = multiply_training(prediction, frozen)
                 loss, components = compute_loss(prediction, target)
                 if not torch.isfinite(loss):
                     raise RuntimeError("Nonfinite training loss")
@@ -490,7 +507,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     with torch.inference_mode():
         probe = torch.from_numpy(val_set[0][0][None]).to(device)
         prediction = loaded(probe)
-        if not torch.equal(prediction, model(probe)) or state["step"] != step:
+        if not torch.equal(prediction, multiply_training(model(probe), frozen)) or state["step"] != step:
             raise RuntimeError("Reloaded checkpoint disagrees with training state")
     sha = hashlib.sha256(latest.read_bytes()).hexdigest()
     resolved = dict(config, seed=seed, dataset_code_commit=config["code_commit"],

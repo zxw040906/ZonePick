@@ -1,3 +1,4 @@
+import { bindTrainingCalibration } from './calibration.js';
 import { trainingComponents } from './training-components.js';
 import { $, api, esc, note, options, post, uri } from './ui.js';
 import { mountModelPicker } from './models.js';
@@ -9,13 +10,13 @@ const roles={baseline:'基线',control:'对照组',variant:'实验组'};
 
 export async function experimentGroups(container, entry) {
   const id=entry.experiment_id;
-  const [groups, library, settings]=await Promise.all([api('research-groups',{id}),api('models'),api('training-settings')]);
+  const [groups, library, settings, calibrations]=await Promise.all([api('research-groups',{id}),api('models'),api('training-settings'),api('calibrations')]);
   if(!container.isConnected)return;
   container.innerHTML=`<h2>实验组</h2>
     ${groups.length?'':note('既有实验记录归入默认组。')}
     ${groups.map(group=>`<article class="group-row"><div class="group-identity"><h3>${esc(group.name)}</h3>
       <small>${roles[group.role]} · ${esc(group.config.dataset)} · ${group.config.mic_count} MIC · ${group.config.loss?esc(group.config.loss.filter(term=>term.weight>0).map(term=>`${term.weight} × ${term.id}`).join(' + ')):`L1=${group.config.l1_weight}`}
-      ${group.archived?' · 已归档':group.locked?' · 配置已锁定':''}</small></div><div class="row group-actions">
+      ${group.config.training_calibration?' · 训练内固定增益':' · 原始输出训练'}${group.archived?' · 已归档':group.locked?' · 配置已锁定':''}</small></div><div class="row group-actions">
       ${group.archived?'':`<a data-nav href="${esc(uri('/training',{experiment:id,group:group.id}))}">配置训练</a>`}
       <a data-nav href="${esc(uri('/models',{group:group.id}))}">模型图表</a>
       <button data-group="edit" data-id="${group.id}">编辑</button><button data-group="copy" data-id="${group.id}">复制</button>
@@ -44,6 +45,7 @@ export async function experimentGroups(container, entry) {
       <label>数据集 <select name="dataset">${options(settings.datasets.map(row=>row.id),config.dataset)}</select></label>
       <label>模型 <select name="model_name">${options(Object.keys(settings.models),config.model_name)}</select></label>
       <label>MIC <select name="mic_count">${options(settings.models[config.model_name]||[8],config.mic_count??8)}</select></label>
+      <label>尺度恢复 <select name="training_calibration"></select></label><p data-calibration-summary></p>
       <label>SpatialNet L1 权重 <input name="l1_weight" type="number" step="any" min="0" value="${config.l1_weight??0.1}" required></label>
       <label>批大小 <input name="batch_size" type="number" min="1" value="${config.batch_size??2}" required></label>
       <label>学习率 <input name="lr" type="number" min="0" step="any" value="${config.lr??0.001}" required></label>
@@ -60,8 +62,14 @@ export async function experimentGroups(container, entry) {
     dialog.onclose=()=>dialog.remove();
     $('[data-cancel]',dialog).onclick=()=>dialog.close();
     const fields=$('form',dialog).elements;
+    const calibration=bindTrainingCalibration(dialog,calibrations,()=>({
+      sha:library.find(row=>row.id===fields.warm_start.value)?.sha256,
+    }));
+    fields.training_calibration.addEventListener('change',calibration.update);
+    fields.warm_start.addEventListener('change',calibration.update);
     mountModelPicker(fields.warm_start,library.filter(row=>row.exists&&!row.integrity_error),
       {empty:'随机初始化',value:config.warm_start || ''});
+    calibration.apply(config.training_calibration);
     const components=trainingComponents($('[data-components]',dialog),settings.components,fields.model_name);
     components.apply(config);
     fields.model_name.onchange=()=>{
@@ -73,7 +81,7 @@ export async function experimentGroups(container, entry) {
       const data={action,experiment_id:id,id:previous?.id,name:fields.name.value,role:fields.role.value,note:fields.note.value};
       if(!locked){
         const warm=library.find(row=>row.id===fields.warm_start.value);
-        data.config={...config,...components.payload(),dataset:fields.dataset.value,model_name:fields.model_name.value,mic_count:Number(fields.mic_count.value),
+        data.config={...config,...components.payload(),training_calibration:calibration.value(),dataset:fields.dataset.value,model_name:fields.model_name.value,mic_count:Number(fields.mic_count.value),
           seed:Number(fields.seed.value),l1_weight:Number(fields.l1_weight.value),resume:null,
           batch_size:Number(fields.batch_size.value),lr:Number(fields.lr.value),
           crop_seconds:fields.crop_seconds.value===''?null:Number(fields.crop_seconds.value),

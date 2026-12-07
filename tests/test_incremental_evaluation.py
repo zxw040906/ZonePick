@@ -37,7 +37,7 @@ def stages(wb):
                         compatibility=compatible), latest)
         latest_sha = hashlib.sha256(latest.read_bytes()).hexdigest()
         directory = wb.project / run
-        directory.mkdir()
+        directory.mkdir(parents=True, exist_ok=True)
         meta = dict(compatible, run_id=run, date="2026-12-02", code_commit="b"*40,
                     evaluation_protocol="neural-training-validation-v1", mic_counts=[8],
                     algorithms={"neural_baseline_v0": {}}, model=model,
@@ -318,7 +318,7 @@ def test_fixed_gain_plan_isolated_and_protects_source(trial):
                    train_scene_ids=["train-000000"], train_shard_sha256={"train-000000": "b"*64},
                    gains=gains.tolist())
     path = wb.project / "configs/calibration" / (identity["weight_sha256"] + ".json")
-    path.parent.mkdir(parents=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     dump(path, profile)
     assert ALGORITHM in Results(wb).reference_details()[raw["checkpoint_id"]]
 
@@ -342,3 +342,78 @@ def test_fixed_gain_plan_isolated_and_protects_source(trial):
     dump(path, profile | {"zone_order": list(reversed(ZONE_ORDER))})
     with pytest.raises(ValueError):
         corrected()
+
+
+def test_protocol_range_frozen_identity_and_saved_lifecycle(trial):
+    from zonepick.calibration import ALGORITHM, BINDINGS, profile_id
+    from zonepick.evaluation.incremental import prediction_keys
+    from zonepick.regions.car_zones import ZONE_ORDER
+    from zonepick.workbench.evaluation_profiles import Protocols, preview
+
+    wb, owner = trial
+    raw = plan(wb, owner)["identity"]
+    profile = dict(algorithm=ALGORITHM, checkpoint_id="stage-100.best.pt", zone_order=list(ZONE_ORDER),
+                   binding={key: raw[key] for key in BINDINGS}, gains=[0.5,-0.5,1,1],
+                   train_scene_ids=["train-000000"], train_shard_sha256={"train-000000": "b"*64})
+    directory = wb.jobs.root / ".calibration"
+    directory.mkdir(parents=True, exist_ok=True)
+    dump(directory / (profile_id(profile)+".json"), profile)
+    phases = Protocols(wb.jobs)
+    scope = dict(dataset="pilot_v2",mic=8,split="val",start=0,limit=1,metrics=[])
+    saved = phases.mutate(dict(id=owner, action="create", name="共同范围", scope=scope))
+    request = dict(id=owner, profile_id=saved["id"], models=[
+        dict(stage="stage-100",role="best",output_mode="raw"),
+        dict(stage="stage-100",role="best",output_mode="deployment"),
+        dict(stage="stage-100",role="best",output_mode="fixed"),
+        dict(stage="stage-400",role="best",output_mode="frozen",calibration_id=profile_id(profile)),
+    ])
+    result = preview(wb.jobs, request)
+    assert result["can_submit"], result["items"]
+    assert len(result["items"]) == 3
+    assert all(prediction_keys(raw)["identity"]==prediction_keys(p["identity"])["identity"] for p in result["plans"])
+    phases.saved(owner,saved["id"])
+    with pytest.raises(ValueError,match="不可编辑"):
+        phases.mutate(dict(id=owner, profile_id=saved["id"], action="edit", name="改变", scope=scope))
+    phases.mutate(dict(id=owner, profile_id=saved["id"], action="archive"))
+    with pytest.raises(ValueError):
+        preview(wb.jobs, request)
+    phases.mutate(dict(id=owner, profile_id=saved["id"], action="restore"))
+    assert preview(wb.jobs, request)["can_submit"]
+    too_many=preview(wb.jobs,dict(request, profile_id=None, split="val",start=3,limit=2,metrics=[]))
+    assert not too_many["can_submit"] and "仅有 1 个" in too_many["items"][0]["error"]
+
+
+def test_training_calibration_gradient_and_deployment_identity(tmp_path):
+    from zonepick.calibration import ALGORITHM, multiply_training, resolve_output, profile_id
+    from zonepick.training.train import load_model
+
+    torch.manual_seed(7)
+    identity=dict(weight_sha256="a"*64, model={"mic_count":8,"width":16},
+                  neural_version="b"*64,dataset="pilot_v2",split_hash="c"*64,mic_count=8,
+                  channel_ids=[f"M{i}" for i in range(8)],sample_rate=16000,
+                  reference="physical-M0-reverberant-v1")
+    calibration=dict(algorithm=ALGORITHM, checkpoint_id="warm.best.pt", binding=identity,
+                     zone_order=["FL","FR","RL","RR"], gains=[0.25,-0.5,2,0.75],
+                     train_scene_ids=["train-000000"], train_shard_sha256={"train-000000":"e"*64})
+    gain=torch.tensor(calibration["gains"]).view(1,4,1)
+    value=torch.ones((1,4,10),requires_grad=True)
+    multiply_training(value,gain).sum().backward()
+    assert torch.equal(value.grad, gain.expand_as(value))
+    assert not gain.requires_grad
+    core=build_model(**identity["model"])
+    checkpoint=tmp_path/"best.pt"
+    torch.save(dict(model=core.state_dict(),model_config=identity["model"],training_calibration=calibration),checkpoint)
+    raw,state=load_model(checkpoint,raw=True)
+    deployed,_=load_model(checkpoint)
+    x=torch.randn(1,8,32)
+    with torch.inference_mode():
+        assert torch.equal(deployed(x),raw(x)*gain)
+    derived=dict(identity,weight_sha256="d"*64)
+    local=tmp_path/".calibration"
+    local.mkdir()
+    dump(local/(profile_id(calibration)+".json"),calibration)
+    assert resolve_output(tmp_path,derived,state,"deployment")==resolve_output(
+        tmp_path,derived,state,"frozen",profile_id(calibration),local=tmp_path)
+    assert resolve_output(tmp_path,derived,state,"raw")=={}
+    with pytest.raises(ValueError):
+        resolve_output(tmp_path,derived,state,"fixed",local=tmp_path)

@@ -67,19 +67,120 @@ def validate_calibration(profile, identity):
     return gains
 
 
-def profiles(project):
+def profiles(project, local=None):
     """Read the repository's explicit, SHA-addressed calibration profiles."""
-    for path in sorted((Path(project) / "configs/calibration").glob("*.json")):
+    paths = list((Path(project) / "configs/calibration").glob("*.json"))
+    if local is not None:
+        paths.extend((Path(local) / ".calibration").glob("*.json"))
+    for path in sorted(paths):
         if path.resolve() != path.absolute():
             raise ValueError("校准配置不可通过符号链接读取")
         profile = json.loads(path.read_text())
         binding = profile["binding"]
         validate_calibration(profile, binding)
-        if path.stem != binding["weight_sha256"]:
+        if path.stem not in (binding["weight_sha256"], profile_id(profile)):
             raise ValueError("校准配置文件名必须匹配权重摘要")
         yield profile
 
 
-def matching_profile(project, identity):
-    return next((profile for profile in profiles(project)
-                 if all(profile["binding"][key] == identity.get(key) for key in BINDINGS)), None)
+def matching_profile(project, identity, selected=None, local=None):
+    return next((profile for profile in profiles(project, local)
+                 if (selected is None or profile_id(profile) == selected)
+                 and all(profile["binding"][key] == identity.get(key) for key in BINDINGS)), None)
+
+
+def adaptive_gains(m0, output):
+    """Ridge in unit-RMS coordinates using only public M0 and raw outputs."""
+    y = m0.astype(np.float64)
+    y -= y.mean()
+    x = output.astype(np.float64)
+    x -= x.mean(axis=1, keepdims=True)
+    rms = np.sqrt(np.mean(x*x, axis=1))
+    eligible = rms > max(1e-8, 0.01 * rms.max())
+    coef = np.zeros(len(rms))
+    if not eligible.any():
+        return coef, dict(eligible=0, condition=None, clipped=0)
+    u = x[eligible] / rms[eligible, None]
+    gram = u @ u.T / y.size
+    system = gram + 0.01 * np.eye(len(gram))
+    gain = np.linalg.solve(system, u @ y / y.size) / rms[eligible]
+    coef[eligible] = np.clip(gain, -1, 1)
+    return coef, dict(eligible=int(eligible.sum()), condition=float(np.linalg.cond(system)),
+                      clipped=int((np.abs(gain) > 1).sum()))
+
+
+ADAPTIVE = "adaptive-m0-ridge-v1"
+OUTPUT_MODES = {
+    "deployment": "模型部署输出", "raw": "网络原始输出", "fixed": "匹配的固定分区增益",
+    "frozen": "统一冻结增益对照", "adaptive_m0": "M0 自适应",
+}
+
+
+def profile_id(profile):
+    from hashlib import sha256
+
+    return sha256(json.dumps(profile, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def compatible_frozen(profile, identity):
+    """An explicit experiment may hold gain fixed while the weight changes."""
+    binding = profile["binding"]
+    validate_calibration(profile, binding)
+    if any(binding[k] != identity.get(k) for k in BINDINGS if k != "weight_sha256"):
+        raise ValueError("冻结增益来源与本次模型结构、前向版本或数据协议不兼容")
+
+
+def resolve_output(project, identity, state, mode="deployment", source=None, *, local=None):
+    if mode not in OUTPUT_MODES:
+        raise ValueError("未知输出策略")
+    if mode == "raw":
+        return {}
+    if mode == "deployment":
+        embedded = state.get("training_calibration")
+        if not embedded:
+            return {}
+        compatible_frozen(embedded, identity)
+        return {"output_processing": dict(algorithm=ALGORITHM, profile=embedded)}
+    if mode == "fixed":
+        profile = matching_profile(project, identity, source, local)
+        if not profile:
+            raise ValueError("所选模型缺少相同权重及推理条件绑定的固定增益")
+        return {"postprocess": profile}
+    if mode == "frozen":
+        profile = next((p for p in profiles(project, local) if profile_id(p) == source), None)
+        if profile is None:
+            raise ValueError("统一冻结增益必须明确选择已登记配置")
+        compatible_frozen(profile, identity)
+        return {"output_processing": dict(algorithm=ALGORITHM, profile=profile)}
+    if "M0" not in identity["channel_ids"] or identity["reference"] != "physical-M0-reverberant-v1":
+        raise ValueError("M0 自适应需要物理 M0 观测及其源图像参考协议")
+    return {"output_processing": dict(algorithm=ADAPTIVE, parameters=dict(
+        ridge=0.01, relative_rms_floor=0.01, absolute_rms_floor=1e-8, gain_cap=1, channel="M0"))}
+
+
+def process_output(output, processing, m0=None):
+    if not processing:
+        return output
+    if processing["algorithm"] == ALGORITHM:
+        return apply_zone_gains(output, processing["profile"]["gains"])
+    if processing["algorithm"] == ADAPTIVE and m0 is not None:
+        return apply_zone_gains(output, adaptive_gains(m0, output)[0])
+    raise ValueError("输出处理不可用或缺少 M0 观测")
+
+
+def training_gains(profile, model, dataset, source_sha256=None):
+    if profile is None:
+        return None
+    binding = profile["binding"]
+    gains = validate_calibration(profile, binding)
+    if (binding["model"] != model or binding["dataset"] != dataset["dataset_version"]
+            or binding["split_hash"] != dataset["split_hash"]
+            or binding["sample_rate"] != dataset["sample_rate"]
+            or binding["reference"] != dataset["evaluation_protocol"]
+            or (source_sha256 is not None and source_sha256 != binding["weight_sha256"])):
+        raise ValueError("训练内固定增益与预训练权重、模型或数据不兼容")
+    return gains
+
+
+def multiply_training(output, frozen):
+    return output if frozen is None else output.float() * frozen

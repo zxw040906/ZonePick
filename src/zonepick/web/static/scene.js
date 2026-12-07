@@ -1,3 +1,4 @@
+import { outputModes, profileChoices } from './calibration.js';
 import { mountModelPicker } from './models.js';
 import { post, waitAction, $, api, esc, hero, note, num, options, panel, preferredDataset, table, uri } from './ui.js';
 
@@ -170,7 +171,7 @@ export async function scene(view, query) {
   if (!counts.includes(Number(state.mic))) state.mic=8;
   if (!algorithms.some(([id])=>state.algorithm===id)) state.algorithm='identity';
   state.scene ||= `${state.split}-000000`;
-  const library = await api('models');
+  const [library, profiles] = await Promise.all([api('models'),api('calibrations')]);
   const secondary = JSON.parse(sessionStorage.getItem('zonepick.scene.b') || '{}');
   let detail, token=0, perspective=false, showAll=false, channel, abKind='mixture', abZone='FL', comparison;
   view.innerHTML += `<div class="panel toolbar">
@@ -181,10 +182,13 @@ export async function scene(view, query) {
   <div class="field">MIC 布局 <span class="segments" id="mic-buttons"></span></div>
   <label>算法 / 模型 <select id="algorithm">${options(algorithms,state.algorithm)}</select></label>
   <label id="checkpoint-label" hidden>检查点 <select id="checkpoint"></select></label>
+  <label id="output-label" hidden>试听输出 <select id="output-mode">${options(outputModes,state.output_mode||'deployment')}</select></label>
+  <label id="output-profile-label" hidden>冻结增益来源 <select id="output-profile">${options(profileChoices(profiles),state.calibration_id)}</select></label>
   </div><div id="scene-content"></div>`;
   const el=selector=>$(selector,view);
   const results=el('#scene-content');
-  const url=(kind,id,extra={})=>uri('/api/v2/audio',{...state,...extra,kind,channel:id});
+  const url=(kind,id,extra={})=>uri('/api/v2/audio',Object.fromEntries(
+    Object.entries({...state,...extra,kind,channel:id}).filter(([,value])=>value!=null)));
   function listScenes() {
     const size=available.find(v=>v.id===state.dataset).config.counts[state.split];
     el('#scene-list').innerHTML=options(Array.from({length:size},(_,i)=>`${state.split}-${String(i).padStart(6,'0')}`));
@@ -204,6 +208,8 @@ export async function scene(view, query) {
     const selectedOutput=detail.estimate_available;
     const choose=isNeural(state.algorithm);
     el('#checkpoint-label').hidden=!choose;
+    el('#output-label').hidden=!choose;
+    el('#output-profile-label').hidden=!choose||!['fixed','frozen'].includes(state.output_mode);
     const candidates=detail.checkpoints.filter(c=>c.exists).map(c=>library.find(row=>row.id===c.id)||c);
     mountModelPicker(el('#checkpoint'),candidates.filter(row=>!row.integrity_error),{value:state.checkpoint});
     const items=[
@@ -214,9 +220,9 @@ export async function scene(view, query) {
       <div class="metrics"><small>SI-SDR <b>${num(r.si_sdr_db)}</b> dB</small><small>SI-SDRi <b>${num(r.si_sdri_db)}</b> dB</small></div>
       ${r.amplitude?`<details><summary>幅度与极性</summary><small>有符号投影 ${num(r.amplitude.signed_gain)} · RMS 比 ${num(r.amplitude.rms_ratio)}
       · 极性 ${r.amplitude.polarity_reversed==null?'不适用':r.amplitude.polarity_reversed?'反向':'未反向'}
-      · 原始输出峰值 ${num(r.amplitude.peak)} · 试听削波 ${num(100*r.amplitude.clip_fraction,3)}%</small></details>`:''}
+      · 当前输出峰值 ${num(r.amplitude.peak)} · 试听削波 ${num(100*r.amplitude.clip_fraction,3)}%</small></details>`:''}
       <div><strong>区域参考</strong>${player(`reference-${r.id}`,url('reference',r.id))}</div>
-      ${selectedOutput ? `<div><strong>算法输出 Estimate</strong>${player(`estimate-${r.id}`,url('estimate',r.id))}<a href="${esc(url('estimate',r.id))}" download="${esc(state.scene)}-${r.id}.wav">保存 WAV</a></div>` : '<p class="notice">Estimate 未运行</p>'}
+      ${selectedOutput ? `<div><strong>算法输出 · ${esc(outputModes.find(([key])=>key===detail.output_mode)?.[1]||detail.output_mode)}${detail.output_processing?.algorithm?' · '+esc(detail.output_processing.algorithm):''}</strong>${player(`estimate-${r.id}`,url('estimate',r.id))}<a href="${esc(url('estimate',r.id))}" download="${esc(state.scene)}-${r.id}.wav">保存 WAV</a></div>` : '<p class="notice">Estimate 未运行</p>'}
     </article>`).join('');
     results.innerHTML = `<div class="grid scene-grid"><div class="stack">
       ${panel('car','车厢布局','Cabin Layout',`<div class="row"><button id="geometry-mode">${perspective?'俯视':'三维视角'}</button><span class="chip">${detail.channels.length} MIC</span><label><input type="checkbox" id="all-mics" ${showAll?'checked':''}> 显示全部麦克风</label></div><div id="cabin-picture">${cabin(detail,perspective,showAll,channel)}</div><small id="mic-info" aria-live="polite"></small>`)}
@@ -229,7 +235,9 @@ export async function scene(view, query) {
       <p id="inference-message">${state.algorithm==='spatialnet_small'&&!detail.checkpoints.some(c=>c.exists)?'SpatialNet-small 尚无可用训练检查点。':''}</p><div class="grid zones">${list}</div>`)}
       ${panel('wave','同步试听','A/B Listening',`<div class="toolbar"><label>目标区域 <select id="ab-zone">${options(Object.keys(names),abZone)}</select></label>
       <label>信号 <select id="ab-kind">${options([['mixture','Mixture'],['reference','Reference'],...(selectedOutput?[['estimate','Estimate']]:[])],abKind)}</select></label>
-      <label>对照算法 <select id="ab-algorithm">${options(algorithms,secondary.algorithm || 'das')}</select></label><label id="ab-checkpoint-label">对照检查点 <select id="ab-checkpoint"></select></label><button id="ab-compare">加载对照输出</button></div>
+      <label>对照算法 <select id="ab-algorithm">${options(algorithms,secondary.algorithm || 'das')}</select></label><label id="ab-checkpoint-label">对照检查点 <select id="ab-checkpoint"></select></label><label>对照输出 <select id="ab-output-mode">${options(outputModes,secondary.output_mode||'raw')}</select></label>
+      <label>对照增益来源 <select id="ab-output-profile">${options(profileChoices(profiles),secondary.calibration_id)}</select></label>
+      <button id="ab-compare">加载对照输出</button></div>
       <div>${player('ab-player',url(abKind==='estimate'&&!selectedOutput?'mixture':abKind,abKind==='mixture'||!selectedOutput&&abKind==='estimate'?channel:abZone),false)}</div><p id="comparison-message"></p>
       <details id="spectral"><summary>查看当前信号频谱</summary><canvas class="spectrum" width="360" height="96" aria-label="频谱 0 至 8 千赫"></canvas><small>纵轴 8 kHz（上）→ 0 kHz（下） · 横轴 0 → ${num(detail.config.samples/detail.config.sample_rate,1)} s · 蓝 → 黄 −85 至 −20 dBFS</small></details>`)}
       </div></div>`;
@@ -309,7 +317,8 @@ export async function scene(view, query) {
       const algorithm=abAlgorithm.value, checkpoint=abCheckpoint.value;
       if(isNeural(algorithm)&&!checkpoint)return;
       const target=library.find(row=>row.id===checkpoint);
-      const compare={...state,algorithm,checkpoint};
+      const compare={...state,algorithm,checkpoint,output_mode:el('#ab-output-mode').value,
+        calibration_id:el('#ab-output-profile').value||undefined};
       const request=target?{...compare,sha256:target.sha256}:compare;
       const current=token;
       button.disabled=true;
@@ -357,7 +366,16 @@ export async function scene(view, query) {
   el('#dataset').onchange=e=>{state.dataset=e.target.value;state.checkpoint='';listScenes();selectScene(`${state.split}-000000`);};
   el('#split').onchange=e=>{state.split=e.target.value;listScenes();selectScene(`${state.split}-000000`);};
   el('#algorithm').onchange=e=>{state.algorithm=e.target.value;state.checkpoint='';load();};
-  el('#checkpoint').onchange=e=>{state.checkpoint=e.target.value;load();};
+  el('#checkpoint').onchange=e=>{state.checkpoint=e.target.value;state.output_mode='deployment';
+    state.calibration_id=undefined;el('#output-mode').value='deployment';load();};
+  el('#output-mode').onchange=e=>{
+    state.output_mode=e.target.value;
+    state.calibration_id=undefined;
+    el('#output-profile').value='';
+    el('#output-profile-label').hidden=!['fixed','frozen'].includes(state.output_mode);
+    if(state.output_mode!=='frozen')load();
+  };
+  el('#output-profile').onchange=e=>{state.calibration_id=e.target.value||undefined;load();};
   el('#scene-find').onclick=()=>selectScene(el('#scene-id').value.trim());
   el('#scene-id').onkeydown=e=>{if(e.key==='Enter')el('#scene-find').click();};
   el('#scene-random').onclick=()=>selectScene(`${state.split}-${String(Math.floor(Math.random()*listScenes())).padStart(6,'0')}`);

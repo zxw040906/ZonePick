@@ -1,3 +1,4 @@
+import { calibrationPanel } from './calibration.js';
 import { $, api, chart, esc, hero, note, options, post, table, uri } from './ui.js';
 import { envelope } from './time-series.js';
 
@@ -26,7 +27,7 @@ const valueLabel = value => value.toLocaleString(undefined,{maximumSignificantDi
 const status = row => row.integrity_error ? '摘要异常' : row.exists ? '本地可用' : '文件缺失';
 
 export function modelLabel(row) {
-  return [owner(row),family(row),stepLabel(row),checkpointRole(row.role),loss(row)].filter(Boolean).join(' · ');
+  return [owner(row),family(row),stepLabel(row),checkpointRole(row.role),loss(row),row.training_calibration?'训练内固定增益':''].filter(Boolean).join(' · ');
 }
 
 export function groupModels(rows) {
@@ -137,12 +138,20 @@ export async function models(view, query = new URLSearchParams()) {
     <label>评价指标 <select id="model-metric">${options(Object.entries(metricLabels),saved.metric||'si_sdri_db')}</select></label>
     ${group?'<a data-nav href="/models">查看全部训练系列</a>':''}
     <label>排序 <select id="model-order">${options([['desc','指标降序'],['asc','指标升序'],['step','训练步数']],saved.order)}</select></label>
-    </div><div id="model-list" class="stack"></div><div id="model-series-nav" class="row"></div>
+    </div>${trash?'':`<details class="panel" data-calibration-panel><summary>尺度恢复配置</summary>
+      <div data-calibration-list class="stack"></div>
+      <form class="toolbar"><label>校准来源 <select name="checkpoint" required></select></label>
+      <label>训练起始序号 <input name="start" type="number" min="0" value="0" required></label>
+      <label>训练场景数量 <input name="count" type="number" min="1" max="128" value="16" required></label>
+      <button>拟合固定分区增益（CPU）</button></form><p role="status"></p></details>`}
+    <div id="model-list" class="stack"></div><div id="model-series-nav" class="row"></div>
     <section id="model-series-detail" class="panel" hidden></section>
     <section id="model-comparison" class="panel" hidden></section>`;
   const el = selector=>$(selector,view);
   const metric=()=>el('#model-metric').value;
   const detail=el('#model-series-detail');
+  const calibration=view.querySelector('[data-calibration-panel]');
+  if(calibration)await calibrationPanel(calibration,rows);
   function store() {
     sessionStorage.setItem('zonepick.models',JSON.stringify({series:active?.key,checkpoint,comparison:[...comparison],
       search:group||run||trash?saved.search:el('#model-search').value,layout:el('#model-layout').value,metric:metric(),order:el('#model-order').value}));

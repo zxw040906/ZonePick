@@ -13,7 +13,7 @@ import h5py
 import numpy as np
 import torch
 
-from zonepick.calibration import apply_zone_gains, fit_zone_gains
+from zonepick.calibration import adaptive_gains, apply_zone_gains, fit_zone_gains
 from zonepick.datasets.generate import digest as object_digest
 from zonepick.evaluation.incremental import condition, file_sha, prediction_keys
 from zonepick.evaluation.metrics import AMPLITUDE_FIELDS, amplitude_scores, si_sdr
@@ -320,26 +320,6 @@ def plot_archive(out, rows, combined, zones, signs):
         ax.legend()
     fig.savefig(out / "zone_progress.png", dpi=160)
     plt.close(fig)
-
-
-def adaptive_gains(m0, output):
-    """Ridge in unit-RMS coordinates using only public M0 and raw outputs."""
-    y = m0.astype(np.float64)
-    y -= y.mean()
-    x = output.astype(np.float64)
-    x -= x.mean(axis=1, keepdims=True)
-    rms = np.sqrt(np.mean(x*x, axis=1))
-    eligible = rms > max(1e-8, 0.01 * rms.max())
-    coef = np.zeros(len(rms))
-    if not eligible.any():
-        return coef, dict(eligible=0, condition=None, clipped=0)
-    u = x[eligible] / rms[eligible, None]
-    gram = u @ u.T / y.size
-    system = gram + 0.01 * np.eye(len(gram))
-    gain = np.linalg.solve(system, u @ y / y.size) / rms[eligible]
-    coef[eligible] = np.clip(gain, -1, 1)
-    return coef, dict(eligible=int(eligible.sum()), condition=float(np.linalg.cond(system)),
-                      clipped=int((np.abs(gain) > 1).sum()))
 
 
 def score_waveforms(label, method, scene, output, targets):

@@ -13,7 +13,7 @@ import h5py
 import numpy as np
 
 from zonepick.algorithms import get_algorithm
-from zonepick.calibration import validate_calibration
+from zonepick.calibration import ADAPTIVE, ALGORITHM, compatible_frozen, validate_calibration
 from zonepick.datasets.generate import digest
 from zonepick.evaluation.benchmark import _records
 from zonepick.regions.car_zones import ZONE_ORDER
@@ -100,7 +100,7 @@ def condition(project, dataset, config, split, start, limit, mic, model=None):
 
 def prediction_keys(identity):
     classic = {key: val for key, val in identity.items() if key not in
-               ("experiment", "stage", "weight_sha256", "model", "neural_version", "postprocess")}
+               ("experiment", "stage", "weight_sha256", "model", "neural_version", "postprocess", "output_processing")}
     return {name: digest([name, classic if name in CLASSICAL else identity])
             for name in (*CLASSICAL, identity["model"].get("name", "neural_baseline_v0"))}
 
@@ -142,18 +142,25 @@ def score(project, dataset, config, identity, checkpoint, wanted, existing, cach
     if cache.resolve() != cache.absolute():
         raise ValueError("评测缓存目录不可使用符号链接")
     profile = identity.get("postprocess")
-    gains = validate_calibration(profile, identity).tolist() if profile is not None else None
+    processing = identity.get("output_processing")
+    if profile:
+        validate_calibration(profile, identity)
+        processing = dict(algorithm=ALGORITHM, profile=profile)
+    elif processing and processing["algorithm"] == ALGORITHM:
+        compatible_frozen(processing["profile"], identity)
+    elif processing and (processing["algorithm"] != ADAPTIVE or "M0" not in identity["channel_ids"]):
+        raise ValueError("输出处理协议不兼容")
     model_name = identity["model"].get("name", "neural_baseline_v0")
     bases = {}
     if "identity" not in wanted and "identity" in existing:
         for row in existing["identity"]:
             bases.setdefault(row["scene_id"], [None] * 4)[ZONE_ORDER.index(row["zone"])] = row["si_sdr_db"]
     keys = prediction_keys(identity)
-    raw_identity = {key: val for key, val in identity.items() if key != "postprocess"}
-    raw_key = prediction_keys(raw_identity)[model_name] if profile is not None else None
+    raw_identity = {key: val for key, val in identity.items() if key not in ("postprocess", "output_processing")}
+    raw_key = prediction_keys(raw_identity)[model_name] if processing else None
     batches = {}
     for name, metrics in wanted.items():
-        batches.setdefault((tuple(metrics), name in existing and not force), []).append(name)
+        batches.setdefault((tuple(metrics), not force), []).append(name)
     output = {}
     for (metrics, reuse), algorithms in batches.items():
         checkpoint_arg = checkpoint if model_name in algorithms else None
@@ -161,7 +168,9 @@ def score(project, dataset, config, identity, checkpoint, wanted, existing, cach
                   (identity["mic_count"],), len(indices), checkpoint_arg, False, False,
                   dict(indices=[i for i, _ in indices], only=algorithms, metrics=metrics,
                        baselines=bases, prediction_keys=keys, cache=cache, reuse_predictions=reuse,
-                       gains=gains, raw_key=raw_key, reuse_raw=not force,
+                       processing=processing, raw_key=raw_key, reuse_raw=not force,
+                       raw_model=True, m0_index=(identity["channel_ids"].index("M0")
+                                               if "M0" in identity["channel_ids"] else None),
                        weight_sha256=identity["weight_sha256"]))
                  for path, indices in tasks.items()]
         for batch in _scored_batches(calls, workers, progress):

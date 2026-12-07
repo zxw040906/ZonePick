@@ -90,7 +90,7 @@ class Results:
 
         from zonepick.calibration import profiles
 
-        for profile in profiles(self.jobs.project):
+        for profile in profiles(self.jobs.project, self.jobs.root):
             add(profile["checkpoint_id"], profile["algorithm"])
 
         for identifier in self.model_pins():

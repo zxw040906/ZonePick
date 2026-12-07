@@ -25,8 +25,8 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js"}
-WORKBENCH_REVISION = "B16.1"
+STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js"}
+WORKBENCH_REVISION = "EXP-0011"
 PAGES = {"/", "/scene", "/experiments", "/training", "/models", "/datasets", "/system"}
 
 
@@ -357,15 +357,31 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 self._send_json(200, {"service": "ZonePick", "identity": identity, "version": 2,
                                       "training_console": hasattr(workbench, "jobs"), "revision": WORKBENCH_REVISION, "commit": commit})
             elif route == "scene":
-                self._send_json(200, workbench.scene(*scene_args()))
+                self._send_json(200, workbench.scene(*scene_args(), output_mode=params.get("output_mode", "deployment"),
+                                                        calibration_id=params.get("calibration_id")))
             elif route == "audio":
-                self._audio(workbench.audio(*scene_args(), params["kind"], params["channel"]))
+                self._audio(workbench.audio(*scene_args(), params["kind"], params["channel"],
+                                                 **{key: params[key] for key in ("output_mode", "calibration_id")
+                                                    if key in params}))
             elif route == "diagnostic-audio":
                 self._audio(workbench.diagnostic_audio(params["id"], params["run"], params["name"]))
             elif route == "research":
                 catalog = workbench.jobs.research()
                 self._send_json(200, dict(experiments=catalog.entries(trash=params.get("trash") == "1"),
                                           tags=catalog.state()["tags"]))
+            elif route == "calibrations":
+                from zonepick.workbench.calibrations import catalog
+
+                self._send_json(200, catalog(workbench.jobs))
+            elif route == "evaluation-profiles":
+                from zonepick.workbench.evaluation_profiles import Protocols
+
+                self._send_json(200, Protocols(workbench.jobs).list(params["id"]))
+            elif route == "evaluation-collections":
+                from zonepick.workbench.evaluation_profiles import Collections, collection_detail
+
+                self._send_json(200, collection_detail(workbench.jobs, params["id"], params["collection"])
+                                if params.get("collection") else Collections(workbench.jobs).list(params["id"]))
             elif route == "research-groups":
                 from zonepick.workbench.groups import Groups
 
@@ -568,20 +584,39 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             if not isinstance(data, dict):
                 raise ValueError("请求体须为 JSON 对象")
             jobs, results = workbench.jobs, workbench.results
-            from zonepick.workbench.actions import start
+            from zonepick.workbench.actions import cancel_pending, start
 
             background = data.pop("background", False)
             attachment_args = lambda: [data["id"], data["options"], data.get("scene", "val-000000")]
             from zonepick.workbench.groups import Groups
 
+            from zonepick.workbench.evaluation_profiles import Collections, Protocols, classical_preview, preview, scene_labels
+
+            def evaluation_preview():
+                result = classical_preview(jobs, data) if data.get("classical") else preview(jobs, data)
+                if data.get("include_scenes") and result["controls"]:
+                    result["scenes"] = scene_labels(jobs, result["controls"])
+                return result
+
+            def start_classical():
+                expected = data.get("preview_digest")
+                if expected and classical_preview(jobs, data)["preview_digest"] != expected:
+                    raise ValueError("评测条件已变化，请重新预览")
+                return jobs.evaluate_classical(data["id"], data["dataset"], data["mic"], data["limit"])
+
             actions = {
+                "evaluation-preview": evaluation_preview,
+                "evaluation-profiles": lambda: Protocols(jobs).mutate(data),
+                "evaluation-collections": lambda: Collections(jobs).mutate(data),
+                "evaluation-cancel": lambda: cancel_pending(workbench, data["task"]),
+                "calibration-fit": lambda: start(workbench, "calibration-fit", data),
                 "evaluation-edit": lambda: workbench.edit_evaluation(data),
                 "research-evaluate-batch": lambda: start(workbench, "evaluation-batch", data),
                 "research-model-comparison": lambda: workbench.model_comparison(data),
                 "model-pin": lambda: workbench.results.pin_model(data),
                 "research-groups": lambda: Groups(jobs).mutate(data),
                 "research-edit": lambda: jobs.research().mutate(data),
-                "research-evaluate": lambda: jobs.evaluate_classical(data["id"], data["dataset"], data["mic"], data["limit"]),
+                "research-evaluate": start_classical,
                 "training-plan": lambda: jobs.preview(data),
                 "training-start": lambda: jobs.start(data),
                 "training-stop": lambda: jobs.stop(data["id"]),
@@ -590,7 +625,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 "experiment-evaluate": lambda: jobs.evaluate_experiment(
                     data["id"], data["stage"], data["role"], data["split"], data["start"], data["limit"],
                     data["metrics"], data.get("force", False), data.get("sha256"), data.get("checkpoint"),
-                    calibrated=data.get("calibrated", False)),
+                    calibrated=data.get("calibrated", False), output_mode=data.get("output_mode"),
+                    calibration_id=data.get("calibration_id")),
                 "training-attachments": lambda: start(workbench, "attachments", attachment_args()) if background else results.add_attachments(*attachment_args()),
                 "training-save-preview": lambda: results.preview(data["id"], data["options"]),
                 "training-save": lambda: start(workbench, "save", data) if background else results.save(data["id"], **{k: v for k, v in data.items() if k != "id"}),
@@ -609,7 +645,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
         def do_POST(self):
             path = urlsplit(self.path).path
             if (path in ("/api/v2/experiment-evaluate", "/api/v2/model-pin", "/api/v2/evaluation-edit")
-                    or path.startswith(("/api/v2/training-", "/api/v2/storage-", "/api/v2/research-"))):
+                    or path.startswith(("/api/v2/training-", "/api/v2/storage-", "/api/v2/research-", "/api/v2/evaluation-", "/api/v2/calibration-"))):
                 try:
                     self._local_action(path.rsplit("/", 1)[-1])
                 except (BrokenPipeError, ConnectionResetError):
@@ -645,8 +681,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                     data = json.loads(self.rfile.read(length))
                     args = [data["dataset"], data["split"], data["scene"], int(data["mic"]),
                             data["algorithm"], data.get("checkpoint", "")]
-                    if data.get("sha256") is not None:
-                        args.append(data["sha256"])
+                    args.extend((data.get("sha256"), data.get("output_mode", "deployment"), data.get("calibration_id")))
                     if data.get("background"):
                         from zonepick.workbench.actions import start
                         self._send_json(200, start(workbench, "scene", args))

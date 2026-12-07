@@ -9,7 +9,7 @@ from zonepick.workbench.jobs import lock, read
 # 续训允许调整本阶段预算和设备，科研条件从原组继承。
 CONDITIONS = ("dataset", "model_name", "mic_count", "seed", "l1_weight", "batch_size",
               "crop_seconds", "lr", "lr_decay", "amp", "validation_samples", "width",
-              "loss", "optimizer", "optimizer_parameters", "scheduler", "gradient_clip", "spatial_parameters")
+              "loss", "training_calibration", "optimizer", "optimizer_parameters", "scheduler", "gradient_clip", "spatial_parameters")
 
 
 class Groups:

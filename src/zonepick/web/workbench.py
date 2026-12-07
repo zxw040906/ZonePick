@@ -158,6 +158,7 @@ class Workbench:
                                                l1_weight=train.get("l1_weight", 0.1) if model == "spatialnet_small" else None,
                                                bytes=path.stat().st_size if path.is_file() else None,
                                                configuration=train, pretrained_source=stats.get("pretrained_source"),
+                                               training_calibration=train.get("training_calibration"),
                                                step=stats.get("best_checkpoint_step", meta.get("training_steps")) if role == "best"
                                                else check.get("step", meta.get("training_steps")), date=meta["date"], role=role)
         for job in self.jobs.list():
@@ -265,19 +266,41 @@ class Workbench:
                 digest.update(path.read_bytes())
         return digest.hexdigest()
 
-    def _estimate_path(self, config, scene, mic, algorithm, checkpoint, shard):
+    def _estimate_path(self, config, scene, mic, algorithm, checkpoint, shard, processing=None):
         parameters = get_algorithm(algorithm).parameters() if algorithm in CLASSICAL else {}
         key = json.dumps([3, config, scene, mic, algorithm, parameters, (checkpoint or {}).get("sha256"),
-                          self._inference_revision(), shard.stat().st_mtime_ns], sort_keys=True)
+                          self._inference_revision(), shard.stat().st_mtime_ns, processing], sort_keys=True)
         from zonepick.workbench.jobs import local_child
         return local_child(self.cache.absolute(), hashlib.sha256(key.encode()).hexdigest() + ".npy")
+
+    def _scene_processing(self, config, chosen, layout, output_mode, calibration_id):
+        if not chosen:
+            return {}
+        from zonepick.calibration import resolve_output
+        from zonepick.evaluation.incremental import source_versions
+        from zonepick.training.train import read_checkpoint
+
+        directory, _, filename = chosen["id"].partition(".")
+        path = child(self.project / "checkpoints", directory, filename)
+        state = read_checkpoint(path, chosen["sha256"])
+        model = state["model_config"]
+        identity = dict(dataset=config["dataset_version"], split_hash=config["split_hash"],
+                        weight_sha256=chosen["sha256"], model=model, mic_count=model["mic_count"],
+                        neural_version=source_versions(self.project, model)["neural"],
+                        channel_ids=list(layout.channel_ids), sample_rate=config["sample_rate"],
+                        reference=config["evaluation_protocol"])
+        resolved = resolve_output(self.project, identity, state, output_mode or "deployment", calibration_id,
+                                  local=self.jobs.root)
+        if "postprocess" in resolved:
+            return dict(algorithm=resolved["postprocess"]["algorithm"], profile=resolved["postprocess"])
+        return resolved.get("output_processing", {})
 
     def scene(self, *args, **options):
         from zonepick.workbench.results import cache_lock
         with cache_lock(self.runs.absolute()):
             return self._scene_result(*args, **options)
 
-    def _scene_result(self, dataset, split, scene, mic, algorithm, checkpoint="", expected_sha256=None, *, render=False):
+    def _scene_result(self, dataset, split, scene, mic, algorithm, checkpoint="", expected_sha256=None, output_mode="deployment", calibration_id=None, *, render=False):
         if algorithm not in (*CLASSICAL, *NEURAL):
             raise ValueError("算法不可用")
         config, file, row = self._scene(dataset, split, scene)
@@ -294,7 +317,6 @@ class Workbench:
             model_path = child(self.project / "checkpoints", directory, filename)
             if file_sha(model_path) != chosen["sha256"]:
                 raise ValueError("检查点 SHA-256 不匹配")
-        cache = self._estimate_path(config, scene, mic, algorithm, chosen, file)
         with h5py.File(file, "r") as store:
             metadata = json.loads(store["metadata"][row])
             mixture = store["mixture"][row]
@@ -303,6 +325,9 @@ class Workbench:
         geometry = geometry_for_scene(metadata)
         layout = geometry.layout(mic)
         selected = layout.select(mixture)
+        processing = self._scene_processing(config, chosen, layout, output_mode, calibration_id)
+        raw_cache = self._estimate_path(config, scene, mic, algorithm, chosen, file)
+        cache = self._estimate_path(config, scene, mic, algorithm, chosen, file, processing or None)
         rate = config["sample_rate"]
         if render and not cache.is_file():
             if algorithm in NEURAL:
@@ -311,13 +336,22 @@ class Workbench:
                 import torch
                 from zonepick.training.train import load_model
 
-                model, state = load_model(model_path, expected_sha256=chosen["sha256"])
-                if state["model_config"].get("name", "neural_baseline_v0") != algorithm:
-                    raise ValueError("检查点与模型不匹配")
-                if state["compatibility"]["split_hash"] != config["split_hash"]:
-                    raise ValueError("检查点对应不同的数据划分")
-                with torch.inference_mode():
-                    estimates = model(torch.from_numpy(selected[None]))[0].numpy()
+                from zonepick.calibration import process_output
+                from zonepick.evaluation.benchmark import _read_prediction, _write_prediction
+
+                estimates = _read_prediction(raw_cache, reference.shape)
+                if estimates is None:
+                    model, state = load_model(model_path, expected_sha256=chosen["sha256"], raw=True)
+                    if state["model_config"].get("name", "neural_baseline_v0") != algorithm:
+                        raise ValueError("检查点与模型不匹配")
+                    if state["compatibility"]["split_hash"] != config["split_hash"]:
+                        raise ValueError("检查点对应不同的数据划分")
+                    with torch.inference_mode():
+                        estimates = model(torch.from_numpy(selected[None]))[0].numpy()
+                    if processing and estimates.shape == reference.shape and np.isfinite(estimates).all():
+                        _write_prediction(raw_cache, estimates, preserve=True)
+                estimates = process_output(estimates, processing, selected[layout.channel_ids.index("M0")]
+                                           if "M0" in layout.channel_ids else None)
             else:
                 estimates = classical_estimates(get_algorithm(algorithm), selected, geometry, layout, rate)
             if estimates.shape != reference.shape or not np.isfinite(estimates).all():
@@ -358,14 +392,15 @@ class Workbench:
                     rir=metadata.get("rir"), overlap=metadata.get("overlap"), sir=metadata.get("sir_db"),
                     speakers=positions, zones=zones, geometry=geometry.to_dict(),
                     channels=layout.channel_ids, reference_channel=layout.channel_ids[layout.reference_channel],
-                    estimate_available=estimate is not None, checkpoints=checks, audio_gain=AUDIO_GAIN)
+                    estimate_available=estimate is not None, checkpoints=checks, audio_gain=AUDIO_GAIN,
+                    output_mode=output_mode, output_processing=processing)
 
-    def audio(self, *args):
+    def audio(self, *args, **kwargs):
         from zonepick.workbench.results import cache_lock
         with cache_lock(self.runs.absolute()):
-            return self._audio_result(*args)
+            return self._audio_result(*args, **kwargs)
 
-    def _audio_result(self, dataset, split, scene, mic, algorithm, checkpoint, kind, channel):
+    def _audio_result(self, dataset, split, scene, mic, algorithm, checkpoint, kind, channel, *, output_mode="deployment", calibration_id=None):
         config, file, row = self._scene(dataset, split, scene)
         layout = load_car_geometry().layout(mic)
         with h5py.File(file, "r") as store:
@@ -377,7 +412,9 @@ class Workbench:
                 chosen = next((c for c in self.checkpoints(dataset, mic, algorithm, include_id=checkpoint) if c["id"] == checkpoint and c["exists"]), None) if checkpoint else None
                 if algorithm not in (*CLASSICAL, *NEURAL) or (checkpoint and not chosen):
                     raise FileNotFoundError("输出不存在")
-                path = self._estimate_path(config, scene, mic, algorithm, chosen, file)
+                geometry = geometry_for_scene(json.loads(store["metadata"][row]))
+                processing = self._scene_processing(config, chosen, geometry.layout(mic), output_mode, calibration_id)
+                path = self._estimate_path(config, scene, mic, algorithm, chosen, file, processing or None)
                 if not path.is_file():
                     raise FileNotFoundError("算法输出尚未生成")
                 signal = np.load(path, allow_pickle=False)[ZONE_ORDER.index(channel)]
@@ -446,7 +483,8 @@ class Workbench:
             return record
 
     def evaluations(self, experiment):
-        from zonepick.calibration import profiles
+        from zonepick.calibration import matching_profile
+        from zonepick.evaluation.incremental import source_versions
         from zonepick.experiments.evaluations import EvaluationArchive
         from zonepick.workbench.evaluations import available_snapshots
 
@@ -458,14 +496,25 @@ class Workbench:
             return dict(snapshots=[], records=[], tasks=self.evaluation_tasks(experiment))
         metadata = self.evaluation_metadata(experiment)
         snapshots = available_snapshots(self.jobs, experiment)
-        calibrated = {profile["binding"]["weight_sha256"] for profile in profiles(self.jobs.project)}
         for snapshot in snapshots:
-            snapshot["calibrated_available"] = snapshot["sha256"] in calibrated
+            reason = "此权重没有绑定到当前推理、数据和通道条件的配置"
+            snapshot["calibrated_available"] = False
             try:
                 _, dataset = self.jobs.dataset(snapshot["dataset"])
-                snapshot["counts"] = dataset["config"]["counts"]
-            except (OSError, ValueError):
+                config = dataset["config"]
+                snapshot["counts"] = config["counts"]
+                model = snapshot["model_config"]
+                identity = dict(weight_sha256=snapshot["sha256"], model=model,
+                                neural_version=source_versions(self.project, model)["neural"],
+                                dataset=snapshot["dataset"], split_hash=config["split_hash"],
+                                mic_count=snapshot["mic"], channel_ids=list(load_car_geometry().layout(snapshot["mic"]).channel_ids),
+                                sample_rate=config["sample_rate"], reference=config["evaluation_protocol"])
+                snapshot["calibrated_available"] = bool(snapshot["exists"] and matching_profile(
+                    self.jobs.project, identity, local=self.jobs.root))
+            except (OSError, ValueError, KeyError):
                 snapshot["counts"] = {}
+                reason = "本机数据或校准配置不可用"
+            snapshot["calibration_reason"] = None if snapshot["calibrated_available"] else reason
         records = []
         for item in archive.all_latest():
             record = archive.describe(item)

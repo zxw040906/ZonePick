@@ -1,3 +1,4 @@
+import { bindTrainingCalibration } from './calibration.js';
 import { trainingComponents } from './training-components.js';
 import { mountModelPicker } from './models.js';
 import { waitAction,$, api, chart, esc, note, num, options, panel, table, units, uri} from './ui.js';
@@ -64,6 +65,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       </div>
       <div class="row">${booleans.map(([key,label])=>`<label><input type="checkbox" name="${key}"> ${label}</label>`).join('')}</div>
       <p class="muted">步数和 Epoch 预算取先达到的一项。续训的步数表示本次新增更新。</p>
+      <div class="toolbar"><label>尺度恢复 <select name="training_calibration"></select></label><small data-calibration-summary></small></div>
       <div id="training-components"></div>
       <p id="train-plan"></p>
       <details><summary>实际生效配置</summary><pre id="train-effective"></pre></details>
@@ -82,6 +84,12 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   const el = selector => $(selector, container);
   const form = el('#train-config');
   const field = name => form.elements.namedItem(name);
+  const profiles=settings.calibrations||[];
+  let embedded;
+  const calibration=bindTrainingCalibration(form,profiles,()=>({
+    sha:modelOptions.find(row=>row.id===field('warm_start').value)?.sha256,
+    embedded:field('origin').value==='resume'?embedded:null,
+  }));
   const components=trainingComponents(el('#training-components'),settings.components,field('model_name'));
   const showSource=mountModelPicker(field('warm_start'),modelOptions,{empty:'选择预训练检查点'});
   const resumeRows=settings.resumes.map(item=>{
@@ -133,6 +141,8 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     booleans.forEach(([name])=>{field(name).checked=Boolean(value[name]);});
     if(device.value==='cpu'&&!group)field('amp').checked=false;
     components.apply(value);
+    embedded=profiles.find(row=>value.training_calibration&&row.profile.checkpoint_id===value.training_calibration.checkpoint_id)?.id;
+    calibration.apply(value.training_calibration);
   }
   function loadResume(item) {
     const budget=Object.fromEntries(['steps','epochs','time_budget'].map(name=>[name,field(name).value]));
@@ -154,7 +164,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     result.mic_count=Number(field('mic_count').value);
     numeric.forEach(([name])=>{if(field(name).value!=='')result[name]=Number(field(name).value);});
     booleans.forEach(([name])=>{result[name]=field(name).checked;});
-    return {...result,...components.payload()};
+    return {...result,...components.payload(),training_calibration:calibration.value()};
   }
   async function plan() {
     const serial=++planSerial;
@@ -211,6 +221,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       if(match)loadResume(match);
     }
     components.update();
+    calibration.update();
     if(!group&&(event.target.name==='origin'||event.target===field('warm_start')||event.target===field('resume'))) {
       sessionStorage.setItem(selectionKey,JSON.stringify({warm_start:field('warm_start').value,resume:field('resume').value}));
     }

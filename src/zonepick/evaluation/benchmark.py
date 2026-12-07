@@ -88,12 +88,13 @@ def _records(task):
     plugins = {name: get_algorithm(name, **params) for name, params in algorithms.items()}
     if any(plugin.kind == "oracle" for plugin in plugins.values()):
         raise ValueError("Oracle cannot enter the ordinary benchmark")
-    gains = settings.get("gains")
+    processing = settings.get("processing")
     if checkpoint:
         import torch
         from zonepick.training.train import load_model
         torch.set_num_threads(1)
-        model, state = load_model(checkpoint, expected_sha256=settings.get("weight_sha256"))
+        model, state = load_model(checkpoint, expected_sha256=settings.get("weight_sha256"),
+                                  raw=settings.get("raw_model", False))
         model_name = state["model_config"].get("name", "neural_baseline_v0")
     output = []
     with h5py.File(path) as store:
@@ -139,10 +140,11 @@ def _records(task):
                                         estimates = model(torch.from_numpy(mix[None]))[0].numpy()
                                     if raw_path and estimates.shape == target.shape and np.isfinite(estimates).all():
                                         _write_prediction(raw_path, estimates, preserve=True)
-                                if gains is not None:
-                                    from zonepick.calibration import apply_zone_gains
+                                if processing:
+                                    from zonepick.calibration import process_output
 
-                                    estimates = apply_zone_gains(estimates, gains)
+                                    m0 = settings.get("m0_index")
+                                    estimates = process_output(estimates, processing, mix[m0] if m0 is not None else None)
                             else:
                                 estimates = classical_estimates(plugin, mix, geometry, layout, rate, align=not native)
                             if estimates.shape != target.shape or not np.isfinite(estimates).all():

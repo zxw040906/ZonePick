@@ -1,0 +1,332 @@
+"""Persistent evaluation protocols and immutable execution previews."""
+import json
+from hashlib import sha256
+from uuid import uuid4
+
+import h5py
+
+from zonepick.datasets.generate import digest, dump
+from zonepick.evaluation.incremental import METRICS, condition, prediction_keys
+from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
+from zonepick.workbench.evaluations import build_plan, _metric_versions
+from zonepick.workbench.jobs import lock, read
+
+CONTROLS = ("dataset", "split_hash", "split", "scene_ids", "shard_sha256", "mic_count",
+            "channel_ids", "reference", "alignment", "protocol", "sample_rate", "classical_version")
+VARIABLES = ("architecture", "mic_count", "output", "step", "group")
+
+
+def controls(identity, metrics):
+    return {key: identity[key] for key in CONTROLS} | dict(
+        metrics=metrics, metric_versions=_metric_versions(metrics), segment="full_scene",
+        aggregation="region_mean", active_target_power_min=1e-10, empty_reference="all_zero")
+
+
+def classical_preview(jobs, request):
+    if not jobs.research().get(request["id"]):
+        raise ValueError("所属实验不可用")
+    dataset, info = jobs.dataset(request["dataset"])
+    config = info["config"]
+    limit, mic = request["limit"], request["mic"]
+    if type(limit) is not int or not 1 <= limit <= min(1000, config["counts"]["val"]):
+        raise ValueError(f"请选择实际范围，验证集共 {config['counts']['val']} 个场景")
+    if type(mic) is not int or mic not in (2, 3, 4, 6, 8):
+        raise ValueError("阵列不可用")
+    identity, _, _ = condition(jobs.project, dataset, config, "val", 0, limit, mic)
+    resolved = controls(identity, [])
+    return dict(controls=resolved, preview_digest=digest(resolved))
+
+
+def preview(jobs, request):
+    owner = request["id"]
+    if not jobs.research().get(owner):
+        raise ValueError("所属实验不可用")
+    models = request["models"]
+    if not isinstance(models, list) or not 1 <= len(models) <= 24:
+        raise ValueError("请选择 1 至 24 个推理方案")
+    variables = request.get("variables", ["group", "step", "output"])
+    if not isinstance(variables, list) or any(v not in VARIABLES for v in variables):
+        raise ValueError("有未识别的研究变量")
+    identifier = request.get("profile_id")
+    profile = Protocols(jobs).get(owner, identifier) if identifier else None
+    scope = {key: (profile["scope"][key] if profile else request[key])
+             for key in ("split", "start", "limit", "metrics")}
+    force = request.get("force", False)
+    items, plans, seen = [], [], set()
+    for model in models:
+        source = model.get("experiment", owner)
+        try:
+            source_entry = jobs.research().get(source, include_deleted=True)
+            if not source_entry or source_entry.get("deleted_at") or source_entry["status"] == "invalidated":
+                raise ValueError("来源实验不可用")
+            plan = build_plan(jobs, source, model["stage"], model["role"], **scope, force=force,
+                              expected_sha256=model.get("sha256"), expected_checkpoint=model.get("checkpoint"),
+                              output_mode=model.get("output_mode"), calibration_id=model.get("calibration_id"),
+                              calibrated=model.get("calibrated", False))
+        except (KeyError, OSError, ValueError, RuntimeError) as error:
+            items.append(dict(model=model, error=str(error)))
+            continue
+        identity = plan["identity"]
+        eid = evaluation_id(identity)
+        if eid in seen:
+            continue
+        seen.add(eid)
+        record = EvaluationArchive(jobs.archive, source).latest(eid)
+        missing = sorted(set(plan["metrics"]) - set.intersection(
+            *(set(part["metrics"]) for part in record["parts"].values()))) if record else plan["metrics"]
+        raw = {key: val for key, val in identity.items() if key not in ("postprocess", "output_processing")}
+        key = prediction_keys(raw)[identity["model"].get("name", "neural_baseline_v0")]
+        cached = sum((jobs.root / "web-v2-preview" / (sha256(
+            f"{key}:{scene}:{identity['mic_count']}".encode()).hexdigest()+".npy")).is_file()
+                     for scene in identity["scene_ids"])
+        item = dict(model=dict(model, group_id=plan["group_id"]), source=source, checkpoint=plan["checkpoint_id"],
+                    step=plan["step"], series_id=plan["series_id"], l1_weight=plan["l1_weight"],
+                    output_mode=plan["output_mode"], training_calibration=plan["training_calibration"],
+                    evaluation_id=eid, revision=record["revision"] if record else None,
+                    missing=missing, raw_cached=cached,
+                    execution=("repeat" if force else "reuse" if record and not missing else
+                               "supplement" if record else "derive" if cached == len(identity["scene_ids"])
+                               else "inference"))
+        items.append(item)
+        plans.append(plan)
+    checks = []
+    if plans:
+        head = plans[0]["identity"]
+        same = dict(controls(head, plans[0]["metrics"]))
+        for key in CONTROLS:
+            varied = key in ("mic_count", "channel_ids") and "mic_count" in variables
+            equal = all(plan["identity"][key] == head[key] for plan in plans)
+            checks.append(dict(field=key, equal=equal, allowed=varied or equal))
+        for name, values in (
+            ("architecture", [{k: v for k, v in p["identity"]["model"].items()
+                               if k != "mic_count" or "mic_count" not in variables} for p in plans]),
+            ("output", [p["output_mode"] for p in plans]),
+            ("step", [p["step"] for p in plans]),
+            ("group", [(p["identity"]["experiment"], p["group_id"]) for p in plans]),
+        ):
+            equal = all(v == values[0] for v in values)
+            checks.append(dict(field=name, equal=equal, allowed=equal or name in variables))
+        if profile:
+            checks.append(dict(field="saved_protocol", equal=profile["protocol"] == same,
+                               allowed=profile["protocol"] == same))
+    else:
+        same = {}
+    can_submit = bool(plans) and all("error" not in row for row in items) and all(check["allowed"] for check in checks)
+    material = dict(experiment=owner, profile_id=identifier, scope=scope, controls=same,
+                    variables=variables, checks=checks, plans=plans, force=force)
+    return material | dict(items=items, can_submit=can_submit, preview_digest=digest(material))
+
+
+def scene_labels(jobs, protocol):
+    dataset, info = jobs.dataset(protocol["dataset"])
+    config = info["config"]
+    wanted = protocol["scene_ids"]
+    if not wanted:
+        return []
+    start = int(wanted[0].rsplit("-", 1)[1])
+    identity, tasks, _ = condition(jobs.project, dataset, config, protocol["split"],
+                                   start, len(wanted), protocol["mic_count"])
+    if any(identity[key] != protocol[key] for key in CONTROLS):
+        raise ValueError("场景身份已变化，请重新预览")
+    output = []
+    for shard, indices in tasks.items():
+        with h5py.File(shard, "r") as store:
+            for index, scene in indices:
+                meta = json.loads(store["metadata"][index])
+                row = dict(scene_id=scene)
+                for key in ("snr_db", "room_scale", "absorption", "occupied", "sir_db", "language"):
+                    if key in meta:
+                        row[key] = meta[key]
+                if "sources" in meta:
+                    row["speakers"] = len(meta["sources"])
+                if "noise" in meta:
+                    row["noise_types"] = [x["kind"] for x in meta["noise"] if "kind" in x]
+                if "activity" in store:
+                    flags = store["activity"][index]
+                    from zonepick.regions.car_zones import ZONE_ORDER
+
+                    row["active_zones"] = [zone for zone, flag in zip(ZONE_ORDER, flags) if flag.any()]
+                output.append(row)
+    return output
+
+
+class Protocols:
+    def __init__(self, jobs):
+        self.jobs = jobs
+        self.path = jobs.root / ".evaluation-profiles.json"
+
+    def _records(self):
+        return read(self.path) if self.path.is_file() else {}
+
+    def list(self, owner):
+        return [r for r in self._records().values() if r["experiment"] == owner]
+
+    def get(self, owner, identifier):
+        row = self._records().get(identifier)
+        if not row or row["experiment"] != owner or row["archived"]:
+            raise ValueError("评测方案不可用")
+        return row
+
+    def saved(self, owner, identifier):
+        if not identifier:
+            return
+        with lock(self.jobs.root / ".evaluation-profiles.lock"):
+            records = self._records()
+            self.get(owner, identifier)
+            records[identifier]["used"] = True
+            dump(self.path, records)
+
+    def mutate(self, request):
+        owner, action = request["id"], request["action"]
+        if not self.jobs.research().get(owner):
+            raise ValueError("所属实验不可用")
+        with lock(self.jobs.root / ".evaluation-profiles.lock"):
+            records = self._records()
+            identifier = request.get("profile_id")
+            prior = records.get(identifier)
+            if action != "create" and (not prior or prior["experiment"] != owner):
+                raise ValueError("评测方案不存在")
+            if action in ("archive", "restore"):
+                prior["archived"] = action == "archive"
+            else:
+                if action not in ("create", "edit", "copy") or (action == "edit" and prior["used"]):
+                    raise ValueError("已使用方案的评测条件不可编辑，可复制为新方案")
+                name = request.get("name", "").strip()
+                if not name or len(name) > 100:
+                    raise ValueError("请输入方案名称")
+                if "scope" not in request and action == "copy":
+                    prior = dict(prior, name=name, archived=False, used=False)
+                else:
+                    scope = request["scope"]
+                    split, start, limit, metrics = (scope[key] for key in ("split", "start", "limit", "metrics"))
+                    dataset, info = self.jobs.dataset(scope["dataset"])
+                    config = info["config"]
+                    if (split not in ("train", "val", "test") or type(start) is not int or start < 0
+                            or type(limit) is not int or not 1 <= limit <= 1000
+                            or start + limit > config["counts"][split] or not isinstance(metrics, list)
+                            or any(m not in METRICS for m in metrics)):
+                        raise ValueError("评测范围或指标无效；请按实际可用场景调整")
+                    identity, _, _ = condition(self.jobs.project, dataset, config, split, start, limit, scope["mic"])
+                    scope = dict(scope, metrics=sorted(set(metrics)))
+                    prior = dict(experiment=owner, name=name, scope=scope,
+                                 protocol=controls(identity, scope["metrics"]), used=False, archived=False)
+                if action in ("create", "copy"):
+                    identifier = "P-" + uuid4().hex
+            prior["id"] = identifier
+            records[identifier] = prior
+            dump(self.path, records)
+            return prior
+
+
+class Collections:
+    """Local research references to immutable evaluation revisions."""
+    def __init__(self, jobs):
+        self.jobs = jobs
+        self.path = jobs.root / ".evaluation-collections.json"
+
+    def _records(self):
+        return read(self.path) if self.path.is_file() else {}
+
+    def list(self, owner):
+        return [row for row in self._records().values() if row["experiment"] == owner]
+
+    def add(self, identifier, material, results):
+        with lock(self.jobs.root / ".evaluation-profiles.lock"):
+            records = self._records()
+            owner = material["experiment"]
+            protocol = material["controls"]
+            name = f'{protocol["split"]} · {protocol["scene_ids"][0]}–{protocol["scene_ids"][-1]}'
+            records[identifier] = dict(id=identifier, experiment=owner, name=name, archived=False,
+                                       protocol=protocol, scope=material["scope"], results=results,
+                                       models=material["items"], variables=material["variables"])
+            dump(self.path, records)
+
+    def mutate(self, request):
+        with lock(self.jobs.root / ".evaluation-profiles.lock"):
+            records = self._records()
+            row = records.get(request["collection"])
+            if not row or row["experiment"] != request["id"]:
+                raise ValueError("对照集合不存在")
+            action = request["action"]
+            if action in ("archive", "restore"):
+                row["archived"] = action == "archive"
+            elif action == "rename":
+                name = request["name"].strip()
+                if not name or len(name) > 100:
+                    raise ValueError("请输入对照集合名称")
+                row["name"] = name
+            else:
+                raise ValueError("不支持的对照集合操作")
+            dump(self.path, records)
+            return row
+
+
+def collection_detail(jobs, owner, identifier):
+    from zonepick.workbench.model_library import paired_differences
+
+    collection = next((row for row in Collections(jobs).list(owner) if row["id"] == identifier), None)
+    if collection is None:
+        raise ValueError("对照集合不存在")
+    results, paired, samples = [], {}, []
+    from zonepick.workbench.groups import Groups
+
+    groups = Groups(jobs).records()
+    for item, result in zip(collection["models"], collection["results"]):
+        eid = result["evaluation_id"]
+        revision = result["revision"]
+        if not eid or revision is None:
+            continue
+        archive = EvaluationArchive(jobs.archive, result["source"])
+        record = next((r for r in archive.revisions(eid) if r["revision"] == revision), None)
+        if not record:
+            continue
+        name = record["identity"]["model"].get("name", "neural_baseline_v0")
+        measurements = archive.describe(record)
+        results.append(dict(result=result, model=item, summary=next(r for r in measurements["summary"]
+                                                                   if r["algorithm"] == name),
+                            zones=[r for r in measurements["zones"] if r["algorithm"] == name]))
+        rows = archive.rows(record, name)
+        samples.append((record, rows))
+        group = groups.get(item["model"].get("group_id"), {})
+        label = group.get("name", "")[:1]
+        if (label in {"A", "B", "C", "D"} and result["output_mode"] == "frozen"
+                and record["identity"].get("output_processing", {}).get("profile")):
+            profile = record["identity"]["output_processing"]["profile"]
+            parity = digest([record["identity"][key] for key in CONTROLS] + [profile, item["step"]])
+            paired.setdefault(parity, {}).setdefault(label, []).append((record, rows))
+    contrasts = {}
+    if len(paired) == 1:
+        arms = next(iter(paired.values()))
+        terms = {"B−A": {"A": -1, "B": 1}, "D−C": {"C": -1, "D": 1},
+                 "C−A": {"A": -1, "C": 1}, "D−B": {"B": -1, "D": 1},
+                 "(D−C)−(B−A)": {"A": 1, "B": -1, "C": -1, "D": 1}}
+        for metric in ("si_sdr_db", "si_sdri_db", "rms_ratio", "rms_error", "polarity_reversed",
+                       "output_snr_db", "empty_power", "stoi", "pesq_wb"):
+            for term, weights in terms.items():
+                if not all(len(arms.get(arm, [])) == 1 for arm in weights):
+                    continue
+                chosen = [arms[arm][0] for arm in weights]
+                versions = {r.get("provenance", {}).get("metric_versions", {}).get(metric) for r, _ in chosen}
+                if len(versions) != 1:
+                    continue
+                samples = [{(row["scene_id"], row["zone"]): row[metric] for row in rows
+                            if not row["failure"] and row.get(metric) is not None} for _, rows in chosen]
+                contrasts.setdefault(metric, {})[term] = paired_differences(samples, weights.values())
+    comparisons = {}
+    if len(samples) > 1:
+        baseline, first = samples[0]
+        variable_mic = "mic_count" in collection.get("variables", [])
+        required = [key for key in CONTROLS if not (variable_mic and key in ("mic_count", "channel_ids"))]
+        for number, (record, rows) in enumerate(samples[1:], 1):
+            if any(record["identity"][key] != baseline["identity"][key] for key in required):
+                continue
+            for metric in ("si_sdr_db", "si_sdri_db", "rms_ratio", "rms_error", "polarity_reversed",
+                           "output_snr_db", "empty_power", "stoi", "pesq_wb"):
+                versions = {r.get("provenance", {}).get("metric_versions", {}).get(metric)
+                            for r in (baseline, record)}
+                if len(versions) != 1:
+                    continue
+                values = [{(row["scene_id"], row["zone"]): row[metric] for row in group
+                           if not row["failure"] and row.get(metric) is not None} for group in (first, rows)]
+                comparisons.setdefault(metric, {})[f"{number + 1}−1"] = paired_differences(values, [-1, 1])
+    return dict(collection=collection, results=results, contrasts=contrasts, comparisons=comparisons)

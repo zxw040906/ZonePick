@@ -6,7 +6,7 @@ from pathlib import Path
 import platform
 import re
 
-from zonepick.calibration import matching_profile
+from zonepick.calibration import resolve_output
 from zonepick.evaluation.benchmark import summarize
 from zonepick.evaluation.incremental import CLASSICAL, METRICS, condition, file_sha, merge_rows, prediction_keys, score
 from zonepick.experiments import _bundle, read_archive
@@ -41,16 +41,20 @@ def available_snapshots(jobs, experiment):
             except (OSError, ValueError):
                 usable = False
             end_step = stats.get("end_step", meta["training_steps"])
-            snapshots.append(dict(stage=stage, step=stats.get("best_checkpoint_step", end_step)
+            snapshots.append(dict(stage=stage, experiment=experiment, group_id=stats.get("group_id"),
+                                  series_id=stats.get("training_series_id", stage),
+                                  l1_weight=(record.get("config.json") or {}).get("train", {}).get("l1_weight"),
+                                  training_calibration=(record.get("config.json") or {}).get("train", {}).get("training_calibration"),
+                                  step=stats.get("best_checkpoint_step", end_step)
                                   if role == "best" else check.get("step", end_step), role=role,
                                   checkpoint=check["id"], sha256=check["sha256"], exists=usable,
-                                  dataset=meta["dataset_version"], mic=meta["mic_counts"][0],
+                                  dataset=meta["dataset_version"], mic=meta["mic_counts"][0], model_config=meta["model"],
                                   split_hash=meta["split_hash"]))
     return snapshots
 
 
-def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None, *, calibrated=False):
-    if not isinstance(role, str) or split not in ("val", "test"):
+def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None, *, calibrated=False, output_mode=None, calibration_id=None):
+    if not isinstance(role, str) or split not in ("train", "val", "test"):
         raise ValueError("请选择可用的权重与验证或测试划分")
     if (type(start) is not int or start < 0 or type(limit) is not int or not 1 <= limit <= 1000
             or not isinstance(metrics, list) or any(metric not in METRICS for metric in metrics)
@@ -74,16 +78,19 @@ def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, forc
         raise ValueError("检查点和数据划分不一致")
     if config["split_hash"] != snapshot["split_hash"] or state["model_config"]["mic_count"] != snapshot["mic"]:
         raise ValueError("检查点和阶段配置不一致")
+    available = max(0, config["counts"][split] - start)
+    if limit > available:
+        raise ValueError(f"请求 {limit} 个场景，起点 {start} 后仅有 {available} 个；请显式调整数量")
     identity, _, neural = condition(jobs.project, dataset, config, split, start, limit, snapshot["mic"], state["model_config"])
     identity.update(experiment=experiment, stage=stage, weight_sha256=snapshot["sha256"],
                     model=state["model_config"], neural_version=neural)
-    if calibrated:
-        profile = matching_profile(jobs.project, identity)
-        if profile is None:
-            raise ValueError("此权重和推理条件没有匹配的固定分区增益")
-        identity["postprocess"] = profile
+    mode = output_mode or ("fixed" if calibrated else "deployment")
+    identity.update(resolve_output(jobs.project, identity, state, mode, calibration_id, local=jobs.root))
     return dict(identity=identity, checkpoint_id=snapshot["checkpoint"], metrics=sorted(set(metrics)), force=force,
-                role=role, step=snapshot["step"])
+                role=role, step=snapshot["step"], output_mode=mode,
+                group_id=snapshot["group_id"], series_id=snapshot["series_id"], l1_weight=snapshot["l1_weight"],
+                training_calibration=state.get("training_calibration"))
+
 
 
 def _timing(run, workers):
@@ -193,7 +200,9 @@ def perform(jobs, plan, run, *, workers=2, progress=None):
             progress.phase("archiving")
         record = archive.append(identity, run, parts, changes, note=reason, checkpoint_id=plan["checkpoint_id"],
                               provenance=dict(drift_algorithms=drift, metric_versions=versions,
-                                              executed_algorithms=list(measured), reused_metric_objects=reused))
+                                              executed_algorithms=list(measured), reused_metric_objects=reused,
+                                              output_mode=plan.get("output_mode", "deployment"),
+                                              training_calibration=plan.get("training_calibration")))
         if progress:
             archive.describe(record)
             progress.finish(record=record, reused=not wanted)
