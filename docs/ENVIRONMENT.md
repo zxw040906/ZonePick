@@ -111,7 +111,7 @@ conda run -n pytorch python -B -m pip check
 
 双进程 Gloo 与 NCCL 入口均使用 `python -m torch.distributed.run --standalone --nproc-per-node=2 --module zonepick train <dataset> --device <cpu|cuda> --steps 2`。训练用 DistributedSampler，验证集按样本切分并归并损失，主进程独立保存检查点及 TensorBoard。DDP 检查点可用于推理，续训验证使用单进程检查点。
 
-Web V2.0 由 Python 服务直接加载本地 ES Modules。VS Code Remote-SSH 用户选择 `zxw` 解释器并运行仓库的 `main.py`，将 Web 8000 和 TensorBoard 6006 转发至本机。远程无图形会话时自动打开浏览器保持关闭。浏览器回归脚本 `tests/web_v2.cjs` 使用带 Chromium 的 Playwright 环境，截图写入 Git 忽略的 `runs/web-v2-acceptance/screenshots/`。
+Web V2.0 由 Python 服务直接加载本地 ES Modules。VS Code Remote-SSH 用户选择 `zxw` 解释器并运行仓库的 `main.py`，将远端 Web 8022 和 TensorBoard 6006 转发至本机同号端口。远程无图形会话时自动打开浏览器保持关闭。浏览器回归脚本 `tests/web_v2.cjs` 使用带 Chromium 的 Playwright 环境，截图写入 Git 忽略的 `runs/web-v2-acceptance/screenshots/`。
 
 ## B10-B 手动启动 SpatialNet-small
 
@@ -180,7 +180,7 @@ python -m zonepick experiment export "$TRAIN_PUBLICATION" \
 
 ## B11 训练工作台
 
-使用 Conda `zxw` 运行 `python main.py`。通过本机或 Remote-SSH 转发打开启动日志列出的 Web 地址，再进入「模型训练」。默认是 `http://127.0.0.1:8000/training`，遇到仍在运行的旧版服务时尝试 8001。训练和存储操作从本机工作台发起。页面刷新、关闭浏览器或重启工作台时，独立训练进程继续运行。
+使用 Conda `zxw` 运行 `python main.py`。通过本机或 Remote-SSH 转发打开启动日志列出的 Web 地址，再进入「模型训练」。默认是 `http://127.0.0.1:8022/training`。终端 SSH 可使用 `-L 8022:127.0.0.1:8022`，需要 TensorBoard 时追加 `-L 6006:127.0.0.1:6006`。训练和存储操作从本机工作台发起。页面刷新、关闭浏览器或重启工作台时，独立训练进程继续运行。
 
 1. **配置与启动**。在「模型训练」选择 Pilot、Small 或 GPU Smoke 预设，再按需要修改参数。SpatialNet-small 提供 8 MIC，四区 CNN 提供 8/6/4/3/2 MIC。Pilot 预设为 100 步、100 个固定验证场景、300 秒。Small 为 1000 步、128 个固定验证场景、6200 秒。两者用 batch 2、4 秒、4 个 worker、学习率 0.001、种子 42 和 BF16 自动混合精度。页面显示实际数据容量、每 Epoch 步数和计划样本数。参数可以保存为本地预设。
 2. **核对资源**。提交 CUDA 训练时，后端重新检查所选物理 GPU 的 PCI 地址、UUID 和占用。获准卡忙时等待空闲。选择 CPU 时关闭 AMP，可用少量步数和较短片段检查通路。训练开始后，查看实测 Loss、SI-SDR、空区功率、梯度范数、显存及吞吐。TensorBoard 仍通过 6006 访问。
@@ -211,9 +211,9 @@ PYTHONPATH=src python -m zonepick train-config settings.json
 
 工作台「重新发布 / 恢复归档」从当前运行的 `training_complete.json` 和 `training_history.csv` 重建公开包，然后按父阶段摘要自动追加正式实验。完整证据保留在 Git 忽略的 `runs/` 和 `checkpoints/`。原始明细接口 `GET /api/v2/training-history` 支持 `id`、`start`、`end`、`offset` 和 `limit`，步数范围含端点。省略 `offset` 返回所选范围的最后一页。归档恢复不需要原 GPU 环境，本次实测使用原训练环境 `zxw` 在 CPU 上加载和验证。
 
-### B15.1 工作台版本与 GPU 授权
+### 工作台版本与 GPU 授权
 
-启动日志输出实际 Web 地址。若 8000 仍运行旧版 ZonePick，B15.1 保留该进程并选择 8001。SSH 转发使用日志报告的端口。访问 `/api/v2/health` 可核对 `revision=B15.1`。
+默认地址为 `127.0.0.1:8022`。VS Code 的「运行 Python 文件」、`python main.py` 和 `python -m zonepick serve` 使用同一启动器。启动器按项目身份、版本标识和完整 Git 提交复用服务。发现旧版或端口冲突时会报告并退出，维护者可在核对训练、评测和队列后更新原服务。启动日志和 `/api/v2/health` 提供实际运行身份和配置来源。`--port` 保留给显式调试。
 
 Web 与 CLI 从 `configs/local/gpu.json` 读取本机放行列表，格式为 `{"allowed":[{"uuid":"GPU-…","bus":"00000000:xx:yy.z"}]}`。本机登记已获用户授权的物理 GPU 0 和 GPU 1。训练设备可选 GPU 0、GPU 1 或 CPU。未配置或身份不匹配时 GPU 保持不可选，CPU 可用。界面显示物理编号。启动以 UUID 隔离单张 GPU，训练进程内校验逻辑 CUDA 0 的 UUID 和 PCI 地址，同时持有项目级 GPU 训练锁与该卡的资源锁。Web、`train-config` 和 `train` 共用这些锁。设备空闲检测与授权分别校验。
 

@@ -109,7 +109,7 @@ def _stop_child(process):
             process.wait()
 
 
-def main(root, argv=None):
+def main(root, argv=None, *, output_root=None):
     parser = argparse.ArgumentParser(description="启动 ZonePick 科研工作台")
     parser.add_argument("--config", type=Path, help="应用配置覆盖文件")
     parser.add_argument("--host")
@@ -127,9 +127,17 @@ def main(root, argv=None):
     override = args.config.resolve() if args.config else root / "configs/local/app.json"
     dataset_override = str(Path(args.datasets).resolve()) if args.datasets else None
     try:
-        config = _read(root / "configs/app.json")
+        default = root / "configs/app.json"
+        config = _read(default)
+        sources = [str(default)]
         if override.is_file() or args.config:
             _merge(config, _read(override))
+            sources.append(str(override))
+        if output_root is not None:
+            config["paths"]["runs"] = output_root
+        if any((args.host is not None, args.port is not None, args.tensorboard_port is not None,
+                args.no_tensorboard, args.datasets, output_root is not None)):
+            sources.append("命令行覆盖")
         web, tb, paths = (config[key] for key in ("web", "tensorboard", "paths"))
         for key in ("host", "port"):
             if getattr(args, key) is not None:
@@ -165,77 +173,80 @@ def main(root, argv=None):
                                        output_root=runs / "compare",
                                        noise_config=resolve_noise_config(scenario, cli_enabled=args.noise))
                 print(f"旧版对照已保存：{directory.name}", flush=True)
-            return _serve(root, config, datasets, runs, override, build_handler)
-    except (OSError, ValueError, KeyError, TypeError, ImportError) as error:
+            return _serve(root, config, datasets, runs, sources, build_handler)
+    except (OSError, ValueError, KeyError, TypeError, ImportError, subprocess.CalledProcessError) as error:
         print(f"ZonePick 启动失败：{error}", file=sys.stderr)
         return 2
 
 
-def _serve(root, config, datasets, runs, override, build_handler):
+def _report(state, address, info):
+    print(f"Web {state}：{address}/", flush=True)
+    print(f"运行提交：{info['commit']} · PID：{info['pid']} · 端口：{info['port']}", flush=True)
+    print(f"工作目录：{info['cwd']}", flush=True)
+    print(f"配置来源：{' + '.join(info['config_sources'])}", flush=True)
+
+
+def _serve(root, config, datasets, runs, sources, build_handler):
     from zonepick.web.workbench import Workbench
     from zonepick.web.server import WORKBENCH_REVISION
 
     web, paths = config["web"], config["paths"]
     host, port = web["host"], web["port"]
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    identity = hashlib.sha256(str(root).encode()).hexdigest()[:16]
     app = Workbench(root, runs, lambda: datasets, archive=_absolute(root, paths["archive"]),
                     scenes=_absolute(root, paths["scenes"]), managed_runs=_absolute(root, paths["runs"]))
-    identity = hashlib.sha256(str(root).encode()).hexdigest()[:16]
     handler = build_handler(runs, datasets=datasets, workbench=app, identity=identity,
-                            request_logging=config["request_logging"])
-    server = None
-    addresses = [port]
-    if web["fallback_port"] is not None and web["fallback_port"] != port:
-        addresses.append(web["fallback_port"])
-    for candidate in addresses:
-        address = _url(host, candidate)
-        try:
-            server = ThreadingHTTPServer((host, candidate), handler)
-            address = _url(host, server.server_port)
-            break
-        except OSError as error:
-            if error.errno != errno.EADDRINUSE:
-                raise
-            health = _get(address + "/api/v2/health")
-            if (isinstance(health, dict) and health.get("identity") == identity
-                    and health.get("revision") == WORKBENCH_REVISION):
-                break
-            if isinstance(health, dict) and health.get("identity") == identity:
-                print(f"Web 端口 {candidate} 正在运行旧版 ZonePick，尝试备用端口。", flush=True)
-            else:
-                print(f"Web 端口 {candidate} 被其他服务占用。", flush=True)
-    else:
-        raise ValueError("Web 端口不可用，请用 --port 指定其他端口")
-    thread = threading.Thread(target=server.serve_forever, daemon=True) if server else None
+                            commit=commit, config_sources=sources, request_logging=config["request_logging"])
+    try:
+        server = ThreadingHTTPServer((host, port), handler)
+    except OSError as error:
+        if error.errno != errno.EADDRINUSE:
+            raise
+        address = _url(host, port)
+        health = _get(address + "/api/v2/health")
+        if not isinstance(health, dict) or health.get("service") != "ZonePick" or health.get("identity") != identity:
+            raise ValueError(f"端口 {port} 已被其他服务占用：{address}") from error
+        if health.get("revision") != WORKBENCH_REVISION or health.get("commit") != commit:
+            raise ValueError(
+                f"端口 {port} 的 ZonePick 版本不一致。"
+                f"运行中 {health.get('revision', '未知')} / {health.get('commit', '未知')}，"
+                f"当前 {WORKBENCH_REVISION} / {commit}。请核对活动训练、评测和队列后更新服务。"
+            ) from error
+        _report("已复用", address, dict(health, pid=health.get("pid", "未知"),
+                                      port=health.get("port", port), cwd=health.get("cwd", str(root)),
+                                      config_sources=health.get("config_sources") or ["现有服务未报告"]))
+        return 0
+
+    address = _url(host, server.server_port)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
     stop = threading.Event()
     previous = {sig: signal.signal(sig, lambda *_: stop.set()) for sig in (signal.SIGINT, signal.SIGTERM)}
     process = None
     try:
-        if thread:
-            thread.start()
+        thread.start()
         from zonepick.experiments import read_archive
         data = app.datasets()
         system = app.system()
         print(f"ZonePick 科研工作台 · Python {sys.version.split()[0]} ({sys.executable})", flush=True)
-        print(f"配置：默认配置{f' + {override.name}' if override.is_file() else ''}", flush=True)
+        _report("已启动", address, dict(commit=commit, pid=os.getpid(), port=server.server_port,
+                                      cwd=os.getcwd(), config_sources=sources))
         print(f"资源目录可用：{sum(item['available'] for item in data['resources'])} · 生成版本：{len(data['versions'])}"
               f" · 本地索引：{'已就绪' if (root / 'data/index/inventory.json').is_file() else '未找到'}", flush=True)
         print(f"实验档案：{len(read_archive(app.archive)) if (app.archive / 'INDEX.csv').is_file() else 0} · "
               f"训练：{system['training']['run_id'] if system['training'] else '未检测到活动任务'}", flush=True)
-        print(f"Web {'已启动' if thread else '复用'}：{address}/", flush=True)
         process, tb_state = _tensorboard(root, config["tensorboard"])
         print(f"TensorBoard：{tb_state}", flush=True)
         if config["open_browser"] and (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")) and not os.getenv("SSH_CONNECTION"):
             webbrowser.open(address + "/")
-        if thread or process is not None:
-            print("按 Ctrl+C 关闭本次启动的服务。", flush=True)
-            stop.wait()
+        print("按 Ctrl+C 关闭本次启动的服务。", flush=True)
+        stop.wait()
     finally:
         _stop_child(process)
-        if server:
-            if thread and thread.is_alive():
-                server.shutdown()
-                thread.join(timeout=5)
-            server.server_close()
+        if thread.is_alive():
+            server.shutdown()
+            thread.join(timeout=5)
+        server.server_close()
         for sig, original in previous.items():
             signal.signal(sig, original)
     return 0

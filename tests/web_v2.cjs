@@ -4,7 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
-const base = process.env.ZONEPICK_URL || 'http://127.0.0.1:8000';
+const base = process.env.ZONEPICK_URL || 'http://127.0.0.1:8022';
 const screenshots = process.env.ZONEPICK_SCREENSHOTS || 'runs/web-v2-acceptance/screenshots';
 const pages = [['/','dashboard'],['/scene','scene'],['/experiments?id=EXP-0004','experiments'],
   ['/training','training'],['/datasets','datasets'],['/system','system']];

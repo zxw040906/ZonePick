@@ -20,8 +20,8 @@ def main():
     for command in (check, task, bench):
         command.add_argument("--datasets", help="数据路径配置，默认读取 configs/local/datasets.yaml")
     task.add_argument("--config", required=True, help="场景 JSON")
-    web.add_argument("--host", default="127.0.0.1", help="监听地址，默认 127.0.0.1")
-    web.add_argument("--port", type=int, default=8000, help="监听端口，默认 8000")
+    web.add_argument("--host", help="覆盖工作台监听地址")
+    web.add_argument("--port", type=int, help="覆盖工作台监听端口")
     web.add_argument("--output-root", help="运行产物根目录，默认 runs/")
     bench.add_argument("--config", required=True, help="场景 JSON")
     bench.add_argument("--algorithms", nargs="+", default=["das"],
@@ -159,8 +159,7 @@ def main():
             report = load_car_geometry().to_dict()
         elif args.command == "serve":
             from zonepick.web import serve
-            serve(args.host, args.port, args.output_root)
-            return
+            raise SystemExit(serve(args.host, args.port, args.output_root))
         elif args.command == "compare":
             from zonepick.workbench.compare import compare
             from zonepick.workbench.noise import noise_config_from_hint

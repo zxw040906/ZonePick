@@ -30,7 +30,9 @@ v0.1-A 已提供 WSL2 CPU 命令行闭环，v0.1-B 已提供最小网页可视�
 python main.py
 ```
 
-工作台默认地址为 `http://127.0.0.1:8000/`，TensorBoard 地址为 `http://127.0.0.1:6006/`。Remote-SSH 在端口面板转发启动日志列出的 Web 端口和 6006。若 8000 由旧版服务占用，新版尝试使用 8001。入口会定位项目根目录，可从任意工作目录调用，无需设置 `PYTHONPATH`。用 `--no-tensorboard` 只启动 Web，`--port` 和 `--tensorboard-port` 覆盖端口。配置覆盖文件位于 `configs/local/app.json`。Ctrl+C 关闭本次持有的服务。
+工作台默认监听 `127.0.0.1:8022`，TensorBoard 使用 `127.0.0.1:6006`。VS Code Remote-SSH 的端口面板将远端 8022 转发到本地 8022，然后打开 `http://127.0.0.1:8022/`。需要 TensorBoard 时再转发 6006。使用终端 SSH 时，可在现有连接命令中加入 `-L 8022:127.0.0.1:8022 -L 6006:127.0.0.1:6006`。
+
+默认入口会复用同项目、同提交的 8022 服务。有版本冲突或其他服务占用时，启动器报告冲突并退出。访问 `/api/v2/health` 或查看启动日志可核对实际提交、PID、工作目录、端口和配置来源。入口从脚本位置定位仓库，无需设置 `PYTHONPATH`。特殊调试可通过 `--port` 指定端口，或使用 `configs/local/app.json` 覆盖公开配置。正常科研使用默认 8022。可用 `--no-tensorboard` 仅启动 Web。Ctrl+C 关闭本次启动的服务。
 
 六页工作台包含总览、场景试听、实验评测、模型训练、数据集和系统。打开**模型训练**，选择 GPU Smoke、Pilot 或 Small，确认数据集、阵列、步数和时间预算后点击**开始训练**。可在页面停止、续训、查看日志并按需保存正式实验。单场景推理和验证评测通过用户操作触发，使用 CPU。旧版单区调试位于 `/legacy`，数据生成继续由独立 CLI 负责。详见[训练工作台操作指南](docs/ENVIRONMENT.md#b11-训练工作台)。
 
@@ -118,7 +120,7 @@ python -m zonepick generate --version smoke_v1 --output data/scenes/smoke_v1 --c
 python -m zonepick generate --version pilot_v1 --output data/scenes/pilot_v1 --counts 800 100 100
 python -m zonepick evaluate data/scenes/pilot_v1 --workers 4
 python -m zonepick train data/scenes/pilot_v1 --device cpu --steps 12
-python -m zonepick serve --host 127.0.0.1 --port 8000
+python main.py
 ```
 
 网页服务的公开结果入口为 `/api/experiments`。验收结果与后续导出方法见 [实验档案](experiments/README.md)。

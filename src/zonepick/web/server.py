@@ -5,7 +5,7 @@
 命令行复用同一应用层与同一公平评测口径。
 """
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import subprocess
 import mimetypes
@@ -287,7 +287,8 @@ def load_compare_run(root, run_id):
     }
 
 
-def build_handler(output_root, datasets=None, *, workbench=None, identity=None, request_logging=True):
+def build_handler(output_root, datasets=None, *, workbench=None, identity=None, request_logging=True,
+                  commit=None, config_sources=()):
     """构造请求处理器；datasets 显式传入时优先使用（便于测试）。"""
     root = Path(output_root)
 
@@ -300,7 +301,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
     from zonepick.web.workbench import Workbench
     workbench = workbench or Workbench(PROJECT_ROOT, root, resolve_datasets)
     assets = {name: (STATIC_ROOT / name).read_bytes() for name in STATIC_FILES}
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, text=True).strip()
+    commit = commit or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, text=True).strip()
     identity = identity or hashlib.sha256(str(PROJECT_ROOT).encode()).hexdigest()[:16]
 
     class ZonePickHandler(BaseHTTPRequestHandler):
@@ -355,7 +356,9 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             scene_args = lambda: [int(params[k]) if k == "mic" else params.get(k, "") for k in names]
             if route == "health":
                 self._send_json(200, {"service": "ZonePick", "identity": identity, "version": 2,
-                                      "training_console": hasattr(workbench, "jobs"), "revision": WORKBENCH_REVISION, "commit": commit})
+                                      "training_console": hasattr(workbench, "jobs"), "revision": WORKBENCH_REVISION,
+                                      "commit": commit, "pid": os.getpid(), "cwd": os.getcwd(),
+                                      "port": self.server.server_port, "config_sources": list(config_sources)})
             elif route == "scene":
                 self._send_json(200, workbench.scene(*scene_args(), output_mode=params.get("output_mode", "deployment"),
                                                         calibration_id=params.get("calibration_id")))
@@ -728,17 +731,13 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
     return ZonePickHandler
 
 
-def serve(host="127.0.0.1", port=8000, output_root=None):
-    """启动本地网页服务（阻塞直到 Ctrl+C）。"""
-    os.chdir(PROJECT_ROOT)  # 数据配置中的相对路径按项目根目录解析
-    root = Path(output_root) if output_root else PROJECT_ROOT / "runs"
-    root.mkdir(parents=True, exist_ok=True)
-    server = ThreadingHTTPServer((host, port), build_handler(root))
-    print(f"ZonePick 网页已启动: http://{host}:{server.server_port}/", flush=True)
-    print(f"运行产物目录: {root}", flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\nZonePick 网页服务已停止", flush=True)
-    finally:
-        server.server_close()
+def serve(host=None, port=None, output_root=None):
+    """通过统一入口启动或复用 Web，保持 serve 子命令的 Web-only 行为。"""
+    from zonepick.application.launch import main
+
+    argv = ["--no-tensorboard"]
+    if host is not None:
+        argv.extend(("--host", host))
+    if port is not None:
+        argv.extend(("--port", str(port)))
+    return main(PROJECT_ROOT, argv, output_root=output_root)
