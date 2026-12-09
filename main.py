@@ -9,4 +9,4 @@ sys.path.insert(0, str(ROOT / "src"))
 if __name__ == "__main__":
     from zonepick.application.launch import main
 
-    raise SystemExit(main(ROOT))
+    raise SystemExit(main(ROOT))                                                                                                                 
