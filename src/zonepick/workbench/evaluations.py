@@ -20,6 +20,8 @@ def available_snapshots(jobs, experiment):
     if result["experiment"]["status"] == "invalidated":
         return []
     snapshots = []
+    archive_root = (jobs.archive / result["experiment"]["result_path"]).resolve()
+    repetitions = local_child(archive_root, "repetitions")
     for record in result["runs"]:
         meta, stats = record["metadata"], record.get("statistics.json") or {}
         if meta["evaluation_protocol"] != "neural-training-validation-v1":
@@ -27,6 +29,8 @@ def available_snapshots(jobs, experiment):
         stage = meta["run_id"]
         if jobs.invalidation(stage):
             continue
+        config_path = local_child(local_child(repetitions, stage), "config.json")
+        train = read(config_path).get("train", {}) if config_path.is_file() else {}
         checks = [("best", meta.get("checkpoint")), ("latest", dict(
             id=stats.get("latest_checkpoint_id"), sha256=stats.get("latest_checkpoint_sha256")))]
         checks.extend((f"{snapshot_role(check['id'])}:{check['id']}", check)
@@ -42,9 +46,10 @@ def available_snapshots(jobs, experiment):
                 usable = False
             end_step = stats.get("end_step", meta["training_steps"])
             snapshots.append(dict(stage=stage, experiment=experiment, group_id=stats.get("group_id"),
+                                  group_name=stats.get("group_name"),
                                   series_id=stats.get("training_series_id", stage),
-                                  l1_weight=(record.get("config.json") or {}).get("train", {}).get("l1_weight"),
-                                  training_calibration=(record.get("config.json") or {}).get("train", {}).get("training_calibration"),
+                                  l1_weight=train.get("l1_weight"),
+                                  training_calibration=train.get("training_calibration"),
                                   step=stats.get("best_checkpoint_step", end_step)
                                   if role == "best" else check.get("step", end_step), role=role,
                                   checkpoint=check["id"], sha256=check["sha256"], exists=usable,
@@ -101,7 +106,8 @@ def _timing(run, workers):
                     if line.startswith("model name") and ":" in line), cpu)
     cpu = re.sub(r"[^A-Za-z0-9_.+-]", "_", cpu)[:120] or "unknown"
     return dict(device="cpu", processor=cpu, workers=workers, torch_threads=1, run_id=run,
-                batch_size=1, scope="four_zone_inference_per_scene")
+                batch_size=1, scope="four_zone_inference_per_scene", protocol="algorithm-wall-v2",
+                warmup="none", numpy_version=version("numpy"), torch_version=version("torch"))
 
 
 def _metric_versions(metrics):

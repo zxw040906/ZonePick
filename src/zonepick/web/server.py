@@ -26,7 +26,7 @@ SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
 STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js"}
-WORKBENCH_REVISION = "EXP-0011"
+WORKBENCH_REVISION = "B17"
 PAGES = {"/", "/scene", "/experiments", "/training", "/models", "/datasets", "/system"}
 
 
@@ -618,7 +618,10 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                     return jobs.queue.status()
                 return jobs.queue.edit(data["id"], action)
 
+            from zonepick.workbench.calibrations import preview as calibration_preview
+
             actions = {
+                "calibration-preview": lambda: calibration_preview(jobs, data),
                 "evaluation-preview": evaluation_preview,
                 "evaluation-profiles": lambda: Protocols(jobs).mutate(data),
                 "evaluation-collections": lambda: Collections(jobs).mutate(data),

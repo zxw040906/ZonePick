@@ -1,5 +1,6 @@
 """由真实续训检查点构建训练系列预览。"""
 import csv
+from collections import defaultdict
 from math import ceil, isfinite
 
 from zonepick.experiments import read_archive
@@ -91,7 +92,7 @@ def training_series(jobs, *, history=True, include_invalidated=False):
                   or job.get("failure") or statistics.get("stop_reason")),
             best=dict(id=statistics.get("best_checkpoint_id"), sha256=checkpoint.get("sha256"),
                       loss=statistics.get("best_val_loss"), step=statistics.get("best_checkpoint_step")),
-            latest=dict(id=statistics.get("latest_checkpoint_id"), sha256=statistics.get("latest_checkpoint_sha256")
+            latest=dict(id=statistics.get("latest_checkpoint_id"), step=end, sha256=statistics.get("latest_checkpoint_sha256")
                         or statistics.get("ending_checkpoint_sha256")))
         stages[run_id] = stage
         group["stages"].append(stage)
@@ -110,6 +111,17 @@ def training_series(jobs, *, history=True, include_invalidated=False):
                                 and step not in (start + 1, end) and (step - start) % stride):
                             continue
                         group["history"].append(dict(row, step=step, run_id=run_id))
+    from zonepick.workbench.groups import Groups
+
+    group_records = Groups(jobs).records()
+    sequence = defaultdict(int)
+    ordered = sorted(groups.values(), key=lambda item: (item["stages"][0]["date"], item["stages"][0]["run_id"]))
+    for series in ordered:
+        first = series["stages"][0]
+        parent = first["experiment_id"], first["group_id"]
+        sequence[parent] += 1
+        series["number"] = sequence[parent]
+        series["group_name"] = group_records.get(first["group_id"], {}).get("name")
     visible = []
     for group in groups.values():
         if not include_invalidated:

@@ -120,48 +120,68 @@ def _records(task):
                     if only is not None and name not in only:
                         continue
                     plugin = plugins.get(name)
-                    start = perf_counter()
+                    inference = postprocess = None
+                    cache_seconds = 0.0
                     error = None
                     try:
                         key = settings.get("prediction_keys", {}).get(name)
                         cache_path = _prediction_path(cached, key, scene, count)
-                        estimates = (_read_prediction(cache_path, target.shape)
-                                     if settings.get("reuse_predictions") else None)
+                        estimates = None
+                        if cache_path and settings.get("reuse_predictions"):
+                            start = perf_counter()
+                            estimates = _read_prediction(cache_path, target.shape)
+                            cache_seconds += perf_counter() - start
                         hit = estimates is not None
                         if not hit:
                             if notify:
                                 notify(("inference", name, scene, None))
                             if plugin is None:
                                 raw_path = _prediction_path(cached, settings.get("raw_key"), scene, count)
-                                estimates = (_read_prediction(raw_path, target.shape)
-                                             if settings.get("reuse_raw") else None)
+                                if raw_path and settings.get("reuse_raw"):
+                                    start = perf_counter()
+                                    estimates = _read_prediction(raw_path, target.shape)
+                                    cache_seconds += perf_counter() - start
                                 if estimates is None:
+                                    start = perf_counter()
                                     with torch.inference_mode():
                                         estimates = model(torch.from_numpy(mix[None]))[0].numpy()
+                                    inference = perf_counter() - start
                                     if raw_path and estimates.shape == target.shape and np.isfinite(estimates).all():
+                                        start = perf_counter()
                                         _write_prediction(raw_path, estimates, preserve=True)
+                                        cache_seconds += perf_counter() - start
                                 if processing:
                                     from zonepick.calibration import process_output
 
                                     m0 = settings.get("m0_index")
+                                    start = perf_counter()
                                     estimates = process_output(estimates, processing, mix[m0] if m0 is not None else None)
+                                    postprocess = perf_counter() - start
                             else:
+                                start = perf_counter()
                                 estimates = classical_estimates(plugin, mix, geometry, layout, rate, align=not native)
+                                inference = perf_counter() - start
                             if estimates.shape != target.shape or not np.isfinite(estimates).all():
                                 raise ValueError("Invalid estimate")
-                        elapsed = perf_counter() - start
                         if cache_path and not hit:
+                            start = perf_counter()
                             _write_prediction(cache_path, estimates)
+                            cache_seconds += perf_counter() - start
                     except (ValueError, RuntimeError, ArithmeticError, np.linalg.LinAlgError) as exc:
                         error = type(exc).__name__
                         estimates = [None] * 4
-                        elapsed = perf_counter() - start
                         hit = False
+                    audio_seconds = mix.shape[-1] / rate
+                    if error:
+                        inference = postprocess = None
+                    full_rtf = ((inference + (postprocess or 0)) / audio_seconds
+                                if inference is not None else None)
                     if notify:
                         notify(("base", name, scene, hit))
                     def report_metric(metric):
                         notify((metric, name, scene, None))
 
+                    metric_start = perf_counter()
                     for k, zone in enumerate(ZONE_ORDER):
                         estimate = estimates[k]
                         score, gain, residual, coupling = None, None, None, [None] * 4
@@ -191,13 +211,19 @@ def _records(task):
                             scene_id=metadata["scene_id"], zone=zone, algorithm=name, mic_count=count,
                             snr_db=metadata["snr_db"], si_sdr_db=score,
                             si_sdri_db=score-base if score is not None and base is not None else None,
-                            rtf=None if hit else elapsed * rate / mix.shape[-1], target_gain=gain,
+                            rtf=full_rtf, target_gain=gain,
+                            inference_rtf=inference / audio_seconds if inference is not None else None,
+                            postprocess_rtf=postprocess / audio_seconds if postprocess is not None else None,
                             empty_power=residual, multi_sir_db=multi_sir, failure=error,
                             **extra_scores,
                             **{f"coupling_{z}": val for z, val in zip(ZONE_ORDER, coupling)},
                         ))
+                    scene_rows = output[-len(ZONE_ORDER):]
+                    metric_seconds = perf_counter() - metric_start
+                    for row in scene_rows:
+                        row.update(cache_seconds=cache_seconds, metric_seconds=metric_seconds)
                     if notify:
-                        notify(("scored", name, scene, output[-len(ZONE_ORDER):]))
+                        notify(("scored", name, scene, scene_rows))
     return output
 
 

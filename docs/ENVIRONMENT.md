@@ -222,3 +222,5 @@ Web 与 CLI 从 `configs/local/gpu.json` 读取本机放行列表，格式为 `{
 ### B16 隔离验收
 
 在 `zxw` 环境运行 `PYTHONPATH=src python -m pytest -q`。允许 localhost 直连。使用 Chromium 验收时沿用 `tests/web_v2.cjs` 与 `tests/training_console_browser.cjs` 的环境配置。B16 本地证据放在 Git 忽略的 `runs/b16-verification/`。CLI 预训练初始化参数为 `--warm-start` 和 `--source-sha256`。SpatialNet 的 `--l1-weight` 默认值为 0.1。
+
+B17 手工与自动化浏览器验收使用真实 Chromium。Linux 浏览器环境需可用的中文字体。浏览器文件和截图放在 Git 忽略的验收运行目录。验收只读取正式数据、读取归档和提交预览，实际任务提交使用隔离测试环境。正式工作台沿用 8022，TensorBoard 沿用 6006。

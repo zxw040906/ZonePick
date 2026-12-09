@@ -337,6 +337,25 @@ def test_fixed_gain_plan_isolated_and_protects_source(trial):
     assert first["parts"]["neural_baseline_v0"]["rows_sha256"] != second["parts"]["neural_baseline_v0"]["rows_sha256"]
     archive = EvaluationArchive(wb.archive, experiment)
     assert archive.latest(first["evaluation_id"]) == first
+    model = "neural_baseline_v0"
+    cold = archive.rows(first, model)[0]
+    derived = archive.rows(second, model)[0]
+    assert cold["rtf"] == cold["inference_rtf"] > 0
+    assert derived["rtf"] is derived["inference_rtf"] is None
+    assert derived["postprocess_rtf"] > 0
+    adaptive = evaluations.build_plan(wb.jobs, experiment, "stage-100", "best",
+                                      "val", 0, 1, [], output_mode="adaptive_m0")
+    adaptive_record = evaluations.perform(wb.jobs, adaptive, "adaptive-reference", workers=1)
+    adaptive_row = archive.rows(adaptive_record, model)[0]
+    assert adaptive_row["rtf"] is None and adaptive_row["postprocess_rtf"] > 0
+
+    legacy = {**second, "parts": {**second["parts"], model: {
+        **second["parts"][model], "timing": first["parts"][model]["timing"] | {"protocol": None},
+        "rtf": {"val-000000": 0.00025},
+    }}}
+    assert archive.rows(legacy, model)[0]["rtf"] is None
+    assert archive.describe(legacy)["timing_status"][model] == "legacy_unverified"
+    assert legacy["parts"][model]["rtf"]["val-000000"] == 0.00025
     with pytest.raises(ValueError):
         corrected(stage=400)
     dump(path, profile | {"zone_order": list(reversed(ZONE_ORDER))})

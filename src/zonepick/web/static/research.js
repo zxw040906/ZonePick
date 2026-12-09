@@ -12,9 +12,15 @@ export function markdown(text='') {
   const inline=value=>esc(value).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
   return text.trim().split(/\n\s*\n/).filter(Boolean).map(block=>{
     const lines=block.split('\n');
+    if(lines.length>2&&lines.every(line=>line.startsWith('|')&&line.endsWith('|'))
+      && /^\|(?:\s*:?-+:?\s*\|)+$/.test(lines[1])) {
+      const cells=line=>line.slice(1,-1).split('|').map(value=>value.trim());
+      const headings=cells(lines[0]);
+      return table(lines.slice(2).map(cells),headings.map((label,index)=>[index,label]));
+    }
     if(lines.every(line=>/^- /.test(line)))return '<ul>'+lines.map(line=>'<li>'+inline(line.slice(2))+'</li>').join('')+'</ul>';
     return lines.map(line=>/^#{1,6} /.test(line)?'<h3>'+inline(line.replace(/^#+ /,''))+'</h3>':inline(line)).join('<br>');
-  }).map(block=>block.startsWith('<h3>')||block.startsWith('<ul>')?block:'<p>'+block+'</p>').join('');
+  }).map(block=>block.startsWith('<h3>')||block.startsWith('<ul>')||block.startsWith('<div class="table-wrap">')?block:'<p>'+block+'</p>').join('');
 }
 export function description(record, keys=Object.keys(fields)) {
   return keys.filter(key=>record[key]).map(key=>`<section><h3>${fields[key]}</h3>${markdown(record[key])}</section>`).join('');

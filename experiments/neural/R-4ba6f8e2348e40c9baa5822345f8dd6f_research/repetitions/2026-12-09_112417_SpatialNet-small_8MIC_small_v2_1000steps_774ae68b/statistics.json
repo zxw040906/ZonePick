@@ -1,0 +1,69 @@
+{
+  "start_step": 0,
+  "end_step": 1000,
+  "elapsed_s": 346.15222971281037,
+  "checkpoint_reloaded": true,
+  "best_val_loss": -20.84340299665928,
+  "last_val_loss": -20.824281990528107,
+  "train_steps": 1000,
+  "world_size": 1,
+  "ddp_parameters_identical": false,
+  "parameters": 1589688,
+  "reload_output_shape": [
+    1,
+    4,
+    64000
+  ],
+  "stop_reason": "steps",
+  "best_checkpoint_id": "2026-12-09_112417_SpatialNet-small_8MIC_small_v2_1000steps_774ae68b.best.pt",
+  "latest_checkpoint_id": "2026-12-09_112417_SpatialNet-small_8MIC_small_v2_1000steps_774ae68b.latest.pt",
+  "device_memory_peak_bytes": 9194588672,
+  "group_id": "G-246d3e630e4b48fabb82ce6a8a0a4273",
+  "pretrained_source": {
+    "id": "2026-12-06_161030_SpatialNet-small_8MIC_small_v2_8000steps_a1a54104.best.pt",
+    "sha256": "5329dd81424cf0ab138451a556918c71dd7c43d27441fcdabf37c6b9a1cdd049",
+    "step": 12000
+  },
+  "latest_checkpoint_sha256": "fb3973fd3f89aa43d4fcc2f5c06574fd6cbe3e1e9a8bfa32f26ce11f7f821899",
+  "epoch": 0,
+  "steps_per_epoch": 4000,
+  "first_epoch_end": 4000,
+  "checkpoint_snapshots": [
+    {
+      "id": "2026-12-09_112417_SpatialNet-small_8MIC_small_v2_1000steps_774ae68b.best.pt",
+      "step": 400,
+      "epoch": 0,
+      "sha256": "b89bdf50ed5d024841a43c008e2855f85171e390da1281f05abbf43ace0d5a6c",
+      "bytes": 19449341
+    },
+    {
+      "id": "2026-12-09_112417_SpatialNet-small_8MIC_small_v2_1000steps_774ae68b.latest.pt",
+      "step": 1000,
+      "epoch": 0,
+      "sha256": "fb3973fd3f89aa43d4fcc2f5c06574fd6cbe3e1e9a8bfa32f26ce11f7f821899",
+      "bytes": 19452285
+    }
+  ],
+  "best_checkpoint_step": 400,
+  "training_history": {
+    "schema_version": 2,
+    "raw_sha256": "c1af7d106d0f35ccf7b83ebdf08940deea7a46bd64e469375b586ed06777e13e",
+    "raw_rows": 1006,
+    "train_rows": 1000,
+    "validation_rows": 6,
+    "window_steps": 1,
+    "aggregation": "observations",
+    "window_metrics": [
+      "loss",
+      "si_sdr_db",
+      "gradient_norm",
+      "step_seconds"
+    ],
+    "epoch_steps": 4000,
+    "first_epoch_end": 4000
+  },
+  "training_series_id": "2026-12-09_112417_SpatialNet-small_8MIC_small_v2_1000steps_774ae68b",
+  "training_series_stage": 1,
+  "ending_checkpoint_sha256": "fb3973fd3f89aa43d4fcc2f5c06574fd6cbe3e1e9a8bfa32f26ce11f7f821899",
+  "best_checkpoint_sha256": "b89bdf50ed5d024841a43c008e2855f85171e390da1281f05abbf43ace0d5a6c"
+}

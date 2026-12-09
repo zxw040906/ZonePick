@@ -9,7 +9,7 @@ from zonepick.datasets.generate import digest, dump
 from zonepick.evaluation.incremental import METRICS, condition, prediction_keys
 from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
 from zonepick.workbench.evaluations import build_plan, _metric_versions
-from zonepick.workbench.jobs import lock, read
+from zonepick.workbench.jobs import local_child, lock, read
 
 CONTROLS = ("dataset", "split_hash", "split", "scene_ids", "shard_sha256", "mic_count",
             "channel_ids", "reference", "alignment", "protocol", "sample_rate", "classical_version")
@@ -228,7 +228,20 @@ class Collections:
         return read(self.path) if self.path.is_file() else {}
 
     def list(self, owner):
-        return [row for row in self._records().values() if row["experiment"] == owner]
+        published = {}
+        try:
+            archive = EvaluationArchive(self.jobs.archive, owner)
+        except FileNotFoundError:
+            archive = None
+        if archive is not None:
+            directory = local_child(archive.root.parent, "comparisons")
+            for path in sorted(directory.glob("*.json")):
+                if path.is_symlink() or not path.is_file():
+                    continue
+                row = read(path)
+                if row["experiment"] == owner:
+                    published[row["id"]] = row
+        return [row for row in (published | self._records()).values() if row["experiment"] == owner]
 
     def add(self, identifier, material, results):
         with lock(self.jobs.root / ".evaluation-profiles.lock"):
@@ -244,8 +257,8 @@ class Collections:
     def mutate(self, request):
         with lock(self.jobs.root / ".evaluation-profiles.lock"):
             records = self._records()
-            row = records.get(request["collection"])
-            if not row or row["experiment"] != request["id"]:
+            row = next((row for row in self.list(request["id"]) if row["id"] == request["collection"]), None)
+            if not row:
                 raise ValueError("对照集合不存在")
             action = request["action"]
             if action in ("archive", "restore"):
@@ -257,6 +270,7 @@ class Collections:
                 row["name"] = name
             else:
                 raise ValueError("不支持的对照集合操作")
+            records[row["id"]] = row
             dump(self.path, records)
             return row
 
@@ -288,7 +302,7 @@ def collection_detail(jobs, owner, identifier):
         rows = archive.rows(record, name)
         samples.append((record, rows))
         group = groups.get(item["model"].get("group_id"), {})
-        label = group.get("name", "")[:1]
+        label = (group.get("name") or item.get("group_name", ""))[:1]
         if (label in {"A", "B", "C", "D"} and result["output_mode"] == "frozen"
                 and record["identity"].get("output_processing", {}).get("profile")):
             profile = record["identity"]["output_processing"]["profile"]
@@ -309,9 +323,9 @@ def collection_detail(jobs, owner, identifier):
                 versions = {r.get("provenance", {}).get("metric_versions", {}).get(metric) for r, _ in chosen}
                 if len(versions) != 1:
                     continue
-                samples = [{(row["scene_id"], row["zone"]): row[metric] for row in rows
-                            if not row["failure"] and row.get(metric) is not None} for _, rows in chosen]
-                contrasts.setdefault(metric, {})[term] = paired_differences(samples, weights.values())
+                contrast_samples = [{(row["scene_id"], row["zone"]): row[metric] for row in rows
+                                     if not row["failure"] and row.get(metric) is not None} for _, rows in chosen]
+                contrasts.setdefault(metric, {})[term] = paired_differences(contrast_samples, weights.values())
     comparisons = {}
     if len(samples) > 1:
         baseline, first = samples[0]

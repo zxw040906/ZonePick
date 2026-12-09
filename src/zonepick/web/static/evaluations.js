@@ -1,14 +1,16 @@
-import { outputModes, profileChoices } from './calibration.js';
-import { mountModelPicker } from './models.js';
+import { outputLabel, outputModes, profileChoices } from './calibration.js';
+import { checkpointRole, mountModelPicker } from './models.js';
 import { $, api, chart, esc, note, num, options, panel, post, table, waitAction } from './ui.js';
 
+const metricPresets={basic:[],amplitude:['rms_ratio','rms_error','signed_gain','projection_error','polarity_reversed','output_snr_db','sd_sdr_db','output_peak','clip_fraction'],quality:['stoi','pesq_wb']};
 const optional = [['stoi','STOI'],['pesq_wb','PESQ-WB'],['rms_ratio','RMS 比值'],
   ['rms_error','RMS 偏差 (dB)'],['signed_gain','投影系数'],['projection_error','|α−1|'],
   ['polarity_reversed','极性反转率'],['output_snr_db','输出 SNR'],['sd_sdr_db','SD-SDR'],
   ['output_peak','浮点峰值'],['clip_fraction','PCM 削波比例']];
+metricPresets.all=optional.map(([key])=>key);
 const states = {missing:'未评测', not_applicable:'不适用', failed:'计算失败'};
 const columns = [['si_sdr_db','SI-SDR (dB)',num],['si_sdri_db','SI-SDRi (dB)',num],
-  ['empty_power','空区功率',v=>num(v,6)],['rtf','RTF (CPU)',v=>num(v,4)]];
+  ['empty_power','空区功率',v=>num(v,6)],['rtf','完整算法 RTF（CPU）',v=>num(v,4)]];
 const reasons = {imported:'历史导入', initial:'首次评测', supplement:'补算指标',
   numeric_drift:'独立数值修订', explicit_repeat:'重新评测'};
 const groupRange = row=>`${row.identity.split} · ${row.identity.scene_ids[0]}–${row.identity.scene_ids.at(-1)} · ${row.identity.scene_ids.length} 场景`;
@@ -96,17 +98,37 @@ function bindRecordActions(target, experiment, record, display, refresh, message
   };
 }
 
+const zoneNames={FL:'FL 主驾驶',FR:'FR 副驾驶',RL:'RL 后排左侧',RR:'RR 后排右侧'};
+const targets={signed_gain:1,rms_ratio:1,polarity_reversed:0,rms_error:0};
+const displayMetric=(key,value)=>value==null?'—':key==='polarity_reversed'
+  ? new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:2}).format(value)
+  : value!==0&&Math.abs(value)<0.0001 ? Number(value).toExponential(3) : num(value,4);
+
 export function metricBars(rows,key,label,unit) {
   const points=rows.filter(row=>num(row[key])!=='—');
   if(!points.length)return note('此指标暂无有效数据。');
-  const values=points.map(row=>Number(row[key])), lower=Math.min(0,...values), upper=Math.max(0,...values);
-  const percent=value=>100*(value-lower)/(upper-lower||1);
-  return `<figure class="evaluation-bars"><figcaption>${esc(unit)}</figcaption><ul>${points.map((row,i)=>{
-    const value=values[i];
-    return `<li><span>${esc(label(row))}</span><span class="evaluation-bar-track" aria-hidden="true"
-      style="--zero:${percent(0)}%;--start:${percent(Math.min(0,value))}%;--length:${Math.abs(percent(value)-percent(0))}%"><i></i></span>
-      <span>${num(value,4)}</span></li>`;
-  }).join('')}</ul></figure>`;
+  const target=targets[key];
+  const values=points.map(row=>Number(row[key]));
+  const lower=Math.min(0,...values), upper=Math.max(0,target??0,key==='polarity_reversed'?1:0,...values);
+  const scale=Math.max(Math.abs(lower),Math.abs(upper))||1;
+  const start=lower/scale, span=upper/scale-start||1;
+  const percent=value=>100*(value/scale-start)/span;
+  return `<figure class="evaluation-bars"><figcaption>${esc(unit)}${target==null?'':` · 目标 ${displayMetric(key,target)}`}</figcaption>
+    <ul>${points.map((row,i)=>{
+      const value=values[i];
+      return `<li><span>${esc(label(row))}</span><span class="evaluation-bar-track" aria-hidden="true"
+        style="--zero:${percent(0)}%;--start:${percent(Math.min(0,value))}%;--length:${Math.abs(percent(value)-percent(0))}%"><i></i>
+        ${target>0?`<b style="left:${percent(target)}%"></b>`:''}</span>
+        <span>${displayMetric(key,value)}</span></li>`;
+    }).join('')}</ul></figure>`;
+}
+
+function zoneOverview(rows,key) {
+  return `<dl class="zone-overview">${Object.entries(zoneNames).map(([id,label])=>{
+    const row=rows.find(item=>item.zone===id);
+    const count=row?.[key+'_ok']??row?.[key+'_count'];
+    return `<div><dt>${label}</dt><dd>${displayMetric(key,row?.[key])}${count==null?'':`<small>${count} 个有效样本</small>`}</dd></div>`;
+  }).join('')}</dl>`;
 }
 
 export function evaluationPanel(container, entry, {
@@ -119,12 +141,19 @@ export function evaluationPanel(container, entry, {
   const baselineSha='5329dd81424cf0ab138451a556918c71dd7c43d27441fcdabf37c6b9a1cdd049';
   const stateKey=`zonepick.eval.scope.${experiment}`;
   const savedScope=JSON.parse(sessionStorage.getItem(stateKey)||'{}');
+  const draftKey=`zonepick.eval.models.${experiment}`;
+  const savedModels=JSON.parse(sessionStorage.getItem(draftKey)||'[]');
   const el = selector => $(selector,container);
   container.innerHTML = panel('chart','评测工作台','',`<details data-eval-new ${readOnly?'hidden':''}><summary>新建评测</summary>
-    <label>评测类型 <select data-eval-mode>${options([['model','检查点与传统基线'],
-      ...(entry.number?[['classical','仅传统算法（验证集）']]:[])])}</select></label>
+    <p data-eval-loading role="status">正在读取评测条件和模型…</p><div class="row between"><nav class="segments evaluation-steps" aria-label="评测步骤">
+      ${['评测目的','评测条件','对照对象','输出与指标','预览提交'].map((label,i)=>`<button type="button" data-step-button="${i+1}">${i+1}. ${label}</button>`).join('')}
+    </nav><label><input type="checkbox" data-eval-compact> 紧凑模式</label></div>
+    <label data-eval-step="1">评测目的 <select data-eval-mode>${options([
+      ['model','单模型评测'],['groups','实验组横向对照'],['stages','同一系列训练阶段对照'],
+      ['output','同一模型输出方式对照'],['supplement','补充已有评测指标'],['repeat','重新评测'],
+      ...(entry.number?[['classical','传统算法评测（验证集）']]:[])])}</select></label>
     <div data-eval-model>
-    <div class="toolbar" data-protocol-toolbar>
+    <div class="toolbar" data-protocol-toolbar data-eval-step="2">
       <label>评测方案 <select data-profile-picker></select></label>
       <label>方案名称 <input data-profile-name maxlength="100"></label>
       <button data-profile-action="create">保存新方案</button><button data-profile-action="edit">保存修改</button>
@@ -132,17 +161,17 @@ export function evaluationPanel(container, entry, {
       <button data-profile-action="restore">恢复</button>
     </div>
     <form class="toolbar" data-eval-form hidden>
-    <label>模型检查点 <select name="snapshot"></select></label>
-    <label>划分 <select name="split"><option value="train">训练集</option><option value="val" selected>验证集</option><option value="test">测试集</option></select></label>
-    <label>起始场景序号 <input name="start" type="number" min="0" value="0" required></label>
-    <label>场景上限 <input name="limit" type="number" min="1" max="1000" value="${novelty?32:12}" required></label>
-    <label>模型输出 <select name="output_mode">${options(outputModes)}</select></label>
-    <label>增益配置 <select name="calibration_id"></select></label>
-    <label>指标预设 <select name="metric_preset">${options([['basic','基础分离'],['amplitude','幅度与极性'],['quality','语音质量'],['all','完整科研评测'],['custom','自定义']],novelty?'all':'quality')}</select></label>
-    <details><summary>具体指标</summary><div class="row">${optional.map(([key,label],index)=>`<label><input name="metric" type="checkbox" value="${key}" ${novelty||index<2?'checked':''}> ${label}</label>`).join('')}</div></details>
-    <button type="submit" data-eval-run>预览评测 / 补充指标</button>
-    <button type="submit" data-eval-repeat>预览重新评测</button>
-    </form><p data-eval-hint></p><details data-eval-batch><summary>同条件批量评测</summary><label>加入模型检查点 <select data-batch-picker></select></label>
+    <label data-eval-step="2">划分 <select name="split"><option value="train">训练集</option><option value="val" selected>验证集</option><option value="test">测试集</option></select></label>
+    <label data-eval-step="2">起始场景序号 <input name="start" type="number" min="0" value="0" required></label>
+    <label data-eval-step="2">场景上限 <input name="limit" type="number" min="1" max="1000" value="${novelty?32:12}" required></label>
+    <label data-eval-step="3">模型检查点 <select name="snapshot"></select></label>
+    <label data-eval-step="4"><span data-output-label>模型输出</span> <select name="output_mode">${options(outputModes)}</select></label>
+    <label data-eval-step="4">增益配置 <select name="calibration_id"></select></label>
+    <label data-eval-step="4">指标预设 <select name="metric_preset">${options([['basic','基础分离'],['amplitude','幅度与极性'],['quality','语音质量'],['all','完整科研评测'],['custom','自定义']],novelty?'all':'quality')}</select></label>
+    <details data-eval-step="4"><summary>具体指标</summary><div class="row">${optional.map(([key,label],index)=>`<label><input name="metric" type="checkbox" value="${key}" ${novelty||index<2?'checked':''}> ${label}</label>`).join('')}</div></details>
+    <button type="submit" data-eval-run data-eval-step="5">预览评测 / 补充指标</button>
+    <button type="submit" data-eval-repeat data-eval-step="5">预览重新评测</button>
+    </form><p data-eval-hint data-eval-step="3"></p><details data-eval-batch data-eval-step="3"><summary>同条件批量评测</summary><label>加入模型检查点 <select data-batch-picker></select></label>
     <button type="button" data-batch-add>加入所选输出</button>
     <div class="toolbar"><label>固定训练步数 <input type="number" data-group-budget min="1" value="1000"></label>
     <label>检查点规则 <select data-group-rule><option value="final">该步最终状态</option><option value="best">训练验证最优</option></select></label>
@@ -153,32 +182,88 @@ export function evaluationPanel(container, entry, {
     <label><input type="checkbox" data-variable="architecture"> 模型结构</label>
     <label><input type="checkbox" data-variable="mic_count"> MIC 与通道布局</label>
     <p>实验组、训练步数及输出策略可变化。数据、实际场景与参考协议保持一致。</p></details>
-    <div data-group-picks></div><ul data-batch-models></ul>
-    <button data-batch-start>预览对照评测</button></details><div data-plan-preview></div></div>
-    <form class="toolbar" data-eval-classical hidden>
+    <div data-group-picks></div><p data-batch-count class="muted"></p><ul data-batch-models></ul>
+    <button type="button" data-clear-batch>清空对照对象</button></details>
+      <button type="button" data-batch-start data-eval-step="5">预览对照评测</button>
+      <div data-plan-preview data-eval-step="5"></div></div>
+    <form class="toolbar" data-eval-classical data-eval-step="2 3 4 5" hidden>
       <label>数据版本 <input name="dataset" required value="${esc(entry.plan?.dataset||entry.dataset_version)}"></label>
       <label>MIC <select name="mic">${options([8,6,4,3,2],entry.plan?.mic_count||8)}</select></label>
       <label>场景上限 <input name="limit" type="number" min="1" max="1000" value="12" required></label>
       <button>评测前 N 个验证场景</button>
-    </form></details>
-    <p data-eval-message role="status"></p><div data-eval-progress></div>
+    </form><div class="row evaluation-step-actions">
+      <button type="button" data-step-back>上一步</button>
+      <button type="button" class="primary" data-step-next>下一步</button>
+    </div></details>
+    <p data-eval-message role="status"></p>
+    <details data-eval-current><summary>当前任务</summary><div data-eval-progress></div></details>
+    <details open data-eval-archive><summary>正式评测历史</summary>
     <div class="toolbar"><label>记录状态 <select data-eval-state>${options(recordStateOptions)}</select></label>
       <label>评测协议 <select data-history-protocol></select></label>
+      <label>实验组 <select data-history-group></select></label>
+      <label>检查点步数 <select data-history-step></select></label>
+      <label>输出策略 <select data-history-output></select></label>
       <label>记录 <select data-eval-history></select></label></div>
-    <div data-eval-result></div><details><summary>历史对照集合</summary><div data-comparison-sets></div></details>`);
+    <div data-eval-result></div></details><details><summary>对照分析</summary><div data-comparison-sets></div></details>`);
   const form=el('[data-eval-form]'), message=el('[data-eval-message]'), result=el('[data-eval-result]');
   const field=name=>form.elements.namedItem(name);
   const chooser=field('snapshot');
   const history=el('[data-eval-history]'), state=el('[data-eval-state]');
   const protocolFilter=el('[data-history-protocol]');
+  const groupFilter=el('[data-history-group]'), stepFilter=el('[data-history-step]'), outputFilter=el('[data-history-output]');
+  const outputOf=row=>row.provenance?.output_mode||(row.identity.postprocess?'fixed':'historical');
+  const splitLabel=split=>({train:'训练集',val:'验证集',test:'测试集'})[split]||split;
+  const describeSnapshot=row=>data.snapshots.find(item=>item.stage===row.identity.stage&&item.sha256===row.identity.weight_sha256);
   const mode=el('[data-eval-mode]'), classical=el('[data-eval-classical]');
   const library=readOnly?Promise.resolve([]):api('models').catch(()=>[]);
   let historyMetric='si_sdri_db';
+  mode.value=savedScope.mode||'model';
+  let currentStep=initialCheckpoint?2:1;
+  const compact=el('[data-eval-compact]');
+  compact.checked=savedScope.compact===true;
+  function showStep(step) {
+    currentStep=step;
+    for(const target of container.querySelectorAll('[data-eval-step]')) {
+      target.classList.toggle('evaluation-step-off',!compact.checked&&!target.getAttribute('data-eval-step').split(' ').includes(String(step)));
+    }
+    for(const button of container.querySelectorAll('[data-step-button]')) {
+      const selected=Number(button.dataset.stepButton)===step;
+      button.setAttribute('aria-pressed',String(selected));
+      if(selected)button.setAttribute('aria-current','step');
+      else button.removeAttribute('aria-current');
+    }
+    el('[data-step-back]').disabled=step===1;
+    el('[data-step-next]').hidden=step===5;
+  }
+  el('.evaluation-steps').onclick=event=>{
+    if(event.target.dataset.stepButton)showStep(Number(event.target.dataset.stepButton));
+  };
+  el('[data-step-back]').onclick=()=>showStep(Math.max(1,currentStep-1));
+  el('[data-step-next]').onclick=()=>showStep(Math.min(5,currentStep+1));
+  compact.onchange=()=>{showStep(currentStep);remember();};
+  form.addEventListener('invalid',event=>{
+    const step=event.target.closest('[data-eval-step]')?.dataset.evalStep;
+    if(step)showStep(Number(step));
+  },true);
   mode.onchange=()=>{
     classical.hidden=mode.value!=='classical';
     el('[data-eval-model]').hidden=!classical.hidden;
+    const comparison=['groups','stages','output'].includes(mode.value);
+    el('[data-eval-batch]').open=comparison;
+    el('[data-eval-batch]').hidden=readOnly||!comparison;
+    el('[data-batch-start]').hidden=!comparison;
+    el('[data-eval-run]').hidden=comparison||mode.value==='repeat';
+    el('[data-eval-repeat]').hidden=comparison||mode.value!=='repeat';
+    el('[data-output-label]').textContent=comparison?'加入对象时的输出策略':'模型输出';
   };
-  const batch=new Map();
+  mode.addEventListener('change',()=>{invalidatePreview();remember();});
+  const batch=new Map(Array.isArray(savedModels)?savedModels:[]);
+  const workflow=el('[data-eval-new]');
+  const loading=el('[data-eval-loading]');
+  for(const child of workflow.children) {
+    if(child!==loading&&child.tagName!=='SUMMARY')child.inert=true;
+  }
+  showStep(currentStep);
   let profileRows=[], currentProfile=savedScope.profile_id||'', profiles=[];
   const profilePicker=el('[data-profile-picker]');
   const plans=el('[data-plan-preview]');
@@ -196,12 +281,13 @@ export function evaluationPanel(container, entry, {
     }
     if(scope.metrics){
       form.querySelectorAll('[name="metric"]').forEach(input=>input.checked=scope.metrics.includes(input.value));
-      field('metric_preset').value='custom';
+      field('metric_preset').value=Object.entries(metricPresets).find(([,keys])=>
+        keys.length===scope.metrics.length&&keys.every(key=>scope.metrics.includes(key)))?.[0]||'custom';
     }
   }
   applyScope(savedScope);
   function remember() {
-    sessionStorage.setItem(stateKey,JSON.stringify({...formScope(),profile_id:currentProfile}));
+    sessionStorage.setItem(stateKey,JSON.stringify({...formScope(),profile_id:currentProfile,mode:mode.value,compact:compact.checked}));
   }
   async function refreshProfiles() {
     profileRows=await api('evaluation-profiles',{id:experiment});
@@ -209,7 +295,7 @@ export function evaluationPanel(container, entry, {
   }
   profilePicker.onchange=()=>{
     currentProfile=profilePicker.value;
-    plans.replaceChildren();
+    invalidatePreview();
     if(profileFor())applyScope(profileFor().scope);
     if(data)render();
     remember();
@@ -235,20 +321,44 @@ export function evaluationPanel(container, entry, {
       sha256:item.sha256,checkpoint:item.checkpoint,output_mode:mode,
       calibration_id:field('calibration_id').value||null};
   }
+  let previewGeneration=0;
+  function invalidatePreview() {
+    previewGeneration++;
+    if (!$("[data-task-cancel]",plans)) plans.replaceChildren();
+  }
+  for(const type of ['input','change'])container.addEventListener(type,event=>{
+    if(event.target.closest('[data-eval-new]')&&!event.target.closest('[data-plan-preview]'))invalidatePreview();
+  });
   async function showPreview(models,force=false) {
+    invalidatePreview();
+    const generation=previewGeneration;
     const request={id:experiment,models,...formScope(),profile_id:currentProfile||null,
       variables:['group','step','output',...[...container.querySelectorAll('[data-variable]:checked')].map(el=>el.dataset.variable)],force,include_scenes:true};
     const result=await post('evaluation-preview',request);
+    const needsExisting=mode.value==='supplement'&&result.items.some(item=>!['reuse','supplement'].includes(item.execution));
+    if(generation!==previewGeneration||!container.isConnected)return;
+    showStep(5);
     const actual=result.controls;
+    const collapsed=models.length-result.items.length;
     const stateLabels={reuse:'已有结果',supplement:'补算指标',derive:'复用原始预测并应用处理',inference:'需要推理',repeat:'显式重新评测'};
     plans.innerHTML=`<section class="panel"><h3>提交前核验</h3>
+      <p>${new Set(result.items.filter(item=>!item.error).map(item=>item.model.sha256)).size} 个权重 · ${result.items.filter(item=>!item.error).length} 个输出方案${collapsed?` · 已合并 ${collapsed} 个等价输出`:''}</p>
       <p>${actual.scene_ids?.length||0} 个场景 · ${esc(actual.scene_ids?.at(0)||'')}${actual.scene_ids?' 至 ':''}${esc(actual.scene_ids?.at(-1)||'')}</p>
-      <p>${esc(actual.dataset||'')} · ${esc(actual.split||'')} · ${actual.mic_count||''} MIC · ${esc((actual.channel_ids||[]).join(' / '))} · ${actual.sample_rate||''} Hz · ${esc(actual.reference||'')}</p>
-      <p>允许变化：实验组、训练阶段与输出。请求起点 ${request.start}，请求数量 ${request.limit}。</p>
-      <ul>${result.items.map(item=>`<li>${item.error?esc(item.error):`${esc(groupNames.get(item.model.group_id)||item.source)} · ${item.step} 步 · ${esc(outputModes.find(([k])=>k===item.output_mode)?.[1]||'')} · ${esc(stateLabels[item.execution])} · 原始缓存 ${item.raw_cached}`}</li>`).join('')}</ul>
+      <p>${esc(actual.dataset||'')} · ${esc(splitLabel(actual.split)||'')} · ${actual.mic_count||''} MIC · ${esc((actual.channel_ids||[]).join(' / '))} · ${actual.sample_rate||''} Hz · ${esc(actual.reference||'')}</p>
+      <p>控制变量 · 数据、实际场景、参考协议、采样率、对齐及评价口径</p>
+      <p>研究变量 · ${esc(request.variables.map(key=>({group:'实验组',step:'训练步数',output:'输出策略',architecture:'模型结构',mic_count:'MIC 与通道布局'})[key]).join('、'))}</p>
+      <p>评价指标 · SI-SDR、SI-SDRi、空区功率${request.metrics.length?'、'+esc(request.metrics.map(key=>optional.find(([id])=>id===key)?.[1]||key).join('、')):''}</p>
+      ${table(result.items.map(item=>({
+        model:item.model.display||groupNames.get(item.model.group_id)||'检查点',
+        step:item.step??'—', output:outputLabel(item.output_mode), l1:item.l1_weight??'—',
+        calibration:item.error?'—':item.training_calibration?'已启用':'未启用',
+        status:item.error||stateLabels[item.execution], cached:item.raw_cached??'—',
+      })),[['model','对象'],['step','实际步数'],['output','输出策略'],['l1','L1 权重'],
+        ['calibration','训练内校准'],['status','执行方式'],['cached','原始缓存']])}
       <details><summary>解析后的协议、数据摘要、完整场景与逐项比较</summary>
       <pre>${esc(JSON.stringify({protocol:actual,checks:result.checks,scenes:result.scenes},null,2))}</pre></details>
-      ${result.can_submit?'<button type="button" data-plan-submit>确认并提交</button>':'<p role="status">请先解决不可用项或未声明的条件差异。</p>'}</section>`;
+      ${needsExisting?'<p role="status">该范围与输出方式暂无评测记录，请选择已有记录或使用单模型评测。</p>'
+        : result.can_submit?'<button type="button" class="primary" data-plan-submit>确认并提交</button>':'<p role="status">请先解决不可用项或未声明的条件差异。</p>'}</section>`;
     const button=$('[data-plan-submit]',plans);
     if(button)button.onclick=async()=>{
       button.disabled=true;
@@ -291,11 +401,13 @@ export function evaluationPanel(container, entry, {
         if(request!==serial||!target.isConnected)return;
         const values=view.rows.map(row=>({...row,
           base:row.failure?'计算失败':row.si_sdr_db!=null?num(row.si_sdr_db,4):'不适用',
-          ...Object.fromEntries(optional.map(([key])=>[key,row[key]!=null?num(row[key],5):
+          ...Object.fromEntries(optional.map(([key])=>[key,row[key]!=null?displayMetric(key,row[key]):
             states[row[key+'_status']] || (row.failure?'计算失败':'未评测')]))}));
         target.innerHTML=`<p>第 ${page} 页 · ${view.total} 行 · ${esc(view.timing.device)} · ${esc(view.timing.processor)}
           · ${esc(view.timing.workers)} worker · ${esc(view.timing.run_id)}</p>`+
-          table(values,[['scene_id','场景'],['zone','区域'],['base','SI-SDR (dB)'],...optional,['failure','推理失败']]);
+          table(values,[['scene_id','场景'],['zone','区域'],['base','SI-SDR (dB)'],['rtf','完整算法 RTF',num],['inference_rtf','推理 RTF',num],
+            ['postprocess_rtf','后处理 RTF',value=>num(value,6)],['cache_seconds','缓存 I/O（秒）',num],
+            ['metric_seconds','指标计算（秒）',num],...optional,['failure','推理失败']]);
         prev.disabled=page<=1;
         next.disabled=page*30>=view.total;
       } catch(error) {if(target.isConnected)target.innerHTML=note(error.message,true);}
@@ -311,27 +423,42 @@ export function evaluationPanel(container, entry, {
       if(!groups.has(group))groups.set(group,[]);
       groups.get(group).push([id,name]);
     };
-    for(const row of data?.records||[]) {
-      if(stateOf(row)!==state.value)continue;
+    const records=(data?.records||[]).filter(row=>stateOf(row)===state.value);
+    const snapshots=new Map(records.map(row=>[row,describeSnapshot(row)]));
+    const filterOptions=(element,label,choices)=>{
+      element.innerHTML=options([['',label],...new Map(choices)],element.value);
+    };
+    filterOptions(groupFilter,'全部实验组',[...snapshots.values()].filter(row=>row?.group_id)
+      .map(row=>[row.group_id,groupNames.get(row.group_id)||row.group_name||'历史实验组']));
+    filterOptions(stepFilter,'全部步数',[...new Set([...snapshots.values()].map(row=>row?.step))]
+      .filter(step=>step!=null).sort((a,b)=>a-b).map(step=>[String(step),`${step.toLocaleString()} 步`]));
+    filterOptions(outputFilter,'全部输出',records.map(row=>[outputOf(row),outputLabel(outputOf(row))]));
+    const protocolOptions=new Map();
+    for(const row of records) {
       const identity=row.identity;
-      const step=data.snapshots.find(item=>item.stage===identity.stage&&item.sha256===identity.weight_sha256)?.step;
-      const snapshot=data.snapshots.find(item=>item.stage===identity.stage&&item.sha256===identity.weight_sha256);
-      const group=groupNames.get(snapshot?.group_id);
-      add(groupRange(row)+' · '+identity.dataset+' · '+identity.reference+' · '+identity.mic_count+' MIC · '+row.parts.identity.key.slice(0,8),row.evaluation_id,
-        `${group||nameOf(row)}${identity.postprocess||identity.output_processing?' · '+(identity.output_processing?.algorithm||'固定分区增益'):''} · ${step==null?'':step.toLocaleString()+' 步 · '}${row.evaluation_id.slice(5,13)}${row.invalidation?' · 已失效':''}`);
+      const snapshot=snapshots.get(row);
+      const group=groupNames.get(snapshot?.group_id)||snapshot?.group_name;
+      const protocol=`${groupRange(row)} · ${identity.dataset} · ${identity.reference} · ${identity.mic_count} MIC`;
+      protocolOptions.set(protocol,protocol);
+      if(groupFilter.value&&snapshot?.group_id!==groupFilter.value)continue;
+      if(stepFilter.value&&String(snapshot?.step)!==stepFilter.value)continue;
+      if(outputFilter.value&&outputOf(row)!==outputFilter.value)continue;
+      add(protocol,row.evaluation_id,[row.display?.name||group||'检查点评测',
+        snapshot?.step==null?'':`${snapshot.step.toLocaleString()} 步`,outputLabel(outputOf(row)),
+        row.invalidation?'已失效':''].filter(Boolean).join(' · '));
     }
     for(const run of runs) {
       if(stateOf(run)!==state.value)continue;
-      const meta=run.metadata, stats=run['statistics.json']||{};
-      const training=meta.evaluation_protocol==='neural-training-validation-v1';
-      const group=training?groupNames.get(stats.group_id)||stats.group_name||'训练阶段':'独立评测与诊断';
-      const name=run.display?.name||(training?`${stats.start_step??0}–${stats.end_step??meta.training_steps} 步`
-        :`${meta.dataset_version} · ${meta.evaluation_protocol} · ${meta.mic_counts.join('/')} MIC`);
-      add(group,meta.run_id,`${name} · ${meta.date} · ${meta.run_id.slice(-8)}${run.invalidation?' · 已失效':''}`);
+      const meta=run.metadata;
+      if(meta.evaluation_protocol==='neural-training-validation-v1')continue;
+      const protocol=`${meta.dataset_version} · ${meta.evaluation_protocol} · ${meta.mic_counts.join('/')} MIC`;
+      protocolOptions.set(protocol,protocol);
+      if(groupFilter.value||stepFilter.value||outputFilter.value)continue;
+      add(protocol,meta.run_id,`${run.display?.name||'独立评测与诊断'} · ${meta.date}${run.invalidation?' · 已失效':''}`);
     }
     const prior=protocolFilter.value;
     const selectedGroup=[...groups].find(([,rows])=>rows.some(([id])=>id===preferred))?.[0];
-    protocolFilter.innerHTML=options([['','全部评测协议'],...[...groups.keys()].map(group=>[group,group])],prior||'');
+    protocolFilter.innerHTML=options([['','全部评测协议'],...protocolOptions],prior||'');
     if(prior&&selectedGroup&&selectedGroup!==prior)protocolFilter.value=selectedGroup;
     const shown=protocolFilter.value?new Map([...groups].filter(([key])=>key===protocolFilter.value)):groups;
     const wanted=[...shown.values()].some(rows=>rows.some(([id])=>id===preferred))?preferred:undefined;
@@ -345,7 +472,6 @@ export function evaluationPanel(container, entry, {
     const running=current&&data.tasks.some(task=>task.status==='running'&&task.source_run===current.stage&&
       task.weight_sha256===current.sha256);
     form.hidden=!data.snapshots.length;
-    el('[data-eval-batch]').hidden=readOnly;
     const isRegistered=['fixed','frozen'].includes(field('output_mode').value);
     field('calibration_id').closest('label').hidden=!isRegistered;
     if(!isRegistered)field('calibration_id').value='';
@@ -378,18 +504,20 @@ export function evaluationPanel(container, entry, {
       row.parts.identity.key===record.parts.identity.key&&row.identity.neural_version===identity.neural_version&&
       row.identity.model.name===identity.model.name&&
       data.snapshots.some(a=>a.stage===identity.stage&&data.snapshots.some(b=>b.stage===row.identity.stage&&b.series_id===a.series_id))&&
+      outputOf(row)===outputOf(record)&&
       row.identity.postprocess?.algorithm===identity.postprocess?.algorithm&&
-      row.identity.output_processing?.algorithm===identity.output_processing?.algorithm).flatMap(row=>{
+      row.identity.output_processing?.algorithm===identity.output_processing?.algorithm&&
+      row.identity.output_processing?.profile===identity.output_processing?.profile).flatMap(row=>{
         const step=data.snapshots.find(item=>item.sha256===row.identity.weight_sha256&&item.stage===row.identity.stage)?.step;
         const source=runs.find(run=>run.metadata.run_id===row.identity.stage)?.['statistics.json'];
-        const group=groupNames.get(source?.group_id)||source?.group_name||row.identity.weight_sha256.slice(0,12);
+        const group=groupNames.get(source?.group_id)||source?.group_name||'训练系列';
         return row.summary.filter(value=>value.algorithm===model).map(value=>({...value,step,group}));
       }):[];
     const plottedMetrics=[...columns,...optional.filter(([key])=>record.metrics.includes(key))];
     if(!plottedMetrics.some(([key])=>key===historyMetric))historyMetric='si_sdri_db';
     const summaries=record.summary.map(row=>({...row,...Object.fromEntries(
       optional.map(([key])=>[key,summaryValue(row,key)]))}));
-    content.innerHTML=`<p><strong>${esc(record.display?.name||'检查点评测')}</strong>${identity.postprocess||identity.output_processing?' · '+(identity.output_processing?.algorithm||'固定分区增益'):''} · ${esc(groupRange(record))} · ${esc(identity.dataset)} · ${identity.mic_count} MIC · 修订 ${record.revision}</p>
+    content.innerHTML=`<p><strong>${esc(record.display?.name||'检查点评测')}</strong> · ${esc(outputLabel(outputOf(record)))} · ${esc(groupRange(record))} · ${esc(identity.dataset)} · ${identity.mic_count} MIC · 修订 ${record.revision}</p>
       ${record.invalidation?note('来源训练已失效 · '+record.invalidation.reason):''}
       <details><summary>评测口径与检查点</summary><p>${esc(identity.reference)} · ${esc(record.checkpoint_id)} · SHA-256 <small>${esc(identity.weight_sha256)}</small></p>
       <p>缺失指标 ${esc([...record.missing,...(record.missing_amplitude||[])].map(key=>optional.find(item=>item[0]===key)?.[1]||key).join('、')||'无')}</p></details>
@@ -400,6 +528,7 @@ export function evaluationPanel(container, entry, {
       <div class="grid two" data-history-plots></div>
       <details><summary>算法指标明细</summary>
       ${table(summaries,[['algorithm','算法'],...plottedMetrics])}</details>
+      ${Object.values(record.timing_status||{}).includes('legacy_unverified')?note('历史校准结果的完整算法 RTF 来源无法核实，原始计时保留在归档。'):''}
       <details><summary>逐场景指标、修订与计时</summary>
       <div class="toolbar"><label>修订 <select data-eval-revision>${options(record.revisions.map(item=>[item.revision,`${item.revision} · ${reasons[item.note]||item.note}`]),record.revision)}</select></label>
       <label>算法 <select data-eval-algorithm>${options(Object.keys(record.parts),model)}</select></label>
@@ -409,9 +538,10 @@ export function evaluationPanel(container, entry, {
     const plot=()=>{
       historyMetric=metric.value;
       const unit=metric.selectedOptions[0].text;
-      const trend=comparison.filter(row=>row.step!=null&&num(row[historyMetric])!=='—');
+      const trend=historyMetric==='rtf'?[]:comparison.filter(row=>row.step!=null&&num(row[historyMetric])!=='—');
       el('[data-history-plots]').innerHTML=panel('chart','算法对比','',metricBars(record.summary,historyMetric,row=>labels[row.algorithm]||row.algorithm,unit))
-        +panel('chart','四区表现','',metricBars((record.zones||[]).filter(row=>row.algorithm===algorithm.value),historyMetric,row=>row.zone,unit))
+        +panel('chart','四区表现','',zoneOverview((record.zones||[]).filter(row=>row.algorithm===algorithm.value),historyMetric)
+          +metricBars((record.zones||[]).filter(row=>row.algorithm===algorithm.value),historyMetric,row=>row.zone,unit))
         +(trend.length>1?`<div class="evaluation-trend">${panel('chart','同条件检查点对比','',
           chart(trend,{x:'step',y:historyMetric,group:'group',label:'累计步',unit}))}</div>`:'');
     };
@@ -427,12 +557,13 @@ export function evaluationPanel(container, entry, {
       pick(record);
       field('output_mode').value=identity.postprocess?'fixed':'deployment';
       render();
-      chooser.focus();
+      showStep(2);
+      field('start').focus();
     };
     detailRows(record);
   }
   history.onchange=renderResult;
-  protocolFilter.onchange=()=>renderHistory('');
+  protocolFilter.onchange=groupFilter.onchange=stepFilter.onchange=outputFilter.onchange=()=>renderHistory('');
   state.onchange=()=>renderHistory();
   let updateChooser;
   function renderProgress() {
@@ -446,7 +577,8 @@ export function evaluationPanel(container, entry, {
     const visible=recent && !active.includes(recent) ? [...active,recent] : active;
     const classicalProgress=classicalTask&&(classicalTask.status==='running'||classicalTask.failure||classicalTask.status.endsWith('failed')||mode.value==='classical')
       ?note(`传统算法 · ${classicalTask.dataset} · ${({running:'正在评测',pending:'正在归档',archived:'已完成',failed:'失败',archive_failed:'归档失败'})[classicalTask.status]||classicalTask.status}${classicalTask.failure?' · '+classicalTask.failure:''}`,Boolean(classicalTask.failure)):'';
-    target.innerHTML=classicalProgress+visible.map(task=>taskProgress(task,data.snapshots,open.has(task.run_id))).join('');
+    target.innerHTML=classicalProgress+visible.map(task=>taskProgress(task,data.snapshots,open.has(task.run_id))).join('')||note('当前没有评测任务。');
+    if(active.length || classicalTask?.status==='running') el('[data-eval-current]').open=true;
     classical.querySelector('button').disabled=requesting||data.tasks.some(task=>task.classical&&!task.failure&&['running','pending'].includes(task.status));
   }
   el('[data-eval-new]').ontoggle=()=>{if(data)renderProgress();};
@@ -498,6 +630,10 @@ export function evaluationPanel(container, entry, {
     else renderHistory(finished?.classical?finished.run_id:history.value||preferredRun||data.records.find(row=>stateOf(row)==='active')?.evaluation_id);
     if(!initialized&&!data.snapshots.length&&entry.number&&!novelty)mode.value='classical';
     mode.onchange();
+    if(!initialized) {
+      loading.hidden=true;
+      for(const child of workflow.children)child.inert=false;
+    }
     initialized=true;
     render();
     renderProgress();
@@ -530,25 +666,31 @@ export function evaluationPanel(container, entry, {
         if(message.textContent==='暂时无法读取进度，正在重连。')message.textContent='';
       }
     } catch(error) {
-      if(!data){message.textContent=error.message;return;}
+      if(!initialized){loading.textContent='无法读取评测工作台 · '+error.message;return;}
       message.dataset.disconnected='true';
       message.textContent='暂时无法读取进度，正在重连。';
     } finally {schedule();}
   }
   function renderBatch() {
+    sessionStorage.setItem(draftKey,JSON.stringify([...batch]));
     const list=el('[data-batch-models]');
+    el('[data-batch-count]').textContent=batch.size?`${batch.size} 个候选 · 校验时合并等价输出`:'尚未加入对照对象。';
     list.innerHTML=[...batch].map(([key,item])=>
-      `<li>${esc(groupNames.get(item.group_id)||item.experiment)} · ${item.step} 步 · ${esc(item.role)} ·
+      `<li>${esc(item.display||groupNames.get(item.group_id)||'检查点')} · ${item.step} 步 · ${esc(checkpointRole(item.role))} ·
       ${esc(outputModes.find(([mode])=>mode===item.output_mode)?.[1]||'')}
       <details><summary>检查点详情</summary>${esc(item.checkpoint)} · ${esc(item.sha256)}</details>
       <button type="button" data-remove-model="${esc(key)}">移除</button></li>`).join('');
-    list.onclick=event=>{if(batch.delete(event.target.dataset.removeModel))renderBatch();};
-    el('[data-group-picks]').innerHTML=[...groupNames].map(([id,label])=>
-      `<label><input type="checkbox" value="${esc(id)}"> ${esc(label)}</label>`).join('');
+    list.onclick=event=>{if(batch.delete(event.target.dataset.removeModel)){invalidatePreview();renderBatch();}};
+    const picks=el('[data-group-picks]');
+    const checked=new Set([...picks.querySelectorAll(':checked')].map(input=>input.value));
+    picks.innerHTML=[...groupNames].map(([id,label])=>
+      `<label><input type="checkbox" value="${esc(id)}" ${checked.has(id)?'checked':''}> ${esc(label)}</label>`).join('');
   }
+  el('[data-clear-batch]').onclick=()=>{batch.clear();invalidatePreview();renderBatch();};
   const append=(item,mode,profile)=>{
-    const request={...modelRequest(item,mode),group_id:item.group_id,step:item.step,
-      ...(profile?{calibration_id:profile}:{})};
+    invalidatePreview();
+    const request={...modelRequest(item,mode),group_id:item.group_id,series_id:item.series_id,step:item.step,display:item.display,
+      calibration_id:['fixed','frozen'].includes(mode)?profile||field('calibration_id').value||null:null};
     batch.set(JSON.stringify([request.sha256,mode,request.calibration_id]),request);
   };
   el('[data-batch-add]').onclick=()=>{
@@ -557,15 +699,20 @@ export function evaluationPanel(container, entry, {
   };
   function selectedGroups() {
     const picked=[...el('[data-group-picks]').querySelectorAll(':checked')].map(row=>row.value);
+    if(!picked.length)throw Error('请先选择实验组。');
     const step=Number(el('[data-group-budget]').value);
     const best=el('[data-group-rule]').value==='best';
     return picked.map(groupId=>{
       const group=data.snapshots.filter(row=>row.group_id===groupId&&row.exists);
-      const available=group.filter(row=>row.step===step&&(best?row.role==='best':row.role!=='best'));
+      const available=group.filter(row=>best?row.role==='best':row.step===step&&row.role!=='best');
       if(new Set(available.map(row=>row.series_id)).size!==1){
         throw Error(`${groupNames.get(groupId)} 缺少指定步数的唯一训练系列，请手动明确选择检查点。`);
       }
-      return available.find(row=>row.role==='latest')||available[0];
+      if(best&&available.length!==1)throw Error(`${groupNames.get(groupId)} 有多个验证最优候选，请指定训练阶段的检查点。`);
+      const latest=available.filter(row=>row.role==='latest');
+      const chosen=latest.length?latest:available;
+      if(new Set(chosen.map(row=>row.sha256)).size!==1)throw Error(`${groupNames.get(groupId)} 有多个该步权重，请明确选择。`);
+      return chosen[0];
     });
   }
   el('[data-batch-groups]').onclick=()=>{
@@ -576,7 +723,7 @@ export function evaluationPanel(container, entry, {
     const baseline=await api('experiment-evaluations',{id:baselineOwner});
     const picked=baseline.snapshots.find(row=>row.sha256===baselineSha&&row.role==='best'&&row.exists);
     if(!picked)throw Error('本机缺少已核对的 A12000 best。');
-    return {...picked,experiment:baselineOwner};
+    return {...picked,experiment:baselineOwner,display:'EXP-0010 · A组 · 公共预训练基线'};
   }
   el('[data-baseline-add]').onclick=async()=>{
     try{append(await publicBaseline(),field('output_mode').value);renderBatch();}
@@ -587,7 +734,11 @@ export function evaluationPanel(container, entry, {
       const baseline=await publicBaseline();
       const profile=profiles.find(row=>row.profile.binding.weight_sha256===baselineSha);
       if(!profile)throw Error('缺少公共 A12000 的冻结增益配置。');
-      for(const item of selectedGroups()){
+      if(el('[data-group-rule]').value!=='final')throw Error('完整机制对照需要统一训练预算，请选择该步最终状态。');
+      const groups=selectedGroups();
+      batch.clear();
+      plans.replaceChildren();
+      for(const item of groups){
         append(item,'raw');append(item,'frozen',profile.id);append(item,'deployment');
       }
       append(baseline,'raw');append(baseline,'fixed',profile.id);
@@ -595,7 +746,14 @@ export function evaluationPanel(container, entry, {
     }catch(error){message.textContent=error.message;}
   };
   el('[data-batch-start]').onclick=async()=>{
-    if(!batch.size){message.textContent='请先加入检查点或公共基线。';return;}
+    if(!batch.size){message.textContent='请先加入检查点或公共基线。';showStep(3);return;}
+    const items=[...batch.values()];
+    if(mode.value==='output'&&new Set(items.map(item=>item.sha256)).size!==1){
+      message.textContent='输出方式对照要求所有方案使用同一权重。';showStep(3);return;
+    }
+    if(mode.value==='stages'&&new Set(items.map(item=>item.series_id)).size!==1){
+      message.textContent='阶段对照要求所有检查点来自同一训练系列。';showStep(3);return;
+    }
     if(!form.reportValidity())return;
     try{await showPreview([...batch.values()]);}catch(error){message.textContent=error.message;}
   };
@@ -608,8 +766,7 @@ export function evaluationPanel(container, entry, {
     if(name==='metric_preset'&&field('metric_preset').value!=='custom'){
       const preset=field('metric_preset').value;
       form.querySelectorAll('[name="metric"]').forEach(input=>{
-        input.checked=preset==='all'||(preset==='quality'&&['stoi','pesq_wb'].includes(input.value))
-          ||(preset==='amplitude'&&!['stoi','pesq_wb'].includes(input.value));
+        input.checked=metricPresets[preset].includes(input.value);
       });
     }
     if(name==='metric')field('metric_preset').value='custom';
@@ -630,26 +787,43 @@ export function evaluationPanel(container, entry, {
     if(!target)return;
     const records=await api('evaluation-collections',{id:experiment});
     target.innerHTML=records.map(row=>`<details><summary>${esc(row.name)}${row.archived?' · 已归档':''}</summary>
-      <ul>${row.results.map(result=>`<li>${esc(result.source)} · ${esc(result.output_mode)} · ${esc(result.status)} · ${esc(result.evaluation_id||'')} · 修订 ${result.revision??'未记录'}</li>`).join('')}</ul>
+      <p>${row.results.length} 个输出方案 · ${row.results.filter(result=>['archived','reused'].includes(result.status)).length} 项可查阅</p>
+      <details><summary>方案与修订</summary><ul>${row.results.map((result,index)=>{
+        const item=row.models[index];
+        return `<li>${esc(item?.model?.display||groupNames.get(item?.model?.group_id)||item?.group_name||(result.source===baselineOwner?'EXP-0010 · A组 · 公共预训练基线':'检查点'))}
+          · ${item?.step??'—'} 步 · ${esc(outputLabel(result.output_mode))} · 修订 ${result.revision??'未记录'}</li>`;
+      }).join('')}</ul></details>
       <button data-collection="${esc(row.id)}" data-action="rename">改名</button>
       <button data-collection="${esc(row.id)}" data-action="${row.archived?'restore':'archive'}">${row.archived?'恢复':'归档'}</button>
       <button data-collection="${esc(row.id)}" data-action="scope">仅复用范围</button>
+      ${readOnly?'':`<button data-collection="${esc(row.id)}" data-action="copy">复制完整方案</button>`}
       <button data-collection="${esc(row.id)}" data-action="compare">对照指标</button><div data-collection-content></div></details>`).join('')||'<p>暂无对照集合。</p>';
     target.onclick=async event=>{
       const {collection,action}=event.target.dataset;
       if(!collection)return;
       const row=records.find(item=>item.id===collection);
-      if(action==='scope'){currentProfile='';profilePicker.value='';applyScope(row.scope);remember();return;}
+      if(action==='scope'||action==='copy'){
+        invalidatePreview();currentProfile='';profilePicker.value='';applyScope(row.scope);
+        if(action==='copy'){
+          batch.clear();
+          for(const item of row.models)if(!item.error)batch.set(item.evaluation_id,{
+            ...item.model, step:item.step, series_id:item.series_id, output_mode:item.output_mode,
+            display:item.group_name||item.model.display,
+          });
+          mode.value='groups';mode.onchange();renderBatch();
+        }
+        remember();render();el('[data-eval-new]').open=true;showStep(action==='copy'?3:2);return;
+      }
       if(action==='compare'){
         const section=event.target.parentElement.querySelector('[data-collection-content]');
         try{
           const detail=await api('evaluation-collections',{id:experiment,collection});
           const headers=detail.results.map(({model,result},index)=>[`v${index}`,
-            `${groupNames.get(model.model.group_id)||result.source} · ${model.step} 步 · ${outputModes.find(([k])=>k===result.output_mode)?.[1]||''}`]);
+            `${model.model.display||groupNames.get(model.model.group_id)||model.group_name||(result.source===baselineOwner?'EXP-0010 · A组 · 公共预训练基线':'检查点')} · ${model.step} 步 · ${outputModes.find(([k])=>k===result.output_mode)?.[1]||''}`]);
           const fields=[...columns,...optional].slice(0,13);
           const compare=detail.results.length?table(fields.map(([metric,label])=>({metric:label,
             ...Object.fromEntries(detail.results.map(({summary},i)=>[`v${i}`,
-              summary[metric]??summaryValue(summary,metric)]))})),[['metric','指标'],...headers]):note('尚无已归档的可用评测。');
+              summary[metric]==null?summaryValue(summary,metric):displayMetric(metric,summary[metric])]))})),[['metric','指标'],...headers]):note('尚无已归档的可用评测。');
           const comparisons=Object.entries(detail.comparisons||{}).map(([metric,rows])=>
             `<details><summary>${esc(metric)} · 相对第一个方案的配对差值</summary>${table(Object.entries(rows).map(([effect,value])=>({effect,...value})),
               [['effect','方案差'],['scenes','场景数'],['rows','共同有效区'],['median','差值中位数']])}</details>`).join('');
@@ -658,12 +832,12 @@ export function evaluationPanel(container, entry, {
               [['effect','配对效应'],['scenes','场景数'],['rows','共同有效区'],['median','差值中位数']])}</details>`).join('');
           section.innerHTML=`<label>对照视图 <select data-collection-view>
             <option value="comparison">指标为行</option><option value="transpose">方案为行</option>
-            <option value="zones">按区域查看</option></select></label><div data-collection-table>${compare}</div>${comparisons}${contrasts}`;
+            <option value="zones">按区域查看</option></select></label><div class="comparison-table" data-collection-table>${compare}</div>${comparisons}${contrasts}`;
           $('[data-collection-view]',section).onchange=event=>{
             const format=event.target.value;
             const body=$('[data-collection-table]',section);
             if(format==='comparison'){body.innerHTML=compare;return;}
-            const fieldsToShow=fields.slice(0,9);
+            const fieldsToShow=fields.slice(0,9).map(([key,label])=>[key,label,value=>displayMetric(key,value)]);
             const rows=detail.results.flatMap(({summary,zones},index)=>(
               format==='zones'?zones:[summary]).map(values=>({label:headers[index][1],...values})));
             body.innerHTML=table(rows,[['label','方案'],...(format==='zones'?[['zone','区域']]:[]),...fieldsToShow]);

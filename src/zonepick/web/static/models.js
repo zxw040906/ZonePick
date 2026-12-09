@@ -1,4 +1,4 @@
-import { calibrationPanel } from './calibration.js';
+import { calibrationPanel, outputLabel } from './calibration.js';
 import { $, api, chart, esc, hero, note, options, post, table, uri } from './ui.js';
 import { envelope } from './time-series.js';
 
@@ -9,7 +9,7 @@ const metricLabels = {
 };
 const validationMetrics = {loss:'验证 Loss',si_sdr_db:'验证 SI-SDR (dB)',si_sdri_db:'验证 SI-SDRi (dB)',empty_power:'验证空区功率'};
 const lowerIsBetter=new Set(['rms_error','polarity_reversed','empty_power','rtf']);
-const checkpointRole = role => ({best:'训练验证最佳 (best)',latest:'最新检查点 (latest)',keep:'保留检查点',snapshot:'固定快照'})[role.split(':')[0]] || role;
+export const checkpointRole = role => ({best:'训练内验证最优',latest:'最新训练状态',keep:'历史保留节点',snapshot:'固定科研快照'})[role?.split(':')[0]] || role;
 const family = row => ({spatialnet_small:'SpatialNet-small', neural_baseline_v0:'CNN'})[row.model] || row.model;
 const loss = row => Array.isArray(row.configuration?.loss)
   ? row.configuration.loss.filter(item=>item.weight>0).map(item=>`${item.weight} × ${item.id} [${item.region}]`).join(' + ')
@@ -19,7 +19,8 @@ const structure = row => {
   return row.model==='spatialnet_small' ? `${spec.num_layers??8} 层 / 隐藏维度 ${spec.dim_hidden??96}`
     : spec.width ? `宽度 ${spec.width}` : '';
 };
-const owner = row => [row.experiment_number || row.experiment_id, row.group_name || row.group_id].filter(Boolean).join(' / ');
+const owner = row => [row.experiment_number || row.experiment_name || '未归属实验', row.group_name].filter(Boolean).join(' · ');
+const seriesName = number => number==null?'':`S${String(number).padStart(2,'0')}`;
 const seriesKey = row => JSON.stringify([row.experiment_id, row.group_id, row.series_id || row.run_id || row.stage]);
 const usable = row => row.exists && !row.integrity_error;
 const stepLabel = row => row.step == null ? '步数未记录' : `${row.step.toLocaleString()} 步`;
@@ -27,7 +28,7 @@ const valueLabel = value => value.toLocaleString(undefined,{maximumSignificantDi
 const status = row => row.integrity_error ? '摘要异常' : row.exists ? '本地可用' : '文件缺失';
 
 export function modelLabel(row) {
-  return [owner(row),family(row),stepLabel(row),checkpointRole(row.role),loss(row),row.training_calibration?'训练内固定增益':''].filter(Boolean).join(' · ');
+  return [owner(row),seriesName(row.series_number),family(row),stepLabel(row),checkpointRole(row.role),loss(row),row.training_calibration?'训练内固定增益':''].filter(Boolean).join(' · ');
 }
 
 export function groupModels(rows) {
@@ -55,7 +56,7 @@ export function mountModelPicker(select, rows, {empty='选择检查点', value=s
   series.className='series-picker';
   series.setAttribute('aria-label','训练系列');
   series.innerHTML=options([['','选择训练系列'],...bySeries.map(item=>[item.key,
-    [owner(item.row),family(item.row),loss(item.row),item.row.series_id || item.row.run_id].filter(Boolean).join(' · ')])]);
+    [owner(item.row),seriesName(item.row.series_number),family(item.row),loss(item.row),item.row.series_date||item.row.date].filter(Boolean).join(' · ')])]);
   if(bySeries.some(item=>item.key===priorSeries))series.value=priorSeries;
   select.before(series);
   const summary = document.createElement('small');
@@ -131,6 +132,14 @@ export async function models(view, query = new URLSearchParams()) {
       run?row.run_id===run:row.group_id===group)));
     checkpoint=run?active?.weights.flatMap(weight=>weight.aliases).find(row=>row.run_id===run)?.id:'';
   }
+  const filters=[
+    ['experiment','实验',row=>row.experiment_number],['group','实验组',row=>row.group_name],
+    ['model','模型结构',row=>family(row)],['dataset','数据版本',row=>row.dataset],
+    ['mic','MIC',row=>String(row.mic_count)],['status','检查点状态',status],
+    ['protocol','评测协议',null],['output','输出策略',null],
+  ];
+  const choices=(key,get)=>[...new Set(rows.flatMap(row=>get?[get(row)]:row.evaluations.map(
+    ev=>key==='protocol'?ev.protocol:ev.output_mode)))].filter(Boolean).sort();
   view.innerHTML=hero(trash?'运行回收站':'模型库','',trash?'已失效的训练运行，可查看原因并恢复。':'')+`<div class="panel toolbar">
     <a data-nav href="${esc(uri('/models',{...(group?{group}:{}),...(trash?{}:{trash:1})}))}">${trash?'返回模型库':'运行回收站'}</a>
     <label>搜索系列 <input type="search" id="model-search" value="${esc(group||run||trash?'':saved.search||'')}"></label>
@@ -138,29 +147,37 @@ export async function models(view, query = new URLSearchParams()) {
     <label>评价指标 <select id="model-metric">${options(Object.entries(metricLabels),saved.metric||'si_sdri_db')}</select></label>
     ${group?'<a data-nav href="/models">查看全部训练系列</a>':''}
     <label>排序 <select id="model-order">${options([['desc','指标降序'],['asc','指标升序'],['step','训练步数']],saved.order)}</select></label>
-    </div>${trash?'':`<details class="panel" data-calibration-panel><summary>尺度恢复配置</summary>
+    <details class="model-filters"><summary>更多筛选</summary><div class="toolbar">
+      ${filters.map(([key,label,get])=>`<label>${label}<select data-model-filter="${key}">${options([['','全部'],
+        ...choices(key,get).map(value=>[value,key==='output'?outputLabel(value):value])],saved.filters?.[key]||'')}</select></label>`).join('')}
+    </div></details></div>${trash?'':`<details class="panel" data-calibration-panel><summary>尺度恢复配置</summary>
       <div data-calibration-list class="stack"></div>
       <form class="toolbar"><label>校准来源 <select name="checkpoint" required></select></label>
       <label>训练起始序号 <input name="start" type="number" min="0" value="0" required></label>
       <label>训练场景数量 <input name="count" type="number" min="1" max="128" value="16" required></label>
-      <button>拟合固定分区增益（CPU）</button></form><p role="status"></p></details>`}
+      <button>预览训练校准范围</button></form><div data-calibration-preview></div><p role="status"></p></details>`}
     <div id="model-list" class="stack"></div><div id="model-series-nav" class="row"></div>
     <section id="model-series-detail" class="panel" hidden></section>
     <section id="model-comparison" class="panel" hidden></section>`;
   const el = selector=>$(selector,view);
   const metric=()=>el('#model-metric').value;
+  const selectedFilters=()=>Object.fromEntries([...view.querySelectorAll('[data-model-filter]')].map(input=>[input.dataset.modelFilter,input.value]));
+  const profiles=trash?[]:await api('calibrations').catch(()=>[]);
   const detail=el('#model-series-detail');
   const calibration=view.querySelector('[data-calibration-panel]');
-  if(calibration)await calibrationPanel(calibration,rows);
+  if(calibration)await calibrationPanel(calibration,rows,modelLabel,row=>[owner(row),stepLabel(row)].join(' · '));
   function store() {
     sessionStorage.setItem('zonepick.models',JSON.stringify({series:active?.key,checkpoint,comparison:[...comparison],
-      search:group||run||trash?saved.search:el('#model-search').value,layout:el('#model-layout').value,metric:metric(),order:el('#model-order').value}));
+      search:group||run||trash?saved.search:el('#model-search').value,filters:selectedFilters(),layout:el('#model-layout').value,metric:metric(),order:el('#model-order').value}));
   }
   function comparisons(item) {
     const cohorts=new Map();
+    const selection=selectedFilters();
     for(const weight of item.weights) {
       const row=weight.aliases[0];
       for(const evaluation of row.evaluations || []) {
+        if(selection.protocol&&evaluation.protocol!==selection.protocol)continue;
+        if(selection.output&&evaluation.output_mode!==selection.output)continue;
         const score=evaluation.metrics[metric()];
         if(!score)continue;
         if(!cohorts.has(score.condition))cohorts.set(score.condition,{evaluation,points:[]});
@@ -171,7 +188,13 @@ export async function models(view, query = new URLSearchParams()) {
   }
   function renderList() {
     const list=el('#model-list'), search=el('#model-search').value.trim().toLowerCase();
-    const matches=series.filter(({row})=>(!group||row.group_id===group)&&[owner(row),family(row),row.dataset,loss(row),row.series_id].join(' ').toLowerCase().includes(search));
+    const selection=selectedFilters();
+    const matches=series.filter(({row,weights})=>(!group||row.group_id===group)
+      && [owner(row),seriesName(row.series_number),family(row),row.dataset,loss(row)].join(' ').toLowerCase().includes(search)
+      && weights.some(weight=>weight.aliases.some(checkpoint=>
+        filters.every(([key,,get])=>!get||!selection[key]||get(checkpoint)===selection[key])
+        && ((!selection.protocol&&!selection.output)||checkpoint.evaluations.some(ev=>
+          (!selection.protocol||ev.protocol===selection.protocol)&&(!selection.output||ev.output_mode===selection.output))))));
     if(list.contains(detail))list.after(detail);
     list.classList.toggle('model-cards',el('#model-layout').value==='cards');
     list.innerHTML=matches.slice(seriesPage*20,seriesPage*20+20).map((item,index)=>{
@@ -180,16 +203,19 @@ export async function models(view, query = new URLSearchParams()) {
       const cohort=comparisons(item)[0];
       const scores=cohort?.points.map(point=>point.value) || [];
       const best=scores.length?(lowerIsBetter.has(metric())?Math.min(...scores):Math.max(...scores)):null;
-      return `<section class="panel model-row"><div class="row between"><h2>${esc(owner(row)||'待归档')} · ${esc(family(row))}${row.invalidation?' · 已失效':''}</h2>
+      return `<section class="panel model-row"><div class="row between"><h2>${esc([owner(row),seriesName(row.series_number),family(row)].filter(Boolean).join(' · '))}${row.invalidation?' · 已失效':''}</h2>
         <button data-series="${seriesPage*20+index}" aria-expanded="${active===item}" aria-controls="model-series-detail">${active===item?'收起检查点':'展开检查点与图表'}</button></div>
-        <small>${esc(row.dataset)} · ${row.mic_count} MIC · ${esc(structure(row))} · ${esc(loss(row))} · ${esc(row.series_status||'已归档')} ·
-        ${stepLabel({step:row.series_step ?? weights.reduce((maximum,weight)=>Math.max(maximum,weight.aliases[0].step||0),0)})}
-        ${row.configuration?.seed==null?'':` · Seed ${row.configuration.seed}`}
-        ${row.pretrained_source?.sha256?` · 预训练 ${esc(row.pretrained_source.sha256.slice(0,8))}`:''}
-        ${row.parameters==null?'':` · ${row.parameters.toLocaleString()} 参数`}
-        ${row.series_epoch==null?'':` · Epoch ${row.series_epoch}`} · 检查点 ${weights.length} · 已评测 ${weights.filter(w=>w.aliases.some(r=>r.evaluations?.length)).length}
-        · 最近训练 ${esc(row.series_date||row.date)}${row.invalidation?' · 移入 '+esc(new Date(row.invalidation.at).toLocaleString()):''}${lastEvaluation?` · 最近正式评测 ${esc(lastEvaluation)}`:''}
-        ${best==null?'':` · ${esc(metricLabels[metric()])} ${valueLabel(best)}（${cohort.evaluation.scenes} 场景）`}</small></section>`;
+        <div class="model-row-summary">
+          <span>${esc(row.dataset)} · ${row.mic_count} MIC</span>
+          <span>训练 ${stepLabel({step:row.series_step ?? weights.reduce((maximum,weight)=>Math.max(maximum,weight.aliases[0].step||0),0)})}</span>
+          <span>检查点 ${weights.length} · 已评测 ${weights.filter(w=>w.aliases.some(r=>r.evaluations?.length)).length}</span>
+          ${best==null?'':`<strong>${esc(metricLabels[metric()])} ${valueLabel(best)} · ${cohort.evaluation.scenes} 场景</strong>`}
+        </div>
+        ${row.training_calibration?'<small>训练内固定增益</small>':''}
+        <details><summary>训练条件</summary><small>${esc(structure(row))} · ${esc(loss(row)||'训练损失未记录')}
+          ${row.configuration?.seed==null?'':` · 随机种子 ${row.configuration.seed}`}
+          · 最近训练 ${esc(row.series_date||row.date)}${lastEvaluation?` · 最近正式评测 ${esc(lastEvaluation)}`:''}</small></details>
+      </section>`;
     }).join('')||note('没有符合搜索条件的训练系列');
     list.onclick=event=>{
       const button=event.target.closest('[data-series]');
@@ -368,9 +394,15 @@ export async function models(view, query = new URLSearchParams()) {
     const train=uri('/training',{pretrained:row.id});
     const resume=uri('/training',{resume:row.id,experiment:row.experiment_id||'',group:row.group_id||''});
     const comparisonKey=JSON.stringify([active.key,row.id,row.sha256]);
+    const keyMetrics=['si_sdr_db','si_sdri_db','output_snr_db','rms_error','polarity_reversed','stoi'];
+    const format=(key,val)=>key==='polarity_reversed'?new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:2}).format(val):valueLabel(val);
+    const evaluationRows=row.evaluations.map(ev=>({
+      label:outputLabel(ev.output_mode), scope:`${ev.split} · ${ev.scenes} 场景 · 修订 ${ev.revision}`,
+      ...Object.fromEntries(keyMetrics.map(key=>[key,ev.metrics[key]?format(key,ev.metrics[key].value):'未评测'])),
+    }));
     host.innerHTML=`<h3>检查点详情 · ${stepLabel(row)}</h3>
-      <label>文件身份 <select id="model-alias">${options([...new Map(weight.aliases.map(r=>[r.id,`${checkpointRole(r.role)} · ${r.local_path}`]))],row.id)}</select></label>
-      <p>SHA-256 <code>${esc(row.sha256)}</code> · ${esc(status(row))}</p>
+      <label>文件身份 <select id="model-alias">${options([...new Map(weight.aliases.map(r=>[r.id,`${checkpointRole(r.role)} · ${stepLabel(r)}`]))],row.id)}</select></label>
+      <p>${esc(status(row))} · ${row.training_calibration?'训练内固定增益已启用':'模型默认输出来自主体网络'}</p>
       ${row.invalidation?note('已失效 · '+row.invalidation.reason):''}
       <div class="row">${!trash&&usable(row)?`<a data-nav href="${esc(scene)}">场景试听</a><a data-nav href="${esc(train)}">预训练初始化</a>
       <button id="model-pin">${row.pinned?'取消固定':'固定常用模型'}</button>`:''}
@@ -378,10 +410,19 @@ export async function models(view, query = new URLSearchParams()) {
       ${!trash&&usable(row)&&row.role==='latest'?`<a data-nav href="${esc(resume)}">加载断点续训配置</a>`:''}
       ${trash?'':`<button id="model-compare">${comparison.has(comparisonKey)?'移出对照':'加入实验组对照'}</button>`}
       ${row.can_invalidate?`<button id="model-invalidate" ${trash?'':'class="destructive"'}>${trash?'恢复运行…':'移入运行回收站…'}</button>`:''}
-      <button id="model-copy">复制 ID 和路径</button><span role="status" id="model-action"></span></div>
-      ${row.evaluations.map(ev=>`<p>${ev.scenes} 场景 · ${esc(ev.split)} · ${esc(ev.reference)} · 修订 ${ev.revision}</p>
-        <p>${Object.entries(ev.metrics).map(([key,result])=>`${esc(metricLabels[key])} ${valueLabel(result.value)}（${result.count} 有效，中位数 ${valueLabel(result.median)}）`).join(' · ')}</p>`).join('')}
-      <details><summary>训练配置与权重引用</summary><pre>${esc(JSON.stringify(row,null,2))}</pre></details>`;
+      <span role="status" id="model-action"></span></div>
+      <details><summary>当前检查点的尺度恢复</summary>
+      <p>默认部署 · ${row.training_calibration?'应用训练内固定增益':'输出主体网络预测'}</p>
+      <p>${profiles.some(profile=>profile.profile.binding.weight_sha256===row.sha256)
+        ?'存在权重相同的固定增益配置。正式评测根据数据和推理合同核对兼容性。'
+        :'暂无绑定此权重的固定增益配置。'}</p></details>
+      <section class="model-evaluation"><h3>正式科研评测</h3>
+      ${table(evaluationRows,[['label','输出策略'],['scope','评测范围'],...keyMetrics.map(key=>[key,metricLabels[key]])])}
+      ${row.evaluations.map(ev=>`<details><summary>${esc(outputLabel(ev.output_mode))} · ${ev.scenes} 场景 · 指标分布</summary>
+      ${table(Object.entries(ev.metrics).map(([key,result])=>({metric:metricLabels[key]||key,
+        mean:format(key,result.value),median:format(key,result.median),count:result.count})),
+        [['metric','指标'],['mean','均值'],['median','中位数'],['count','有效样本']])}</details>`).join('')}</section>
+      <details><summary>训练配置与权重引用</summary><button id="model-copy">复制 ID 和路径</button><pre>${esc(JSON.stringify(row,null,2))}</pre></details>`;
     el('#model-alias').onchange=event=>{checkpoint=event.target.value;store();renderCheckpoint();};
     el('#model-copy').onclick=async()=>{
       try {await navigator.clipboard.writeText(`${row.id}\n${row.local_path}`);el('#model-action').textContent='已复制';}
@@ -438,6 +479,9 @@ export async function models(view, query = new URLSearchParams()) {
     };
   }
   view.querySelector('.toolbar').oninput=()=>{seriesPage=0;page=0;store();renderList();renderSeries();renderComparison();};
+  view.querySelectorAll('[data-model-filter]').forEach(select=>{
+    select.onchange=()=>{seriesPage=0;store();renderList();renderSeries();};
+  });
   renderList();
   renderSeries();
   renderComparison();

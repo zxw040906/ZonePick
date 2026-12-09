@@ -16,12 +16,29 @@ def test_formal_mapping_and_development_filter():
     catalog = jobs.research()
     published = json.loads(catalog.seed.read_text())["records"]
     expected = [1, 4, 8, 9, 11, 12, 14, 16, 17]
-    assert list(published) == [f"EXP-{i:04d}" for i in expected]
-    assert [row["number"] for row in published.values()] == [f"EXP-{i:04d}" for i in range(1, 10)]
-    assert all(row["question"] and row["analysis"] and row["conclusion"] for row in published.values())
+    assert list(published)[:len(expected)] == [f"EXP-{i:04d}" for i in expected]
+    numbers = [row["number"] for row in published.values()]
+    assert numbers == [f"EXP-{i:04d}" for i in range(1, 12)]
+    assert all(row["question"] for row in published.values())
+    assert all(row["analysis"] and row["conclusion"] for row in list(published.values())[:10])
     assert all(read_archive(jobs.archive, key)["experiment"]["visibility"] == "research" for key in published)
     assert catalog.get("EXP-0005") is None
     assert catalog.get("EXP-0017")["number"] == "EXP-0009"
+
+
+def test_published_mechanism_comparison_without_local_state(tmp_path):
+    from zonepick.workbench.evaluation_profiles import Collections, collection_detail
+    from zonepick.workbench.jobs import Jobs
+
+    jobs = Jobs(ROOT, tmp_path)
+    owner = next(row["experiment_id"] for row in jobs.research().entries() if row["number"] == "EXP-0011")
+    comparison, = Collections(jobs).list(owner)
+    result = collection_detail(jobs, owner, comparison["id"])
+    assert len(result["results"]) == 10
+    assert len(comparison["protocol"]["scene_ids"]) == 32
+    assert set(result["contrasts"]["si_sdr_db"]) == {"B−A", "D−C", "C−A", "D−B", "(D−C)−(B−A)"}
+    assert len(result["comparisons"]["si_sdr_db"]) == 9
+    assert sum(item["summary"]["rtf"] is not None for item in result["results"]) == 5
 
 
 def test_lifecycle_tags_and_reserved_numbers(tmp_path):

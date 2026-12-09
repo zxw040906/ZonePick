@@ -10,6 +10,9 @@ from zonepick.experiments import _atomic_write, _public, read_archive
 from zonepick.regions.car_zones import ZONE_ORDER
 
 
+TIMING_FIELDS = ("rtf", "inference_rtf", "postprocess_rtf", "cache_seconds", "metric_seconds")
+
+
 def evaluation_id(identity):
     return "EVAL-" + digest(identity)
 
@@ -55,7 +58,13 @@ class EvaluationArchive:
         rows = json.loads(path.read_text(encoding="utf-8"))
         if digest(rows) != sha or any(row["algorithm"] != name for row in rows):
             raise ValueError("评测结果校验失败")
-        return [row | {"rtf": part["rtf"].get(row["scene_id"])} for row in rows]
+        timing = part["timing"]
+        suspect = (name not in CLASSICAL and timing.get("protocol") != "algorithm-wall-v2"
+                   and any(record.get("identity", {}).get(key) for key in ("postprocess", "output_processing")))
+        return [row | {
+            "rtf": None if suspect else part["rtf"].get(row["scene_id"]),
+            **{field: part.get(field, {}).get(row["scene_id"]) for field in TIMING_FIELDS[1:]},
+        } for row in rows]
 
     def reusable(self, identity, prior):
         """同一条件的传统数值共用来源，保留其测量条件。"""
@@ -72,13 +81,20 @@ class EvaluationArchive:
 
     def describe(self, record):
         rows = [row for name in record["parts"] for row in self.rows(record, name)]
+        timing_status = {
+            name: ("legacy_unverified" if any(value is not None for value in part["rtf"].values())
+                   and not any(row["rtf"] is not None for row in rows if row["algorithm"] == name)
+                   else "measured" if any(row["rtf"] is not None for row in rows if row["algorithm"] == name)
+                   else "unmeasured")
+            for name, part in record["parts"].items()
+        }
         metrics = tuple(name for name in METRICS if any(name in part["metrics"] for part in record["parts"].values()))
         summary, zones, _, _ = summarize(rows, record["parts"], (record["identity"]["mic_count"],), metrics)
         missing = [name for name in METRICS if any(name not in part["metrics"]
                    for part in record["parts"].values())]
         return {**record, "summary": summary, "zones": zones, "metrics": list(metrics),
                 "missing": [name for name in missing if name in ("stoi", "pesq_wb")],
-                "missing_amplitude": [name for name in missing if name not in ("stoi", "pesq_wb")]}
+                "timing_status": timing_status, "missing_amplitude": [name for name in missing if name not in ("stoi", "pesq_wb")]}
 
     def append(self, identity, run, parts, measurements, *, note, checkpoint_id, provenance=None):
         """调用者持有对应评测互斥。档案锁串行检查实验并原子发布修订。"""
@@ -105,13 +121,17 @@ class EvaluationArchive:
                             for scene in identity["scene_ids"] for zone in ZONE_ORDER}
                 if len(rows) != len(expected) or {row_key(row) for row in rows} != expected:
                     raise ValueError("结果缺失或含重复场景键")
-                scores = [{key: val for key, val in row.items() if key != "rtf"} for row in rows]
+                scores = [{key: val for key, val in row.items() if key not in TIMING_FIELDS} for row in rows]
                 sha = digest(scores)
                 objects.mkdir(parents=True, exist_ok=True)
                 self.write(_child(objects, sha + ".json"), scores)
+                original = parts.get(algorithm)
+                same_timing = original and timing == original["timing"]
                 parts[algorithm] = dict(rows_sha256=sha, key=keys[algorithm],
                     metrics=[metric for metric in METRICS if all(f"{metric}_status" in row for row in scores)],
-                    rtf={row["scene_id"]: row["rtf"] for row in rows}, timing=timing)
+                    timing=timing, **{field: original[field] if same_timing and field in original else
+                                      {row["scene_id"]: row.get(field) for row in rows}
+                                      for field in TIMING_FIELDS})
             if set(parts) != set(keys) or any(part["key"] != keys[name] for name, part in parts.items()):
                 raise ValueError("使用了与当前评测不一致的算法记录")
             record = dict(evaluation_id=identifier, revision=revision, identity=identity, run_id=run,

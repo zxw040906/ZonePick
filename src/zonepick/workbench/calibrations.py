@@ -4,7 +4,7 @@ import json
 import h5py
 
 from zonepick.calibration import ALGORITHM, BINDINGS, fit_zone_gains, profile_id, profiles
-from zonepick.datasets.generate import dump
+from zonepick.datasets.generate import digest, dump
 from zonepick.evaluation.incremental import condition, file_sha
 from zonepick.regions.car_zones import ZONE_ORDER
 from zonepick.simulation.car_geometry import geometry_for_scene
@@ -16,10 +16,7 @@ def catalog(jobs):
             for profile in profiles(jobs.project, jobs.root)]
 
 
-def fit(jobs, request, path):
-    import torch
-    from zonepick.training.train import load_model
-
+def _source(jobs, request):
     start, count = request.get("start", 0), request.get("count", 16)
     if type(start) is not int or start < 0 or type(count) is not int or not 1 <= count <= 128:
         raise ValueError("请选择 1–128 个连续训练场景")
@@ -27,12 +24,10 @@ def fit(jobs, request, path):
         raise ValueError("固定增益仅可使用训练集拟合")
     picked = request["checkpoint"]
     jobs.ensure_checkpoint_active(picked)
-    checkpoint = jobs.checkpoint(picked)
-    sha = file_sha(checkpoint)
-    if request["sha256"] != sha:
-        raise ValueError("检查点摘要已变化")
-    torch.set_num_threads(1)
-    model, state = load_model(checkpoint, expected_sha256=sha, raw=True)
+    return picked, jobs.checkpoint(picked), start, count
+
+
+def _condition(jobs, state, start, count, sha):
     dataset, info = jobs.dataset(state["compatibility"]["dataset_version"])
     config = info["config"]
     if state["compatibility"]["split_hash"] != config["split_hash"] or start + count > config["counts"]["train"]:
@@ -41,6 +36,32 @@ def fit(jobs, request, path):
     mic = model_config["mic_count"]
     identity, tasks, version = condition(jobs.project, dataset, config, "train", start, count, mic, model_config)
     identity.update(weight_sha256=sha, neural_version=version, model=model_config)
+
+    return identity, tasks
+
+
+def preview(jobs, request):
+    from zonepick.training.train import read_checkpoint
+
+    picked, checkpoint, start, count = _source(jobs, request)
+    state = read_checkpoint(checkpoint, request["sha256"])
+    identity, _ = _condition(jobs, state, start, count, request["sha256"])
+    return {**identity, "checkpoint_id": picked, "preview_digest": digest([picked, identity])}
+
+
+def fit(jobs, request, path):
+    import torch
+    from zonepick.training.train import load_model
+
+    picked, checkpoint, start, count = _source(jobs, request)
+    sha = request["sha256"]
+    torch.set_num_threads(1)
+    model, state = load_model(checkpoint, expected_sha256=sha, raw=True)
+    identity, tasks = _condition(jobs, state, start, count, sha)
+    expected = request.get("preview_digest")
+    if expected is not None and expected != digest([picked, identity]):
+        raise ValueError("校准数据或模型已变化，请重新预览")
+    mic = identity["mic_count"]
 
     def examples():
         processed = 0

@@ -55,14 +55,18 @@ def assessment(archive, record, *, include_values=False):
             if timing.get("processor") in (None, "unknown", "unrecorded"):
                 continue
             protocol = {key: value for key, value in timing.items() if key != "run_id"}
-            values = {(scene, ""): value for scene, value in part["rtf"].items()
-                      if value is not None and isfinite(value)}
+            values = {(row["scene_id"], ""): row["rtf"] for row in rows
+                      if row["rtf"] is not None and isfinite(row["rtf"])}
         if values:
             metrics[key] = dict(value=mean(values.values()), count=len(values), **distribution(values.values()),
                                 condition=digest([condition, key, protocol, sorted(values)]))
             if include_values:
                 metrics[key]["samples"] = values
+    output_mode = record.get("provenance", {}).get("output_mode")
+    if not output_mode:
+        output_mode = "fixed" if identity.get("postprocess") else None
     return dict(id=record["evaluation_id"], revision=record["revision"], split=identity["split"],
+                output_mode=output_mode,
                 scenes=len(identity["scene_ids"]), reference=identity["reference"],
                 channels=identity["channel_ids"], protocol=identity["protocol"], metrics=metrics,
                 date=record["run_id"][:10] if record["run_id"][:4].isdigit() else None)

@@ -15,11 +15,12 @@ export async function request(path, params, options) {
 }
 export const api = (route, params, options) => request(`/api/v2/${route}`, params, options);
 export const post = (route,data) => api(route,null,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-export async function waitAction(task, cancelled = () => false) {
+export async function waitAction(task, cancelled = () => false, progress = null) {
   while (!cancelled()) {
     const result = await api('action-status',{id:task});
     if (result.status==='completed') return result.result;
     if (result.status==='failed') throw Error(result.error);
+    progress?.(result);
     await new Promise(resolve=>setTimeout(resolve,800));
   }
 }
@@ -34,6 +35,17 @@ const paths = {
 };
 export const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name] || paths.chart}"/></svg>`;
 export const badge = status => `<span class="badge ${({completed:'good',failed:'bad',running:'warn',invalidated:'bad'})[status] || ''}">${esc(({completed:'已完成',failed:'失败',running:'运行中',planned:'计划中',paused:'暂停',queued:'等待资源',cancelled:'已取消',invalidated:'已失效'})[status] || status)}</span>`;
+export function archiveDownloadName(entry, run, name) {
+  if (!entry.number) return name;
+  const experiment=entry.number.replace('-','');
+  const stats=run['statistics.json']||{};
+  const end=stats.end_step??run.metadata.training_steps;
+  const step=run.metadata.evaluation_protocol==='neural-training-validation-v1'&&end!=null
+    ? `-step${String(end).padStart(6,'0')}`:'';
+  const source=run.metadata.run_id.replace(/[^a-zA-Z0-9-]/g,'-');
+  return `${experiment}${step}-${source}-${name}`;
+}
+
 export function hero(title, english, intro, dashboard = false) {
   return `<section class="hero"><div><h1>${esc(dashboard ? '项目总览' : title)}</h1><p>${esc(intro)}</p></div></section>`;
 }

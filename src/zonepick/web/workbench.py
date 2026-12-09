@@ -211,7 +211,7 @@ class Workbench:
 
         rows = self.checkpoints(library=True, include_invalidated=include_invalidated)
         stages = {(stage["experiment_id"], stage["run_id"]): (series, stage)
-                  for series in training_series(self.jobs, history=False) for stage in series["stages"]}
+                  for series in training_series(self.jobs, history=False, include_invalidated=True) for stage in series["stages"]}
         owners = {entry["experiment_id"]: entry["number"] for entry in self.jobs.research().entries()}
         groups = Groups(self.jobs).records()
         references = self.results.reference_details()
@@ -239,7 +239,7 @@ class Workbench:
                 can_invalidate=managed.get(row["run_id"], {}).get("status") in ("archived", "pending", "failed", "publication_failed"),
                 experiment_number=owners.get(row["experiment_id"]),
                 group_name=groups.get(row["group_id"], {}).get("name"),
-                series_id=series.get("id", row["run_id"]),
+                series_id=series.get("id", row["run_id"]), series_number=series.get("number"),
                 series_step=series.get("step"), series_date=series.get("stages", [stage])[-1].get("date", row["date"]),
                 series_epoch=series.get("epoch"),
                 series_status=series.get("stages", [stage])[-1].get("status", row.get("status")),
