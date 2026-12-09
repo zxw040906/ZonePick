@@ -36,8 +36,21 @@ def select(project, device, *, require_idle=False):
     if not gpu or not gpu["authorized"]:
         raise ValueError("此物理 GPU 未授权或无法验证")
     if require_idle and not gpu["available"]:
-        raise ValueError(f"物理 GPU {gpu['index']} 当前有负载，请等待空闲")
+        from zonepick.workbench.gpu_queue import Waiting
+
+        raise Waiting(f"物理 GPU {gpu['index']} 当前有负载，请等待空闲")
     return gpu
+
+
+def compute_memory(gpu):
+    output = subprocess.check_output(
+        ["nvidia-smi", "-i", gpu["uuid"], "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
+        text=True, timeout=8, stderr=subprocess.DEVNULL)
+    return {int(pid): int(mib) for pid, mib in csv.reader(output.splitlines(), skipinitialspace=True)}
+
+
+def compute_pids(gpu):
+    return set(compute_memory(gpu))
 
 
 def lock_path(project, gpu):

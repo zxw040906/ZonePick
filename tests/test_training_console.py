@@ -399,3 +399,97 @@ def test_archived_run_recycle_bin_preserves_checkpoint_and_allows_restore(tmp_pa
     assert wb.jobs.get(run_id)["last_invalidation"]["reason"] == "训练预算选错"
     assert [row["id"] for row in wb.models()] == [identifier]
     assert checkpoint.read_bytes() == b"test checkpoint"
+
+
+def test_gpu_queue_persists_fifo_and_controls(tmp_path, monkeypatch):
+    from zonepick.workbench import devices
+
+    manager = fixture_workbench(tmp_path).jobs
+    gpu = dict(index=1, uuid="GPU-test", bus="00000000:C1:00.0", available=False,
+               authorized=True, free=0)
+    monkeypatch.setattr(devices, "inventory", lambda _project: [gpu])
+    monkeypatch.setattr(devices, "compute_pids", lambda _gpu: set())
+    monkeypatch.setattr(manager.queue, "arm", lambda: None)
+    config = dict(dataset="pilot_v2", device="cuda:1", steps=1)
+    first = manager.start(config, enqueue=True)["run_id"]
+    second = manager.start(config | {"seed": 43}, enqueue=True)["run_id"]
+    with pytest.raises(ValueError, match="尚无"):
+        manager.queue.set_concurrency(2)
+    manager.queue.dispatch_once()
+    assert manager.get(first)["status"] == "queued"
+    assert "当前有负载" in manager.get(first)["waiting_reason"]
+    assert "waiting_reason" not in manager.get(second)
+    assert manager.queue.edit(first, "pause")["status"] == "paused"
+    assert manager.queue.edit(first, "start")["status"] == "queued"
+    assert manager.queue.edit(second, "cancel")["status"] == "cancelled"
+    new = jobs.Jobs(tmp_path, manager.root)
+    assert not new.queue.status()["armed"]
+    assert new.get(first)["status"] == "queued"
+    gpu.update(available=True, free=24000)
+    launched = []
+
+    def launch(directory, job, fds):
+        launched.append((directory.name, job["resolved"]["device"], len(fds)))
+        jobs.dump(directory / "job.json", job | {"status": "pending"})
+
+    monkeypatch.setattr(new, "_launch", launch)
+    new.queue.dispatch_once()
+    assert launched == [(first, "cuda:0", 2)]
+    assert new.get(second)["status"] == "cancelled"
+
+
+def test_dual_reservation_is_atomic_and_rejects_foreign_gpu_processes(tmp_path, monkeypatch):
+    from zonepick.workbench import devices, gpu_queue
+
+    physical = [dict(index=index, uuid=f"GPU-{index}", bus=f"00000000:{bus}:00.0",
+                     available=True, used=1, free=24126, authorized=True)
+                for index, bus in enumerate(("81", "C1"))]
+    monkeypatch.setattr(devices, "inventory", lambda _project: physical)
+    usage = {}
+    monkeypatch.setattr(devices, "compute_memory", lambda _gpu: usage)
+    monkeypatch.setattr(jobs, "live", lambda _job, _path: True)
+    monkeypatch.setattr(gpu_queue, "visible_pids", lambda pid: {pid})
+    monkeypatch.setattr(gpu_queue, "estimate", lambda _project, _plan, _gpu: 10000)
+    runs = [tmp_path / str(i) for i in range(3)]
+    for run in runs:
+        run.mkdir()
+        jobs.dump(run / "job.json", {"pid": 42 + int(run.name)})
+
+    def plan(index):
+        return dict(config=dict(device=f"cuda:{index}"), physical_gpu=physical[index])
+
+    import os
+    from contextlib import contextmanager
+
+    @contextmanager
+    def launched(run):
+        with gpu_queue.reserve(tmp_path, plan(1), 2, run) as fds:
+            inherited = [os.dup(fd) for fd in fds]
+        try:
+            yield
+        finally:
+            for fd in inherited:
+                os.close(fd)
+
+    with launched(runs[0]):
+        with pytest.raises(gpu_queue.Waiting, match="另一张物理 GPU"):
+            with gpu_queue.reserve(tmp_path, plan(0), 2, runs[1]):
+                pytest.fail("second GPU acquired")
+        usage[99] = 100
+        with pytest.raises(gpu_queue.Waiting, match="外部"):
+            with gpu_queue.reserve(tmp_path, plan(1), 2, runs[1]):
+                pytest.fail("foreign process bypassed")
+        usage.clear()
+        with pytest.raises(gpu_queue.Waiting, match="核实"):
+            with gpu_queue.reserve(tmp_path, plan(1), 2, runs[1]):
+                pytest.fail("unconfirmed owner admitted a second task")
+        usage[42] = 2000
+        physical[1].update(used=2001, free=22126)
+        with launched(runs[1]):
+            with pytest.raises(gpu_queue.Waiting, match="已满"):
+                with gpu_queue.reserve(tmp_path, plan(1), 2, runs[2]):
+                    pytest.fail("third worker bypassed capacity")
+        physical[1].update(free=20000)
+        with pytest.raises(gpu_queue.Waiting, match="显存不足"):
+            with gpu_queue.reserve(tmp_path, plan(1), 2, runs[1]):
+                pytest.fail("reservation exceeded free memory")

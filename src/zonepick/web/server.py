@@ -408,6 +408,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             elif route == "action-status":
                 from zonepick.workbench.actions import status
                 self._send_json(200, status(workbench, params["id"]))
+            elif route == "training-queue":
+                self._send_json(200, workbench.jobs.queue.status())
             elif route == "training-settings":
                 self._send_json(200, workbench.jobs.settings())
             elif route == "training-series":
@@ -604,6 +606,15 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                     raise ValueError("评测条件已变化，请重新预览")
                 return jobs.evaluate_classical(data["id"], data["dataset"], data["mic"], data["limit"])
 
+            def queue_action():
+                action = data["action"]
+                if action == "settings":
+                    return jobs.queue.set_concurrency(data["concurrency"])
+                if action == "dispatch":
+                    jobs.queue.arm()
+                    return jobs.queue.status()
+                return jobs.queue.edit(data["id"], action)
+
             actions = {
                 "evaluation-preview": evaluation_preview,
                 "evaluation-profiles": lambda: Protocols(jobs).mutate(data),
@@ -618,7 +629,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 "research-edit": lambda: jobs.research().mutate(data),
                 "research-evaluate": start_classical,
                 "training-plan": lambda: jobs.preview(data),
-                "training-start": lambda: jobs.start(data),
+                "training-start": lambda: jobs.start(data, enqueue=data.pop("enqueue", False) is True),
+                "training-queue": queue_action,
                 "training-stop": lambda: jobs.stop(data["id"]),
                 "training-preset": lambda: jobs.preset(data["name"], data["config"]),
                 "training-evaluate": lambda: jobs.evaluate(data["id"], data["limit"], data.get("perceptual", False)),

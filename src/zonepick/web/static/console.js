@@ -13,7 +13,7 @@ const numeric = [
 ];
 const booleans = [['amp','AMP（SpatialNet 优先 BF16）'], ['validate_initial','训练前验证']];
 const defaults = {batch_size:2, steps:12, lr:0.001, workers:0, seed:42, l1_weight:0.1, keep_recent:0, device:'cpu'};
-const labels = {running:'运行中', pending:'待归档', publication_failed:'训练完成，发布失败', archived:'已归档', discarded:'已丢弃', failed:'失败', historical:'历史'};
+const labels = {queued:'等待资源', paused:'已暂停排队', cancelled:'已取消', running:'运行中', pending:'待归档', publication_failed:'训练完成，发布失败', archived:'已归档', discarded:'已丢弃', failed:'失败', historical:'历史'};
 const attachments = {best:'最佳权重',latest:'最新检查点',figures:'科研图表',audio:'代表性四区试听',log:'完整日志',full_metrics:'完整逐场景评测'};
 
 function progress(job) {
@@ -73,7 +73,13 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       <details><summary>等效命令</summary><pre id="train-command"></pre></details>
       <p id="train-message" role="status"></p>
     </form>`)+panel('folder','本地运行','',`<div class="toolbar"><label>运行 <select id="job-select"></select></label>
-      <button id="job-refresh">刷新</button></div><div id="job-detail"></div><div id="job-result"></div><p id="job-message" role="status"></p>
+      <button id="job-refresh">刷新</button></div>
+      <details id="gpu-queue"><summary>GPU 训练队列</summary>
+        <div class="toolbar"><label>同卡并行任务数 <select id="gpu-concurrency">
+          <option value="1">1 个任务</option><option value="2">2 个任务</option>
+        </select></label><button id="queue-dispatch">启动队列</button></div>
+        <p id="gpu-queue-status" role="status"></p><p id="gpu-queue-message" role="status"></p>
+      </details><div id="job-detail"></div><div id="job-result"></div><p id="job-message" role="status"></p>
       <details id="job-logs"><summary>终端日志</summary><pre id="job-log"></pre></details>`)+
       '<dialog id="save-dialog" aria-label="保存正式实验"></dialog>';
   const [library, groups] = await Promise.all([api('models'),owner?api('research-groups',{id:owner}):[]]);
@@ -271,9 +277,9 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     if(!ready||submitting)return;
     submitting=true;el('#start-train').disabled=true;
     try {
-      const job=await post('training-start',{...payload(),experiment_id:field('experiment_id').value,...(groupId?{group_id:groupId}:{})});
+      const job=await post('training-start',{...payload(),experiment_id:field('experiment_id').value,...(groupId?{group_id:groupId}:{}),enqueue:true});
       selected=job.run_id;
-      message('#train-message',`已启动 ${selected}`);
+      message('#train-message',`${job.status==='queued'?'已提交队列':'已启动'} ${selected}`);
       await refresh();
     }catch(error){message('#train-message',error.message);}
     finally{submitting=false;el('#start-train').disabled=!ready;}
@@ -324,23 +330,55 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     };
     await update();
   }
+  const queueStatus=el('#gpu-queue-status');
+  const concurrency=el('#gpu-concurrency');
+  async function refreshQueue() {
+    const queue=await api('training-queue');
+    if(disposed)return;
+    concurrency.value=String(queue.concurrency);
+    concurrency.options[1].disabled=!queue.dual_available;
+    const active=runs.filter(job=>job.kind==='train'&&job.status==='running'&&job.physical_gpu);
+    const pending=runs.filter(job=>job.status==='queued').length;
+    const gpu=queue.gpus.map(g=>`GPU ${g.index} · ${g.authorized?'已授权':'未授权'} · ${g.free} MiB 可用 · ${g.utilization}%`);
+    const status=[queue.armed?'调度已启动':'调度待启动', `${pending} 个等待任务`,
+      `${active.length} 个项目 GPU 任务`, ...gpu,
+      ...(queue.dual_available?[]:['双任务等待本机资源安全验收'])].join(' ｜ ');
+    if(queueStatus.textContent!==status)queueStatus.textContent=status;
+    el('#queue-dispatch').disabled=queue.armed||!pending;
+  }
+  const queueAction=async(action, data={})=>{
+    try{
+      await post('training-queue',{action,...data});
+      message('#gpu-queue-message','');
+      await refresh();
+    }catch(error){message('#gpu-queue-message',error.message);await refreshQueue();}
+  };
+  concurrency.onchange=()=>queueAction('settings',{concurrency:Number(concurrency.value)});
+  el('#queue-dispatch').onclick=()=>queueAction('dispatch');
+  el('#gpu-queue').ontoggle=()=>{if(el('#gpu-queue').open)refreshQueue().catch(error=>message('#gpu-queue-message',error.message));};
+
   let detailKey;
   async function refresh() {
     runs=(await api('training-runs')).filter(job=>job.kind!=='evaluate'||!job.experiment_id);
     if(disposed)return;
+    if(el('#gpu-queue').open)await refreshQueue();
     if(!runs.some(j=>j.run_id===selected))selected=runs[0]?.run_id;
     const job=runs.find(j=>j.run_id===selected);
     const select=el('#job-select');
     select.innerHTML=options(runs.map(j=>[j.run_id,`${j.run_id} · ${j.invalidation?'已失效':labels[j.status]}`]),selected);
     if(!job){el('#job-detail').innerHTML=note('暂无工作台运行。');return;}
     const r=job.result || {};
-    const key=`${selected}/${job.status}/${Boolean(r.run)}/${job.progress?.updated??''}`;
+    const key=`${selected}/${job.status}/${Boolean(r.run)}/${job.progress?.updated??''}/${job.waiting_reason??''}`;
     if(detailKey!==key) {
       detailKey=key;
       el('#job-detail').innerHTML=`<p>${esc(job.invalidation?'已失效':job.archive_failure?'训练完成，归档失败':labels[job.status])} · ${job.kind==='train'?'训练':'验证评测'} · ${esc(job.run_id)}</p>
+        ${job.waiting_reason?note(job.waiting_reason):''}
         ${job.failure||job.archive_failure||job.publication_failure?note(job.publication_failure||job.archive_failure||job.failure,true):''}${job.kind==='train'?progress(job):''}
         <details><summary>实际配置和运行目录</summary><pre>${esc(JSON.stringify({directory:r.run||`runs/${job.run_id}`,...job.config},null,2))}</pre></details>
         <div class="row">
+          ${job.status==='queued'?'<button id="pause-job">暂停排队</button>':''}
+          ${job.status==='paused'?'<button id="resume-queue-job">恢复排队</button>':''}
+          ${['queued','paused'].includes(job.status)?'<button id="cancel-job">取消排队</button>':''}
           ${job.status==='running'&&job.kind==='train'?'<button id="stop-job">安全停止</button>':''}
           ${r.latest_checkpoint_id&&!job.invalidation?`<a data-nav href="${esc(uri('/training',{resume:r.latest_checkpoint_id,experiment:job.experiment_id||'',group:job.group_id||''}))}">载入续训配置</a>`:''}
           ${r.latest_checkpoint_id?`<a data-nav href="${esc(uri('/models',{run:job.run_id,...(job.invalidation?{trash:1}:{})}))}">${job.invalidation?'在回收站查看':'管理模型运行'}</a>`:''}
@@ -355,6 +393,9 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
         const button=el(selector);if(!button)return;
         button.onclick=async()=>{button.disabled=true;try{await fn();}catch(error){message('#job-message',error.message);}finally{button.disabled=false;}};
       };
+      act('#pause-job',()=>queueAction('pause',{id:selected}));
+      act('#resume-queue-job',()=>queueAction('start',{id:selected}));
+      act('#cancel-job',()=>queueAction('cancel',{id:selected}));
       act('#stop-job',async()=>{await post('training-stop',{id:selected});message('#job-message','正在等待本次更新结束并保存');});
       act('#eval-job',async()=>{
         const run=await post('training-evaluate',{id:selected,limit:Number(el('#eval-limit').value),perceptual:el('#eval-perceptual').checked});

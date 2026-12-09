@@ -60,33 +60,45 @@ def local_child(root, identifier):
     return path
 
 
+class LockBusy(ValueError):
+    pass
+
+
 @contextmanager
-def lock(path, *, blocking=True):
+def lock(path, *, blocking=True, shared=False):
     if path.parent.resolve() != path.parent.absolute():
         raise ValueError("任务锁目录不可使用符号链接")
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (0 if blocking else fcntl.LOCK_NB))
         except BlockingIOError as error:
-            raise ValueError("已有 ZonePick 单卡任务在运行") from error
+            raise LockBusy("已有 ZonePick 单卡任务在运行") from error
         yield fd
     finally:
         os.close(fd)
+
+
+def untracked_gpu_training(project, reservations=()):
+    # Compatibility with workers launched before the project lock was introduced.
+    for path in (project / "runs").glob("*/progress.json"):
+        if path.parent in reservations:
+            continue
+        data = read(path)
+        if (data.get("status") == "running" and str(data.get("device")).startswith("cuda")
+                and data.get("pid") and data.get("process_started")
+                and process_started(data["pid"]) == data["process_started"]):
+            return True
+    return False
 
 
 @contextmanager
 def gpu_training(project, device):
     gpu = devices.select(project, device)
     with lock(project / "checkpoints" / ".gpu-training.lock", blocking=False) as project_fd:
-        # 兼容升级前启动、尚未持有项目级 GPU 锁的任务。
-        for path in (project / "runs").glob("*/progress.json"):
-            data = read(path)
-            if (data.get("status") == "running" and str(data.get("device")).startswith("cuda")
-                    and data.get("pid") and data.get("process_started")
-                    and process_started(data["pid"]) == data["process_started"]):
-                raise ValueError("已有 ZonePick GPU 训练")
+        if untracked_gpu_training(project):
+            raise LockBusy("已有 ZonePick GPU 训练")
         with lock(devices.lock_path(project, gpu), blocking=False) as device_fd:
             current = devices.select(project, device, require_idle=True)
             if (current["uuid"], current["bus"]) != (gpu["uuid"], gpu["bus"]):
@@ -115,6 +127,9 @@ class Jobs:
         self.root = Path(runs).absolute()
         self.scenes = Path(scenes or self.project / "data/scenes").absolute()
         self.archive = Path(archive or self.project / "experiments").absolute()
+        from zonepick.workbench.gpu_queue import Queue
+
+        self.queue = Queue(self)
 
     def directory(self, run_id):
         return local_child(self.root, run_id)
@@ -509,7 +524,7 @@ class Jobs:
 
         return Research(self)
 
-    def start(self, payload):
+    def start(self, payload, *, enqueue=False):
         with lock(self.root / ".jobs.lock"):
             fields = dict(payload)
             identifier = fields.pop("experiment_id", None)
@@ -521,7 +536,8 @@ class Jobs:
                     raise ValueError("所属科研实验不可用")
                 plan["experiment_id"] = identifier
             config = plan["config"]
-            if any(job["kind"] == "train" and job["status"] == "running" and job["config"] == config
+            if any(job["kind"] == "train" and job["status"] in ("running", "queued", "paused")
+                   and job.get("group_id") == group_id and job["config"] == config
                    for job in self.list()):
                 raise ValueError("此配置已有运行中的训练")
             if group_id:
@@ -532,6 +548,12 @@ class Jobs:
                 row = groups.validate_start(records, group_id, identifier, config)
                 plan["group_id"] = group_id
             gpu = plan["physical_gpu"]
+            if gpu and enqueue:
+                directory, job = self._new_job("train", plan)
+                job.update(status="queued", queued_at=time.time(), started_at=None)
+                dump(directory / "job.json", job)
+                self.queue.arm()
+                return self.get(directory.name)
             if gpu:
                 with gpu_training(self.project, config["device"]) as (current, fds):
                     if (current["uuid"], current["bus"]) != (gpu["uuid"], gpu["bus"]):
@@ -543,6 +565,41 @@ class Jobs:
                 row["locked"] = True
                 groups.save(records)
             return job
+
+    def launch_queued(self, directory, job, concurrency):
+        from zonepick.workbench.gpu_queue import reserve
+
+        config = job["config"]
+        experiment = job.get("experiment_id")
+        group = job.get("group_id")
+        with reserve(self.project, job, concurrency, directory) as fds:
+            if experiment:
+                owner = self.research().get(experiment)
+                if not owner or owner["status"] == "invalidated":
+                    raise ValueError("所属科研实验不可用")
+            if group:
+                from zonepick.workbench.groups import Groups
+
+                groups = Groups(self)
+                records = groups.records()
+                row = groups.validate_start(records, group, experiment, config)
+            plan = self.resolve(config)
+            if plan["physical_gpu"]["uuid"] != job["physical_gpu"]["uuid"]:
+                raise ValueError("训练计划的物理设备映射已变化")
+            job.update(resolved=plan["resolved"], status="running", started_at=time.time(),
+                       date=datetime.now(ZoneInfo(TIMEZONE)).isoformat())
+            job.pop("waiting_reason", None)
+            if group and not row["locked"]:
+                row["locked"] = True
+                groups.save(records)
+                try:
+                    self._launch(directory, job, fds)
+                except OSError:
+                    row["locked"] = False
+                    groups.save(records)
+                    raise
+            else:
+                self._launch(directory, job, fds)
 
     def evaluate(self, run_id, limit, perceptual=False):
         if type(limit) is not int or not 1 <= limit <= 1000 or type(perceptual) is not bool:
@@ -631,12 +688,15 @@ class Jobs:
 
     def _spawn(self, kind, plan, gpu_fds=()):
         directory, job = self._new_job(kind, plan)
+        return self._launch(directory, job, gpu_fds)
+
+    def _launch(self, directory, job, gpu_fds):
         dump(directory / "job.json", job)
         env = os.environ.copy()
         for name in ("WORLD_SIZE", "LOCAL_RANK", "RANK", "MASTER_ADDR", "MASTER_PORT"):
             env.pop(name, None)
         env.update(PYTHONPATH=str(Path(__file__).resolve().parents[2]), CUDA_DEVICE_ORDER="PCI_BUS_ID",
-                   CUDA_VISIBLE_DEVICES=plan["physical_gpu"]["uuid"] if gpu_fds else "",
+                   CUDA_VISIBLE_DEVICES=job["physical_gpu"]["uuid"] if gpu_fds else "",
                    OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
         try:
             with (directory / "console.log").open("wb") as stream:

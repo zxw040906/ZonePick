@@ -68,13 +68,13 @@ function taskCenter() {
       const rows=[...jobs,...actions].filter(row=>row.status!=='discarded');
       target.innerHTML=rows.map(row=>{
         const progress=row.progress;
-        const href=row.experiment_id?uri('/experiments',{id:row.experiment_id,stage:row.source_run||''}):
+        const href=row.kind==='train'&&row.run_id?uri('/training',{run:row.run_id}):row.experiment_id?uri('/experiments',{id:row.experiment_id,stage:row.source_run||''}):
           row.run_id?uri('/training',{run:row.run_id}):'';
         return `<article class="panel"><div class="row between"><strong>${esc(types[row.kind]||row.kind)}</strong>${badge(row.status)}</div>
           <small>${esc(row.scope||[row.config?.model_name,row.config?.dataset,row.experiment_id].filter(Boolean).join(' · '))}</small>
           ${progress?.percent!=null?`<progress aria-label="评测进度" max="100" value="${progress.percent}"></progress>`:''}
           ${progress?.target_step?`<p>${progress.step} / ${progress.target_step} 步</p>`:''}
-          ${row.failure?note(row.failure,true):''}${href?`<a data-nav href="${esc(href)}">查看详情</a>`:''}</article>`;
+          ${row.waiting_reason?note(row.waiting_reason):''}${row.failure?note(row.failure,true):''}${href?`<a data-nav href="${esc(href)}">查看详情</a>`:''}</article>`;
       }).join('')||note('暂无后台任务');
       target.querySelectorAll('a').forEach(link=>link.addEventListener('click',()=>dialog.close()));
     }catch(error){target.innerHTML=note(error.message,true);}
