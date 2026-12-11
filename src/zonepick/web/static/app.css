@@ -344,6 +344,9 @@ button[aria-pressed=true]:focus-visible { outline-offset:3px; }
 .zone-overview small { display:block; font-weight:400; }
 .model-evaluation { display:grid; gap:.5rem; margin-block:.9rem; }
 [data-calibration-list] article { padding-block:.6rem; border-bottom:1px solid var(--line); }
+.calibration-source { align-items:start; margin-top:12px; }
+.calibration-source label { flex:1 1 15rem; min-width:0; max-width:30rem; }
+.calibration-source select { width:100%; max-width:100%; }
 .table-wrap { max-width:100%; }
 @media(max-width:44rem) {
   .gain-overview { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -410,8 +413,11 @@ button[aria-pressed=true]:focus-visible { outline-offset:3px; }
   border-radius:var(--workbench-radius);
   padding:.75rem;
 }
-[data-mechanism-tools] label { display:inline-block; margin:.25rem }
-[data-mechanism-tools] select { max-width:min(100%,25rem) }
+[data-mechanism-tools] label { min-width:0 }
+[data-gain-source] { flex:1 1 18rem; max-width:42rem }
+[data-mechanism-tools] select[data-variant-gain],
+select[name="training_calibration"] { width:100%; max-width:42rem }
+[data-gain-detail], [data-calibration-summary] { min-width:0; overflow-wrap:anywhere }
 html { scroll-padding-top:5rem }
 .evaluation-plan-items th,.evaluation-plan-items td {
   white-space:normal;

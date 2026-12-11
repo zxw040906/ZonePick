@@ -1,11 +1,11 @@
 import { bindTrainingCalibration } from './calibration.js';
 import { trainingComponents } from './training-components.js';
 import { mountModelPicker } from './models.js';
-import { waitAction,$, api, chart, esc, note, num, options, panel, table, units, uri} from './ui.js';
+import { compareExperiments, experimentLabel, groupedOptions, naturalOrder, waitAction,$, api, chart, esc, note, num, options, panel, table, units, uri} from './ui.js';
 
 const post = (route, data) => api(route, null, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
 const numeric = [
-  ['batch_size','Batch Size'], ['steps','新增步数上限'], ['epochs','可选 Epoch 上限'],
+  ['batch_size','批大小'], ['steps','新增步数上限'], ['epochs','可选 Epoch 上限'],
   ['l1_weight','SpatialNet L1 权重','any'], ['lr','学习率','any'], ['lr_decay','学习率衰减系数','any'], ['crop_seconds','片段秒数','any'],
   ['workers','读取进程'], ['seed','随机种子'], ['validation_interval','验证间隔（步）'],
   ['validation_samples','固定验证场景数'], ['time_budget','训练时间预算（秒）','any'],
@@ -60,12 +60,12 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
         <label>模型 <select name="model_name">${options(nameOptions)}</select></label>
         <label>数据集 <select name="dataset">${options(settings.datasets.map(x=>[x.id,x.id]))}</select></label>
         <label>阵列 <select name="mic_count"></select></label>
-        <label>所属实验 <select name="experiment_id">${options([['','快速训练'],...catalog.experiments.filter(e=>e.status!=='invalidated').map(e=>[e.experiment_id,`${e.number} · ${e.title}`])],owner)}</select></label><label>设备 <select name="device">${settings.gpus.map(g=>`<option value="cuda:${g.index}" ${g.authorized?'':'disabled'} title="${esc(g.authorized?g.name:'未授权')}">GPU ${g.index}</option>`).join('')}${options([['cpu','CPU']],'cpu')}</select></label>
+        <label>所属实验 <select name="experiment_id">${options([['','快速训练'],...catalog.experiments.filter(e=>e.status!=='invalidated').sort(compareExperiments).map(e=>[e.experiment_id,experimentLabel(e)])],owner)}</select></label><label>设备 <select name="device">${settings.gpus.map(g=>`<option value="cuda:${g.index}" ${g.authorized?'':'disabled'} title="${esc(g.authorized?g.name:'未授权')}">GPU ${g.index}</option>`).join('')}${options([['cpu','CPU']],'cpu')}</select></label>
         ${numeric.map(([key,label,step])=>`<label>${label} <input type="number" name="${key}" step="${step||1}"></label>`).join('')}
       </div>
       <div class="row">${booleans.map(([key,label])=>`<label><input type="checkbox" name="${key}"> ${label}</label>`).join('')}</div>
       <p class="muted">步数和 Epoch 预算取先达到的一项。续训的步数表示本次新增更新。</p>
-      <div class="toolbar"><label>尺度恢复 <select name="training_calibration"></select></label><small data-calibration-summary></small></div>
+      <label>训练内固定增益 <select name="training_calibration"></select></label><div data-calibration-summary></div>
       <div id="training-components"></div>
       <p id="train-plan"></p>
       <details><summary>实际生效配置</summary><pre id="train-effective"></pre></details>
@@ -84,6 +84,9 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       '<dialog id="save-dialog" aria-label="保存正式实验"></dialog>';
   const [library, groups] = await Promise.all([api('models'),owner?api('research-groups',{id:owner}):[]]);
   const modelOptions = library.filter(row=>row.exists&&!row.integrity_error);
+  const experiments=new Map(catalog.experiments.map(row=>[row.experiment_id,row]));
+  const groupLabels=new Map([...library.filter(row=>row.group_name).map(row=>[row.group_id,row.group_name]),
+    ...groups.map(row=>[row.id,row.name])]);
   const groupId = query.get('group') || '';
   const group = groups.find(item=>item.id===groupId);
   const selectionKey=`zonepick.training.source.${owner || ''}.${groupId}`;
@@ -91,10 +94,12 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   const form = el('#train-config');
   const field = name => form.elements.namedItem(name);
   const profiles=settings.calibrations||[];
-  let embedded;
-  const calibration=bindTrainingCalibration(form,profiles,()=>({
-    sha:modelOptions.find(row=>row.id===field('warm_start').value)?.sha256,
-    embedded:field('origin').value==='resume'?embedded:null,
+  const calibration=bindTrainingCalibration(form,profiles,library,()=>({
+    sha:field('origin').value==='warm'?modelOptions.find(row=>row.id===field('warm_start').value)?.sha256:null,
+    dataset:field('dataset').value,mic:Number(field('mic_count').value),
+    modelName:field('model_name').value,
+    resume:field('origin').value==='resume',
+    embedded:settings.resumes.find(row=>row.id===field('resume').value)?.config.training_calibration,
   }));
   const components=trainingComponents(el('#training-components'),settings.components,field('model_name'));
   const showSource=mountModelPicker(field('warm_start'),modelOptions,{empty:'选择预训练检查点'});
@@ -147,7 +152,6 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     booleans.forEach(([name])=>{field(name).checked=Boolean(value[name]);});
     if(device.value==='cpu'&&!group)field('amp').checked=false;
     components.apply(value);
-    embedded=profiles.find(row=>value.training_calibration&&row.profile.checkpoint_id===value.training_calibration.checkpoint_id)?.id;
     calibration.apply(value.training_calibration);
   }
   function loadResume(item) {
@@ -365,7 +369,14 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     if(!runs.some(j=>j.run_id===selected))selected=runs[0]?.run_id;
     const job=runs.find(j=>j.run_id===selected);
     const select=el('#job-select');
-    select.innerHTML=options(runs.map(j=>[j.run_id,`${j.run_id} · ${j.invalidation?'已失效':labels[j.status]}`]),selected);
+    const ordered=[...runs].sort((a,b)=>compareExperiments(experiments.get(a.experiment_id)||{},experiments.get(b.experiment_id)||{})||
+      naturalOrder(b.date||b.run_id,a.date||a.run_id));
+    select.innerHTML=groupedOptions(ordered.map(j=>{
+      const entry=experiments.get(j.experiment_id);
+      const date=j.date?.slice(0,10)||j.run_id.slice(0,10);
+      return [entry?experimentLabel(entry):'本地运行',j.run_id,[groupLabels.get(j.group_id),
+        j.kind==='train'?'训练':'验证评测',j.invalidation?'已失效':labels[j.status],date].filter(Boolean).join(' · ')];
+    }),selected);
     if(!job){el('#job-detail').innerHTML=note('暂无工作台运行。');return;}
     const r=job.result || {};
     const key=`${selected}/${job.status}/${Boolean(r.run)}/${job.progress?.updated??''}/${job.waiting_reason??''}`;
@@ -462,6 +473,8 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     ...(initial?{warm_start:initial.id,model_name:initial.model,dataset:initial.dataset,mic_count:initial.mic_count}:{}),
     ...(resume?{...resume.config,resume:resume.id}:{}),
     ...(group||settings.gpus.some(g=>g.authorized)?{}:{device:'cpu',amp:false})});
+  const linkedGain=initial&&profiles.find(row=>row.id===query.get('gain')&&row.profile.binding.weight_sha256===initial.sha256);
+  if(linkedGain)calibration.apply(linkedGain.profile);
   await Promise.all([plan(),safeRefresh()]);
   timer=setInterval(safeRefresh,2500);
   return ()=>{disposed=true;clearInterval(timer);};

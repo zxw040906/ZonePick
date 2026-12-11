@@ -1,4 +1,4 @@
-import { $, api, badge, esc, icon, note, preferredDataset, uri } from './ui.js';
+import { $, api, badge, compareExperiments, esc, experimentLabel, icon, naturalOrder, note, preferredDataset, uri } from './ui.js';
 import { dashboard, datasets, experiments, system, training } from './pages.js';
 import { models } from './models.js';
 import { scene } from './scene.js';
@@ -59,20 +59,25 @@ function taskCenter() {
   document.body.append(dialog);dialog.showModal();
   $('[data-close]',dialog).onclick=()=>dialog.close();
   let timer;
+  const catalog=api('research').then(({experiments})=>new Map(experiments.map(row=>[row.experiment_id,row])))
+    .catch(()=>new Map());
   dialog.onclose=()=>{clearTimeout(timer);dialog.remove();};
   async function refresh(){
     const target=$('[data-tasks]',dialog);
     try {
-      const {jobs,actions}=await api('tasks');
+      const [{jobs,actions},experiments]=await Promise.all([api('tasks'),catalog]);
       if(!dialog.open)return;
       const types={train:'模型训练',evaluate:'CPU 评测','evaluation-batch':'CPU 对照评测',scene:'场景试听',save:'实验归档',attachments:'保存附件'};
-      const rows=[...jobs,...actions].filter(row=>row.status!=='discarded');
+      const rows=[...jobs,...actions].filter(row=>row.status!=='discarded')
+        .sort((a,b)=>compareExperiments(experiments.get(a.experiment_id)||{},experiments.get(b.experiment_id)||{})||
+          naturalOrder(b.date||b.run_id,a.date||a.run_id));
       target.innerHTML=rows.map(row=>{
         const progress=row.progress;
         const href=row.kind==='train'&&row.run_id?uri('/training',{run:row.run_id}):row.experiment_id?uri('/experiments',{id:row.experiment_id,stage:row.source_run||''}):
           row.run_id?uri('/training',{run:row.run_id}):'';
         return `<article class="panel"><div class="row between"><strong>${esc(types[row.kind]||row.kind)}</strong>${badge(row.status)}</div>
-          <small>${esc(row.scope||[row.config?.model_name,row.config?.dataset,row.experiment_id].filter(Boolean).join(' · '))}</small>
+          <small>${esc([experiments.has(row.experiment_id)?experimentLabel(experiments.get(row.experiment_id)):'',
+            row.scope||[row.config?.model_name,row.config?.dataset].filter(Boolean).join(' · ')].filter(Boolean).join(' · '))}</small>
           ${progress?.percent!=null?`<progress aria-label="评测进度" max="100" value="${progress.percent}"></progress>`:''}
           ${progress?.target_step?`<p>${progress.step} / ${progress.target_step} 步</p>`:''}
           ${row.waiting_reason?note(row.waiting_reason):''}${row.failure?note(row.failure,true):''}${href?`<a data-nav href="${esc(href)}">查看详情</a>`:''}</article>`;

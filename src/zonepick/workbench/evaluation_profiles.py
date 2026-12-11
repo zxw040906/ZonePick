@@ -324,9 +324,11 @@ def collection_detail(jobs, owner, identifier):
                          and row["sha256"] == record["identity"]["weight_sha256"]), {})
         embedded = snapshot.get("training_calibration", item.get("training_calibration"))
         active = processing(record["identity"])
+        gain_profile = active.get("postprocess") or active.get("output_processing", {}).get("profile")
         group = groups.get(item["model"].get("group_id"), {})
         label = (group.get("name") or item.get("group_name", ""))[:1]
         results.append(dict(result=result, model=item, semantic=semantic(active, embedded), group=label,
+                            gain_profile=gain_profile,
                             summary=next(r for r in measurements["summary"] if r["algorithm"] == name),
                             zones=[r for r in measurements["zones"] if r["algorithm"] == name]))
         rows = archive.rows(record, name)

@@ -153,6 +153,7 @@ class Workbench:
                                                model_config=meta.get("model", {}), parameters=stats.get("parameters"),
                                                epoch=check.get("epoch"),
                                                status="archived", invalidation=invalidation,
+                                               is_evaluation_reference=meta["evaluation_protocol"] != "neural-training-validation-v1",
                                                model=model, dataset=meta["dataset_version"], mic_count=meta["mic_counts"][0],
                                                experiment_id=exp["experiment_id"], group_id=stats.get("group_id"),
                                                l1_weight=train.get("l1_weight", 0.1) if model == "spatialnet_small" else None,
@@ -213,7 +214,11 @@ class Workbench:
         rows = self.checkpoints(library=True, include_invalidated=include_invalidated)
         stages = {(stage["experiment_id"], stage["run_id"]): (series, stage)
                   for series in training_series(self.jobs, history=False, include_invalidated=True) for stage in series["stages"]}
-        owners = {entry["experiment_id"]: entry["number"] for entry in self.jobs.research().entries()}
+        training_weights = {(row["experiment_id"], row["id"], row["sha256"]) for row in rows
+                            if (row["experiment_id"], row["run_id"]) in stages and not row["invalidation"]}
+        rows = [row for row in rows if not row.get("is_evaluation_reference")
+                or (row["experiment_id"], row["id"], row["sha256"]) not in training_weights]
+        owners = {entry["experiment_id"]: entry for entry in self.jobs.research().entries()}
         groups = Groups(self.jobs).records()
         references = self.results.reference_details()
         evaluations = {}
@@ -240,7 +245,8 @@ class Workbench:
             series, stage = stages.get((row["experiment_id"], row["run_id"]), ({}, {}))
             row.update(
                 can_invalidate=managed.get(row["run_id"], {}).get("status") in ("archived", "pending", "failed", "publication_failed"),
-                experiment_number=owners.get(row["experiment_id"]),
+                experiment_number=owners.get(row["experiment_id"], {}).get("number"),
+                experiment_title=owners.get(row["experiment_id"], {}).get("title"),
                 group_name=groups.get(row["group_id"], {}).get("name"),
                 series_id=series.get("id", row["run_id"]), series_number=series.get("number"),
                 series_step=series.get("step"), series_date=series.get("stages", [stage])[-1].get("date", row["date"]),
@@ -589,7 +595,7 @@ class Workbench:
         return tasks
 
     def evaluation_rows(self, experiment, identifier, revision, algorithm, page):
-        from zonepick.experiments.evaluations import EvaluationArchive
+        from zonepick.experiments.evaluations import EvaluationArchive, timing_status_for
 
         archive = EvaluationArchive(self.archive, experiment)
         records = archive.revisions(identifier)
@@ -597,7 +603,9 @@ class Workbench:
         if not item or algorithm not in item["parts"] or page < 1:
             raise ValueError("无效的评测修订、算法或页码")
         rows = archive.rows(item, algorithm)
-        return dict(rows=rows[(page-1)*30:page*30], total=len(rows), timing=item["parts"][algorithm]["timing"])
+        part = item["parts"][algorithm]
+        return dict(rows=rows[(page-1)*30:page*30], total=len(rows), timing=part["timing"],
+                    timing_status=timing_status_for(part, rows))
 
     def scene_metrics(self, identifier, run, page, algorithm):
         import csv
@@ -606,10 +614,11 @@ class Workbench:
             raise ValueError("页码必须为正整数")
         path = self.export(identifier, run, "per_scene_metrics.csv")
         with path.open(encoding="utf-8", newline="") as stream:
-            rows = [row for row in csv.DictReader(stream)
-                    if not algorithm or row.get("algorithm") == algorithm]
+            reader = csv.DictReader(stream)
+            rows = [row for row in reader if not algorithm or row.get("algorithm") == algorithm]
+            columns = reader.fieldnames or []
         size = 30
-        return {"rows": rows[(page - 1) * size:page * size], "total": len(rows), "page_size": size}
+        return {"rows": rows[(page - 1) * size:page * size], "total": len(rows), "page_size": size, "columns": columns}
 
     def experiment(self, identifier):
         research = self.jobs.research().get(identifier, include_deleted=True)

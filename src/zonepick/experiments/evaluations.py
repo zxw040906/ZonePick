@@ -2,6 +2,7 @@
 import json
 import re
 from pathlib import Path
+from statistics import mean
 
 from zonepick.datasets.generate import digest
 from zonepick.evaluation.benchmark import summarize
@@ -11,6 +12,18 @@ from zonepick.regions.car_zones import ZONE_ORDER
 
 
 TIMING_FIELDS = ("rtf", "inference_rtf", "postprocess_rtf", "cache_seconds", "metric_seconds")
+
+
+def timing_status_for(part, rows):
+    if any(row.get("rtf") is not None for row in rows):
+        return "measured"
+    if any(value is not None for value in part.get("rtf", {}).values()):
+        return "legacy_unverified"
+    if any(row.get("postprocess_rtf") is not None for row in rows):
+        return "postprocess_only"
+    if any((row.get("cache_seconds") or 0) > 0 and not row.get("failure") for row in rows):
+        return "cache_only"
+    return "unmeasured"
 
 
 def evaluation_id(identity):
@@ -80,16 +93,20 @@ class EvaluationArchive:
         return output
 
     def describe(self, record):
-        rows = [row for name in record["parts"] for row in self.rows(record, name)]
-        timing_status = {
-            name: ("legacy_unverified" if any(value is not None for value in part["rtf"].values())
-                   and not any(row["rtf"] is not None for row in rows if row["algorithm"] == name)
-                   else "measured" if any(row["rtf"] is not None for row in rows if row["algorithm"] == name)
-                   else "unmeasured")
-            for name, part in record["parts"].items()
-        }
+        by_algorithm = {name: self.rows(record, name) for name in record["parts"]}
+        rows = [row for group in by_algorithm.values() for row in group]
+        timing_status = {name: timing_status_for(record["parts"][name], group)
+                         for name, group in by_algorithm.items()}
         metrics = tuple(name for name in METRICS if any(name in part["metrics"] for part in record["parts"].values()))
         summary, zones, _, _ = summarize(rows, record["parts"], (record["identity"]["mic_count"],), metrics)
+        timing = {}
+        for name, part in record["parts"].items():
+            timing[name] = {"timing_status": timing_status[name]}
+            for field in TIMING_FIELDS[1:]:
+                values = [value for value in part.get(field, {}).values() if value is not None]
+                timing[name][field] = mean(values) if values else None
+        for row in (*summary, *zones):
+            row.update(timing[row["algorithm"]])
         missing = [name for name in METRICS if any(name not in part["metrics"]
                    for part in record["parts"].values())]
         return {**record, "summary": summary, "zones": zones, "metrics": list(metrics),

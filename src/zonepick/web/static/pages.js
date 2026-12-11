@@ -1,16 +1,28 @@
+import {metrics as scoreMetrics, timingMetrics, displayMetric} from './evaluation-metrics.js';
+import {seriesLabel} from './models.js';
 import { experimentGroups } from './groups.js';
 import { algorithms, routes, markdown, description, editResearch, manageTags, confirmTrash } from './research.js';
 import { trainingCharts } from './training-charts.js';
 import { evaluationPanel, metricBars } from './evaluations.js';
 import {trainingConsole, storageConsole} from './console.js';
-import { $, api, archiveDownloadName, badge, chart, esc, hero, icon, note, num, options, panel, post, table, units, uri } from './ui.js';
+import { $, api, archiveDownloadName, badge, chart, compareExperiments, compareSeries, esc, experimentLabel, groupedOptions, hero, icon, naturalOrder, note, num, options, panel, post, table, units, uri } from './ui.js';
 
 const displayNames={aishell3:'AISHELL-3',librispeech:'LibriSpeech',dns_noise:'DNS 噪声',dns_rirs:'DNS RIR',mcvampire:'McVAMPIRE',cavemove:'CAVEMOVE'};
 const title = entry => entry.title || entry.name;
-const metrics = [
-  ['algorithm','算法',v=>algorithms[v]||v],['mic_count','MIC'],['si_sdr_db','SI-SDR (dB)',num],['si_sdri_db','SI-SDRi (dB)',num],
-  ['rtf','RTF',v=>num(v,4)],['failures','失败行']
-];
+const archiveLabels = Object.fromEntries([
+  ['algorithm','算法'],['mic_count','MIC'],['scene_id','场景'],['zone','区域'],['snr_db','混合 SNR (dB)'],
+  ['rows','行数'],['failures','失败行'],['failure','推理失败'],['perceptual_error','感知指标错误'],
+  ...scoreMetrics,...timingMetrics,['rtf','归档 RTF'],
+]);
+const numericArchiveFields=new Set([...scoreMetrics,...timingMetrics].map(([key])=>key));
+const archiveColumns = keys => [...new Set([
+  ...Object.keys(archiveLabels).filter(key=>keys.includes(key)),...keys,
+])].map(key=>[
+  key,archiveLabels[key]||key,key==='algorithm'?value=>algorithms[value]||value:
+    numericArchiveFields.has(key)
+      ?value=>displayMetric(key,value):undefined,
+]);
+const keysOf = rows => rows.flatMap(Object.keys);
 const empty = '当前归档没有保存该内容';
 const card = (name, label, value, detail) => `<section class="panel tint summary"><span class="tile-icon">${icon(name)}</span><div><h3>${esc(label)}</h3><strong class="value">${esc(value)}</strong><small>${esc(detail)}</small></div></section>`;
 const expCard = (entry, selected=false, path='/experiments') => `<a class="experiment-card ${selected?'selected':''}" data-nav href="${esc(uri(path,{id:entry.experiment_id}))}"><div class="row between"><strong>${esc(entry.number||entry.experiment_id)}</strong>${badge(entry.status)}</div><h3>${esc(title(entry))}</h3><small>${esc(entry.dataset_version)} · ${esc(routes[entry.route]||'公共研究')} · ${esc(entry.date)}</small></a>`;
@@ -80,7 +92,7 @@ export async function experiments(view, query, {evaluation=false}={}) {
   const path=evaluation?'/evaluations':'/experiments';
   const trash=query.get('trash')==='1';
   const catalog=await api('research',trash?{trash:1}:null);
-  const list=newest(catalog.experiments);
+  const list=[...catalog.experiments].sort(compareExperiments);
   const refresh=(id='')=>{const args=new URLSearchParams(id?{id}:{});if(trash)args.set('trash','1');
     history.replaceState({},'',uri(path,args));return experiments(view,args,{evaluation});};
   const filterKeys=[['route','科研路线'],['dataset_version','数据版本'],['algorithm','算法'],['mic_counts','MIC'],['status','状态']];
@@ -97,20 +109,22 @@ export async function experiments(view, query, {evaluation=false}={}) {
   <label>运行日期 <input id="filter-date" type="date" value="${esc(stored.date||'')}"></label></div></details></div>
   <div class="grid experiments"><div class="panel"><h2>实验列表 <small id="result-count"></small></h2><div class="stack" id="experiment-list"></div></div><div class="stack" id="experiment-detail"></div></div>`;
   const el=selector=>$(selector,view);
-  let selected=query.get('id') || list[0]?.experiment_id;
+  let selected=query.get('id') || list.at(-1)?.experiment_id;
   let requestId=0;
   let direct=Boolean(query.get('id')&&!linked&&!trash);
   async function show(id) {
     selected=id;
     const request=++requestId;
-    history.replaceState({},'',uri(path,trash?{id,trash:1}:{id}));
+    const focus=id===query.get('id')?Object.fromEntries(['stage','checkpoint','gain']
+      .filter(key=>query.has(key)).map(key=>[key,query.get(key)])):{};
+    history.replaceState({},'',uri(path,trash?{id,trash:1}:{id,...focus}));
     const target=el('#experiment-detail');
     target.innerHTML=note('正在读取实验…');
     try {
       const detail=await archive(id,true);
       if(request!==requestId||!view.isConnected)return;
       const entry=detail.experiment;
-      const groups=entry.number&&!trash?await api('research-groups',{id}).catch(()=>[]):[];
+      const groups=entry.number&&!trash?(await api('research-groups',{id}).catch(()=>[])).sort((a,b)=>naturalOrder(a.name,b.name)):[];
       if(request!==requestId||!view.isConnected)return;
       const groupNames=new Map(groups.map(group=>[group.id,group.name]));
       const best=compareRun(detail) || detail.runs.filter(run=>!run.invalidation).at(-1) || detail.runs.at(-1);
@@ -125,8 +139,9 @@ export async function experiments(view, query, {evaluation=false}={}) {
       </section>
       <div id="experiment-eval"></div>
       ${!trash&&entry.number?'<section class="panel" id="experiment-groups"></section>':''}
-      <div id="experiment-conclusions">${panel('folder','分析与结论','',(description(entry,['analysis','conclusion','next_steps','note'])||'')+
-        `<details ${entry.analysis?'':'open'}><summary>正式归档说明</summary>${markdown(detail.description)}</details>`)}</div>
+      <div id="experiment-conclusions">${panel('folder','分析与结论','',
+        description(entry,['analysis','conclusion','next_steps','note'])||
+        note(entry.number&&!trash?'可在「编辑实验」中填写分析与结论。':'暂无分析与结论。'))}</div>
       <section class="panel" id="experiment-training">
         <h2>训练记录与训练内验证</h2>
         ${detail.runs.filter(run=>run.metadata.evaluation_protocol==='neural-training-validation-v1').map(run=>{
@@ -164,7 +179,7 @@ export async function experiments(view, query, {evaluation=false}={}) {
         }
       }
       navigation.onclick=event=>{if(event.target.dataset.section)showSection(event.target.dataset.section);};
-      showSection(evaluation||query.has('checkpoint')||query.has('stage')?'eval':'overview');
+      showSection(evaluation||focus.checkpoint||focus.stage?'eval':'overview');
       if(el('#experiment-groups')) {
         const groups=el('#experiment-groups');
         experimentGroups(groups,entry).catch(error=>{groups.innerHTML=note(error.message,true);});
@@ -194,12 +209,13 @@ export async function experiments(view, query, {evaluation=false}={}) {
       bind('#research-restore',async()=>{await post('research-edit',{action:'restore',id,revision:entry.revision});history.replaceState({},'',uri('/experiments',{id}));await experiments(view,new URLSearchParams({id}));});
       function renderRun(run, target) {
         const rows=run['summary.csv']||[], matrix=run['crosstalk_matrix.json']||{};
+        const plotMetrics=scoreMetrics.filter(([key])=>rows.some(row=>num(row[key])!=='—'));
         const download=name=>uri('/api/v2/export',{id,run:run.metadata.run_id,file:name});
         target.innerHTML=`${run.invalidation?note('已失效 · '+run.invalidation.reason):''}${run.stage_review?panel('folder','阶段说明','',`${markdown(run.stage_review)}`):''}${rows.length||Object.keys(matrix).length?`<div class="grid two">
-        ${rows.length?panel('chart','算法表现','',`<div class="row"><label>指标 <select id="experiment-metric"><option value="si_sdr_db">SI-SDR</option><option value="si_sdri_db">SI-SDRi</option><option value="rtf">RTF</option></select></label><label>算法 <select id="experiment-algorithm">${options([['','全部算法'],...new Set(rows.map(row=>row.algorithm))])}</select></label></div><div id="experiment-chart"></div>`):''}
+        ${rows.length?panel('chart','算法表现','',`<div class="row"><label>指标 <select id="experiment-metric">${options(plotMetrics.map(([key,label])=>[key,key==='rtf'?archiveLabels.rtf:label]))}</select></label><label>算法 <select id="experiment-algorithm">${options([['','全部算法'],...new Set(rows.map(row=>row.algorithm))])}</select></label></div><div id="experiment-chart"></div>`):''}
         ${Object.keys(matrix).length?panel('chart','四区串扰','',`<select id="heat-condition" aria-label="串扰条件">${options(Object.keys(matrix))}</select><div id="heatmap"></div>`):''}</div>`:''}
-        ${rows.length?panel('chart','算法指标明细','',table(rows,metrics)):''}
-        ${run['per_zone_metrics.csv']?panel('chart','逐区指标','Four Zones',`<details><summary>展开逐区明细</summary>${table(run['per_zone_metrics.csv'],[['zone','区域'],...metrics])}</details>`):''}
+        ${rows.length?panel('chart','算法指标明细','',table(rows,archiveColumns(keysOf(rows)))):''}
+        ${run['per_zone_metrics.csv']?panel('chart','逐区指标','Four Zones',`<details><summary>展开逐区明细</summary>${table(run['per_zone_metrics.csv'],archiveColumns(['zone',...keysOf(run['per_zone_metrics.csv'])]))}</details>`):''}
         ${run.files.includes('per_scene_metrics.csv')?panel('chart','逐场景指标','Scene Metrics',`<details id="scene-metrics-detail"><summary>展开分页明细</summary><div id="scene-metrics-table"></div><div class="row"><button id="scene-metrics-prev">上一页</button><span id="scene-metrics-page"></span><button id="scene-metrics-next">下一页</button></div></details>`):''}
         ${run.history?.length?`<div class="grid two">
           ${panel('chart','训练与验证损失','',chart(run.history,{x:'step',y:'loss',group:'split',label:'累计步',unit:'Loss',numeric:true}))}
@@ -214,7 +230,8 @@ export async function experiments(view, query, {evaluation=false}={}) {
         const metric=el('#experiment-metric'), heat=el('#heat-condition'), algorithm=el('#experiment-algorithm');
         if(metric){
           const plot=()=>{
-            const unit=metric.selectedOptions[0].text;
+            const unit=metric.selectedOptions[0]?.text;
+            if(!unit){el('#experiment-chart').innerHTML=note('此归档暂无可绘制的指标。');return;}
             const multiple=new Set(rows.map(row=>row.mic_count)).size>1;
             const selected=rows.filter(row=>!algorithm.value||row.algorithm===algorithm.value);
             el('#experiment-chart').innerHTML=multiple?chart(selected,{y:metric.value,unit})
@@ -237,7 +254,7 @@ export async function experiments(view, query, {evaluation=false}={}) {
             try {
               const data=await api('scene-metrics',{id,run:run.metadata.run_id,page,algorithm:algorithm?.value||''});
               if(current!==token || !target.isConnected)return;
-              target.innerHTML=table(data.rows,[['scene_id','场景'],['zone','区域'],['snr_db','SNR',num],...metrics]);
+              target.innerHTML=table(data.rows,archiveColumns(data.columns));
               el('#scene-metrics-page').textContent=`第 ${page} 页 · ${data.total} 行`;
               previous.disabled=page<=1;next.disabled=page*data.page_size>=data.total;
             }catch(error){if(current===token)target.innerHTML=note(error.message,true);}
@@ -247,7 +264,7 @@ export async function experiments(view, query, {evaluation=false}={}) {
         }
       };
       evaluationPanel(el('#experiment-eval'),entry,{
-        initialStage:query.get('stage'),initialCheckpoint:query.get('checkpoint'),
+        initialStage:focus.stage,initialCheckpoint:focus.checkpoint,initialGain:focus.gain,
         runs:detail.runs,preferredRun:best?.metadata.run_id,groupNames,renderRun,readOnly:trash,
         reloadRuns:async()=> (await archive(id,true)).runs,
       });
@@ -274,7 +291,7 @@ export async function experiments(view, query, {evaluation=false}={}) {
 }
 export async function training(view, query) {
   const list=await archiveList();
-  const entries=newest(list).filter(e=>e.evaluation_protocol.startsWith('neural-training') ||
+  const entries=[...list].sort(compareExperiments).filter(e=>e.evaluation_protocol.startsWith('neural-training') ||
     e.evaluation_protocol==='spatialnet-cpu-contract-v1');
   let detail, archiveRequest=0;
   view.innerHTML=hero('模型训练','Training','配置并启动训练，查看指标与保存实验。')+
@@ -309,7 +326,14 @@ export async function training(view, query) {
   }
   function filterSeries() {
     const filtered=seriesList.filter(item=>item.visibility===seriesScope.value);
-    seriesSelect.innerHTML=options(filtered.map(item=>[item.id,` ${[numberOf(list,item.stages.at(-1).experiment_id)||'本地训练',item.group_name,item.number==null?'':`S${String(item.number).padStart(2,'0')}`,algorithms[item.model]||item.model].filter(Boolean).join(' · ')} · ${item.step} 步 · ${item.stages.at(-1).date.slice(0,10)}`]),seriesSelect.value);
+    const named=filtered.map(item=>{
+      const last=item.stages.at(-1);
+      const source=list.find(entry=>entry.experiment_id===last.experiment_id);
+      return {id:item.id,experiment_number:source?.number,experiment_title:source?.title||'本地训练',
+        group_name:item.group_name,group_id:last.group_id,series_number:item.number,
+        model:item.model,series_step:item.step,series_date:last.date,training_calibration:last.config?.training_calibration};
+    }).sort(compareSeries);
+    seriesSelect.innerHTML=groupedOptions(named.map(row=>[experimentLabel(row),row.id,seriesLabel(row)]),seriesSelect.value);
     renderSeries();
   }
   async function refreshSeries() {
@@ -327,7 +351,12 @@ export async function training(view, query) {
       if (request!==archiveRequest) return;
       detail=next;
       const selected=detail?.runs.findLast(r=>r.history?.length && r.metadata.checkpoint) || detail?.runs.at(-1);
-      select.innerHTML=options(detail?.runs.map(r=>r.metadata.run_id)||[],selected?.metadata.run_id);
+      select.innerHTML=options(detail.runs.map(run=>{
+        const meta=run.metadata, stats=run['statistics.json']||{};
+        const step=stats.end_step??meta.training_steps;
+        return [meta.run_id,[stats.group_name,step==null?'独立评测或诊断':`累计 ${step.toLocaleString()} 步`,meta.date]
+          .filter(Boolean).join(' · ')];
+      }),selected?.metadata.run_id);
       render();
     } catch(error) {
       if (request===archiveRequest) $('#training-content',view).innerHTML=note(error.message,true);
@@ -335,7 +364,7 @@ export async function training(view, query) {
   }
   function filterArchives() {
     const visible=entries.filter(item=>research(item)===(seriesScope.value==='research'));
-    archiveSelect.innerHTML=options(visible.map(item=>[item.experiment_id,(item.number||item.experiment_id)+' · '+title(item)]),archiveSelect.value);
+    archiveSelect.innerHTML=options(visible.map(item=>[item.experiment_id,experimentLabel(item)]),archiveSelect.value);
     return loadArchive();
   }
   archiveSelect.onchange=loadArchive;
@@ -344,14 +373,14 @@ export async function training(view, query) {
     if(!run){target.innerHTML=note('暂无历史训练');return;}
     const meta=run.metadata, stats=run['statistics.json']||{}, history=run.history||[];
     const rows=detail.runs.filter(r=>r.metadata.checkpoint).map(r=>({id:r.metadata.checkpoint.id,step:r['statistics.json']?.best_checkpoint_step??r.metadata.training_steps,val:r['statistics.json']?.best_val_loss??r['statistics.json']?.last_val_loss,date:r.metadata.date}));
-    target.innerHTML=`<div class="grid training-top">${card('folder','运行与状态',meta.run_id,meta.status)}${card('db','数据版本与布局',meta.dataset_version,`${meta.mic_counts.join('/')} MIC`)}${card('cpu','模型与设备',meta.model?.name||'—',meta.environment.gpu||meta.environment.device)}</div>
-    <div class="grid two">${panel('chart','训练 / 验证损失','Train / Val Loss',chart(history,{x:'step',y:'loss',group:'split',label:'Optimizer Step',unit:'Loss'}))}
-    ${panel('target','训练记录','Run Summary',table([
+    target.innerHTML=`<div class="grid training-top">${card('folder','运行与状态',meta.run_id,({completed:'已完成',failed:'失败',running:'运行中',invalidated:'已失效'})[meta.status]||meta.status)}${card('db','数据版本与布局',meta.dataset_version,`${meta.mic_counts.join('/')} MIC`)}${card('cpu','模型与设备',meta.model?.name||'—',meta.environment.gpu||meta.environment.device)}</div>
+    <div class="grid two">${panel('chart','训练 / 验证损失','',chart(history,{x:'step',y:'loss',group:'split',label:'优化步数',unit:'损失'}))}
+    ${panel('target','训练记录','',table([
       {metric:'实际优化步',value:stats.train_steps ?? meta.training_steps},{metric:'验证损失',value:num(stats.last_val_loss,5)},
       {metric:'GPU 峰值显存',value:units(stats.device_memory_peak_bytes)},{metric:'参数量',value:stats.parameters},
       {metric:'耗时',value:stats.elapsed_s==null?'—':`${num(stats.elapsed_s)} s`},{metric:'失败原因',value:stats.failure}
     ],[['metric','记录'],['value','值']]))}</div>
-    <div class="grid two">${panel('folder','历史检查点','Checkpoints',table(rows,[['id','检查点 ID'],['step','Step'],['val','Val Loss',v=>num(v,5)],['date','日期']]))}
+    <div class="grid two">${panel('folder','历史检查点','',table(rows,[['id','检查点 ID'],['step','步数'],['val','验证损失',v=>num(v,5)],['date','日期']]))}
     ${panel('layers','TensorBoard 与试听','Monitoring',`<p>当前历史训练未保存逐阶段试听音频。</p><p><a data-nav href="${esc(uri('/scene',{dataset:meta.dataset_version,split:'val',mic:meta.mic_counts[0],algorithm:meta.model?.name||'neural_baseline_v0',checkpoint:meta.checkpoint?.id||''}))}">在验证集试听本地检查点 →</a></p><details><summary>启动 TensorBoard 与 SSH 转发</summary><pre>tensorboard --logdir runs --host 127.0.0.1 --port 6006
 在 VS Code Remote-SSH 的“端口”标签转发 6006，再访问本地 http://127.0.0.1:6006</pre></details>`)}</div>`;
   }
@@ -359,9 +388,9 @@ export async function training(view, query) {
     const block=$('#live-training',view);
     try {
       const {training: active}=await api('system');
-      block.innerHTML=panel('target','训练进度','Training Progress',active?`<p>${esc(active.run_id)} · Step ${active.step} / ${active.target_step}</p><progress max="${active.target_step}" value="${active.step}"></progress><p>${esc(active.model)} · ${esc(active.dataset)} · GPU ${esc(active.gpu_uuid || active.device)} · ${esc(active.precision)}</p>
-      <small>Epoch ${active.epoch} · ${num(active.speed)} step/s · ETA ${num(active.eta,1)} s</small>
-      <p>Train Loss ${num(active.loss,5)} · Val Loss ${num(active.validation_loss,5)} · Val SI-SDR ${num(active.val_si_sdr_db)} dB · SI-SDRi ${num(active.val_si_sdri_db)} dB · 空区功率 ${num(active.val_empty_power,6)}</p>
+      block.innerHTML=panel('target','训练进度','Training Progress',active?`<p>${esc(active.run_id)} · 步数 ${active.step} / ${active.target_step}</p><progress max="${active.target_step}" value="${active.step}"></progress><p>${esc(active.model)} · ${esc(active.dataset)} · GPU ${esc(active.gpu_uuid || active.device)} · ${esc(active.precision)}</p>
+      <small>Epoch ${active.epoch} · ${num(active.speed)} step/s · 预计剩余 ${num(active.eta,1)} 秒</small>
+      <p>训练损失 ${num(active.loss,5)} · 验证损失 ${num(active.validation_loss,5)} · 验证 SI-SDR ${num(active.val_si_sdr_db)} dB · SI-SDRi ${num(active.val_si_sdri_db)} dB · 空区功率 ${num(active.val_empty_power,6)}</p>
       <p>LR ${num(active.lr,6)} · 梯度范数 ${num(active.gradient_norm)} · 峰值显存 ${units(active.device_memory_peak_bytes)} · ${num(active.step_seconds,3)} s/step</p>
       <small>最佳检查点 ${esc(active.best_checkpoint)}</small>`:note('当前未检测到 ZonePick 活动训练。下方为历史运行。'));
     }catch(error){block.innerHTML=note(error.message,true);}
@@ -376,11 +405,11 @@ export async function datasets(view) {
   const data=await api('datasets');
   view.innerHTML=hero('数据集管理','Datasets','检查原始资源、生成规模和划分完整性。')+
   `<div class="grid two">${panel('db','核心原始资源','Raw Resources',table(Object.entries(displayNames).map(([id,name])=>({name,state:data.resources.find(item=>item.id===id)?.available?'目录可用':'未配置或不可用'})),[['name','来源'],['state','状态']]))}
-  ${panel('target','Benchmark 进度','Dataset Versions',datasetProgress(data))}</div>
+  ${panel('target','数据集生成进度','Dataset Versions',datasetProgress(data))}</div>
   <div class="grid two">${data.versions.map(v=>{
     const q=v.quality,c=v.config;
     return panel('db',v.id,c.domain,`<p class="row"><span class="chip">${q.scenes} 场景</span><span class="chip">${c.sample_rate} Hz</span><span class="chip">${num(c.samples/c.sample_rate,1)} s / 场景</span><span class="chip">${units(q.bytes)}</span></p>
-    ${table(Object.entries(c.counts).map(([split,count])=>({split,count,speakers:q.speakers?.[split]})),[['split','划分'],['count','场景数'],['speakers','说话人']])}
+    ${table(Object.entries(c.counts).map(([split,count])=>({split,count,speakers:q.speakers?.[split]})),[['split','划分',value=>({train:'训练集',val:'验证集',test:'测试集'})[value]||value],['count','场景数'],['speakers','说话人']])}
     <p class="muted">平均活动 ${q.activity_mean==null?'—':num(q.activity_mean*100,1)+'%'} · 平均重叠 ${q.overlap_mean==null?'—':num(q.overlap_mean*100,1)+'%'}</p><p class="muted">语言分布 ${Object.entries(q.languages||{}).map(([key,value])=>`${esc(key)} ${value}`).join(' · ')}</p>
     <p class="muted">说话人交集 ${esc(q.speaker_overlap)} · 语音交集 ${esc(q.speech_path_overlap)} · 噪声交集 ${esc(q.noise_recording_overlap)}</p>
     <a data-nav href="${esc(uri('/scene',{dataset:v.id,split:'test',scene:'test-000000'}))}">浏览场景 →</a>`);

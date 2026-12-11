@@ -56,6 +56,23 @@ export const options = (items, selected) => items.map(item => {
   const [id,label] = Array.isArray(item) ? item : [item,item];
   return `<option value="${esc(id)}" ${String(id) === String(selected) ? 'selected' : ''}>${esc(label)}</option>`;
 }).join('');
+export const naturalOrder = (a='',b='') => (a||'').localeCompare(b||'','zh-CN',{numeric:true});
+const experimentNumber = row => row.number||row.experiment_number||'';
+export const compareExperiments = (a,b) => Number(!experimentNumber(a))-Number(!experimentNumber(b))||
+  naturalOrder(experimentNumber(a),experimentNumber(b));
+export const experimentLabel = row => [experimentNumber(row)||'未归属实验',row.title||row.experiment_title].filter(Boolean).join(' · ');
+export const compareSeries = (a,b) => compareExperiments(a,b)||
+  Number(!a.group_name)-Number(!b.group_name)||naturalOrder(a.group_name,b.group_name)||
+  (a.series_number??Infinity)-(b.series_number??Infinity)||naturalOrder(a.series_date||a.date,b.series_date||b.date);
+export function groupedOptions(items, selected) {
+  const groups=new Map();
+  for(const [group,value,label] of items) {
+    if(!groups.has(group))groups.set(group,[]);
+    groups.get(group).push([value,label]);
+  }
+  return [...groups].map(([label,choices])=>
+    `<optgroup label="${esc(label)}">${options(choices,selected)}</optgroup>`).join('');
+}
 export const table = (rows, columns) => rows.length ? `<div class="table-wrap"><table><thead><tr>${columns.map(([,label])=>`<th>${esc(label)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${columns.map(([key,,format])=>`<td>${esc(format ? format(row[key]) : row[key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : note('暂无记录');
 const colors = ['#3768f7','#8858f4','#1f9d77','#d58123','#74839e'];
 export function chart(rows, {x='mic_count', y='si_sdr_db', group='algorithm', label='MIC 数量', unit='SI-SDR (dB)', numeric=false, breakBy=null, domain=null, width=800} = {}) {

@@ -174,7 +174,7 @@ export async function scene(view, query) {
   const library = await api('models');
   const variantsFor=checkpoint=>[...new Map(library.filter(row=>row.id===checkpoint)
     .flatMap(row=>row.inference_variants||[]).map(variant=>[variant.id,variant])).values()];
-  const outputChoices=checkpoint=>[['deployment','完整模型'],...variantsFor(checkpoint).map(row=>[row.id,variantName(row)])];
+  const outputChoices=checkpoint=>[['deployment','完整模型'],...variantsFor(checkpoint).map(row=>[row.id,variantName(row,library)])];
   if(query.has('checkpoint')&&!query.has('output_mode'))state.output_mode='deployment';
   if(!outputChoices(state.checkpoint).some(([key])=>key===state.output_mode))state.output_mode='deployment';
   delete state.calibration_id;
@@ -182,7 +182,7 @@ export async function scene(view, query) {
   let detail, token=0, perspective=false, showAll=false, channel, abKind='mixture', abZone='FL', comparison, abSide='B', playbackVolume=1;
   view.innerHTML += `<div class="panel toolbar">
   <label>数据集 <select id="dataset">${options(available.map(v=>v.id),state.dataset)}</select></label>
-  <label>数据划分 <select id="split">${options(splits,state.split)}</select></label>
+  <label>数据划分 <select id="split">${options(splits.map(value=>[value,({train:'训练集',val:'验证集',test:'测试集'})[value]||value]),state.split)}</select></label>
   <label>Scene ID <input id="scene-id" list="scene-list" value="${esc(state.scene)}" size="15"><datalist id="scene-list"></datalist></label>
   <button id="scene-find">查找</button><button id="scene-random">随机场景</button>
   <div class="field">MIC 布局 <span class="segments" id="mic-buttons"></span></div>
@@ -239,7 +239,7 @@ export async function scene(view, query) {
       ['重叠率',detail.overlap==null?'—':`${num(detail.overlap*100,1)}%`],['RIR',detail.rir?`${detail.rir.backend} · α ${detail.rir.absorption}`:'—'],['噪声来源',detail.noise || '无'],['仿真域',detail.config.domain],['评价参考',detail.config.evaluation_protocol]
     ].map(([name,value])=>({name,value}));
     const variant=variantsFor(state.checkpoint).find(item=>item.id===state.output_mode);
-    const outputName=variant?variantName(variant):'完整模型';
+    const outputName=variant?variantName(variant,library):'完整模型';
     const source=candidates.find(row=>row.id===state.checkpoint);
     const flow=choose&&source?inferenceFlow(source.model,variant?.operation==='ablate'?null:
       variant?outputName:source.training_calibration?'内置固定增益':null):'';

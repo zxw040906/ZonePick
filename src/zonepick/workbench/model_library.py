@@ -5,7 +5,8 @@ from statistics import mean
 import numpy as np
 
 from zonepick.datasets.generate import digest
-from zonepick.evaluation.incremental import file_sha
+from zonepick.evaluation.incremental import METRICS, file_sha
+from zonepick.experiments.evaluations import timing_status_for
 
 
 def snapshot_role(identifier):
@@ -39,12 +40,12 @@ def assessment(archive, record, *, include_values=False):
     part = record["parts"].get(model)
     if not part:
         return None
-    rows = [row for row in archive.rows(record, model) if not row["failure"]]
+    archived_rows = archive.rows(record, model)
+    rows = [row for row in archived_rows if not row["failure"]]
     condition = {key: value for key, value in identity.items() if key not in
                  ("experiment", "stage", "weight_sha256", "model")}
     metrics = {}
-    for key in ("si_sdr_db", "si_sdri_db", "stoi", "pesq_wb", "empty_power",
-                "output_snr_db", "sd_sdr_db", "rms_error", "polarity_reversed", "rtf"):
+    for key in ("si_sdr_db", "si_sdri_db", "empty_power", "rtf", "target_gain", "multi_sir_db", *METRICS):
         values = {(row["scene_id"], row["zone"]): row[key] for row in rows
                   if row.get(key) is not None and isfinite(row[key])}
         protocol = part.get("metric_versions", {}).get(key)
@@ -70,6 +71,7 @@ def assessment(archive, record, *, include_values=False):
                 processing={key: identity[key] for key in ("postprocess", "output_processing") if key in identity},
                 scenes=len(identity["scene_ids"]), reference=identity["reference"],
                 channels=identity["channel_ids"], protocol=identity["protocol"], metrics=metrics,
+                timing_status=timing_status_for(part, archived_rows),
                 date=record["run_id"][:10] if record["run_id"][:4].isdigit() else None)
 
 

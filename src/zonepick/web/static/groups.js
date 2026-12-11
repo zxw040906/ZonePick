@@ -1,6 +1,6 @@
 import { bindTrainingCalibration } from './calibration.js';
 import { trainingComponents } from './training-components.js';
-import { $, api, esc, note, options, post, uri } from './ui.js';
+import { $, api, esc, naturalOrder, note, options, post, uri } from './ui.js';
 import { mountModelPicker } from './models.js';
 
 const budgets=[['steps','新增步数'],['epochs','Epoch 上限'],['lr_decay','学习率衰减','any'],
@@ -12,6 +12,7 @@ export async function experimentGroups(container, entry) {
   const id=entry.experiment_id;
   const [groups, library, settings, calibrations]=await Promise.all([api('research-groups',{id}),api('models'),api('training-settings'),api('calibrations')]);
   if(!container.isConnected)return;
+  groups.sort((a,b)=>Number(a.archived)-Number(b.archived)||naturalOrder(a.name,b.name));
   container.innerHTML=`<h2>实验组</h2>
     ${groups.length?'':note('既有实验记录归入默认组。')}
     ${groups.map(group=>`<article class="group-row"><div class="group-identity"><h3>${esc(group.name)}</h3>
@@ -45,7 +46,7 @@ export async function experimentGroups(container, entry) {
       <label>数据集 <select name="dataset">${options(settings.datasets.map(row=>row.id),config.dataset)}</select></label>
       <label>模型 <select name="model_name">${options(Object.keys(settings.models),config.model_name)}</select></label>
       <label>MIC <select name="mic_count">${options(settings.models[config.model_name]||[8],config.mic_count??8)}</select></label>
-      <label>尺度恢复 <select name="training_calibration"></select></label><p data-calibration-summary></p>
+      <label>训练内固定增益 <select name="training_calibration"></select></label><div data-calibration-summary></div>
       <label>SpatialNet L1 权重 <input name="l1_weight" type="number" step="any" min="0" value="${config.l1_weight??0.1}" required></label>
       <label>批大小 <input name="batch_size" type="number" min="1" value="${config.batch_size??2}" required></label>
       <label>学习率 <input name="lr" type="number" min="0" step="any" value="${config.lr??0.001}" required></label>
@@ -62,11 +63,15 @@ export async function experimentGroups(container, entry) {
     dialog.onclose=()=>dialog.remove();
     $('[data-cancel]',dialog).onclick=()=>dialog.close();
     const fields=$('form',dialog).elements;
-    const calibration=bindTrainingCalibration(dialog,calibrations,()=>({
+    const calibration=bindTrainingCalibration(dialog,calibrations,library,()=>({
       sha:library.find(row=>row.id===fields.warm_start.value)?.sha256,
+      dataset:fields.dataset.value,mic:Number(fields.mic_count.value),
+      modelName:fields.model_name.value,
     }));
     fields.training_calibration.addEventListener('change',calibration.update);
     fields.warm_start.addEventListener('change',calibration.update);
+    fields.dataset.addEventListener('change',calibration.update);
+    fields.mic_count.addEventListener('change',calibration.update);
     mountModelPicker(fields.warm_start,library.filter(row=>row.exists&&!row.integrity_error),
       {empty:'随机初始化',value:config.warm_start || ''});
     calibration.apply(config.training_calibration);
@@ -75,6 +80,7 @@ export async function experimentGroups(container, entry) {
     fields.model_name.onchange=()=>{
       components.update();
       fields.mic_count.innerHTML=options(settings.models[fields.model_name.value],fields.mic_count.value||8);
+      calibration.update();
     };
     $('form',dialog).onsubmit=async event=>{
       event.preventDefault();
