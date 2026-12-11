@@ -1,3 +1,5 @@
+import {zoneGrid} from './zones.js';
+import {inferenceFlow, variantName} from './inference.js';
 import { calibrationPanel, outputLabel } from './calibration.js';
 import { $, api, chart, esc, hero, note, options, post, table, uri } from './ui.js';
 import { envelope } from './time-series.js';
@@ -177,7 +179,7 @@ export async function models(view, query = new URLSearchParams()) {
       const row=weight.aliases[0];
       for(const evaluation of row.evaluations || []) {
         if(selection.protocol&&evaluation.protocol!==selection.protocol)continue;
-        if(selection.output&&evaluation.output_mode!==selection.output)continue;
+        if(selection.output?evaluation.output_mode!==selection.output:!evaluation.model_output)continue;
         const score=evaluation.metrics[metric()];
         if(!score)continue;
         if(!cohorts.has(score.condition))cohorts.set(score.condition,{evaluation,points:[]});
@@ -211,7 +213,7 @@ export async function models(view, query = new URLSearchParams()) {
           <span>检查点 ${weights.length} · 已评测 ${weights.filter(w=>w.aliases.some(r=>r.evaluations?.length)).length}</span>
           ${best==null?'':`<strong>${esc(metricLabels[metric()])} ${valueLabel(best)} · ${cohort.evaluation.scenes} 场景</strong>`}
         </div>
-        ${row.training_calibration?'<small>训练内固定增益</small>':''}
+        ${inferenceFlow(family(row),row.training_calibration?'内置固定增益':null)}
         <details><summary>训练条件</summary><small>${esc(structure(row))} · ${esc(loss(row)||'训练损失未记录')}
           ${row.configuration?.seed==null?'':` · 随机种子 ${row.configuration.seed}`}
           · 最近训练 ${esc(row.series_date||row.date)}${lastEvaluation?` · 最近正式评测 ${esc(lastEvaluation)}`:''}</small></details>
@@ -390,19 +392,26 @@ export async function models(view, query = new URLSearchParams()) {
     const row=weight?.aliases.find(r=>r.id===checkpoint);
     if(!row){host.innerHTML='';return;}
     const scene=uri('/scene',{dataset:row.dataset,mic:row.mic_count,algorithm:row.model,checkpoint:row.id,split:'val'});
-    const evaluation=uri('/experiments',{id:row.experiment_id||'',stage:row.run_id,checkpoint:row.id});
+    const evaluation=uri('/evaluations',{id:row.experiment_id||'',stage:row.run_id,checkpoint:row.id});
     const train=uri('/training',{pretrained:row.id});
     const resume=uri('/training',{resume:row.id,experiment:row.experiment_id||'',group:row.group_id||''});
     const comparisonKey=JSON.stringify([active.key,row.id,row.sha256]);
     const keyMetrics=['si_sdr_db','si_sdri_db','output_snr_db','rms_error','polarity_reversed','stoi'];
     const format=(key,val)=>key==='polarity_reversed'?new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:2}).format(val):valueLabel(val);
     const evaluationRows=row.evaluations.map(ev=>({
-      label:outputLabel(ev.output_mode), scope:`${ev.split} · ${ev.scenes} 场景 · 修订 ${ev.revision}`,
+      label:ev.model_output?'完整模型':outputLabel(ev.output_mode), scope:`${ev.split} · ${ev.scenes} 场景 · 修订 ${ev.revision}`,
       ...Object.fromEntries(keyMetrics.map(key=>[key,ev.metrics[key]?format(key,ev.metrics[key].value):'未评测'])),
     }));
     host.innerHTML=`<h3>检查点详情 · ${stepLabel(row)}</h3>
       <label>文件身份 <select id="model-alias">${options([...new Map(weight.aliases.map(r=>[r.id,`${checkpointRole(r.role)} · ${stepLabel(r)}`]))],row.id)}</select></label>
       <p>${esc(status(row))} · ${row.training_calibration?'训练内固定增益已启用':'模型默认输出来自主体网络'}</p>
+      ${inferenceFlow(family(row),row.training_calibration?'内置固定增益':null)}
+      ${row.training_calibration?`<details><summary>内置四区增益 · 冻结参数</summary>
+        ${zoneGrid((_,index)=>esc(row.training_calibration.gains[index]))}</details>`:''}
+      ${row.inference_variants?.length?`<details><summary>独立推理方案（${row.inference_variants.length}）</summary>
+        ${row.inference_variants.map(variant=>`<div><strong>${esc(({ablate:'消融内置固定增益',append:'附加模块',replace:'替换内置固定增益'})[variant.operation])}</strong>
+          ${inferenceFlow(family(row),variant.operation==='ablate'?null:variantName(variant))}
+          <a data-nav href="${esc(scene+'&output_mode='+encodeURIComponent(variant.id))}">试听此方案</a></div>`).join('')}</details>`:''}
       ${row.invalidation?note('已失效 · '+row.invalidation.reason):''}
       <div class="row">${!trash&&usable(row)?`<a data-nav href="${esc(scene)}">场景试听</a><a data-nav href="${esc(train)}">预训练初始化</a>
       <button id="model-pin">${row.pinned?'取消固定':'固定常用模型'}</button>`:''}

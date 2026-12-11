@@ -25,9 +25,9 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js"}
-WORKBENCH_REVISION = "B17"
-PAGES = {"/", "/scene", "/experiments", "/training", "/models", "/datasets", "/system"}
+STATIC_FILES = {"index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js", "inference.js", "zones.js"}
+WORKBENCH_REVISION = "B18"
+PAGES = {"/", "/scene", "/experiments", "/evaluations", "/training", "/models", "/datasets", "/system"}
 
 
 def list_scenarios():
@@ -595,13 +595,23 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             attachment_args = lambda: [data["id"], data["options"], data.get("scene", "val-000000")]
             from zonepick.workbench.groups import Groups
 
-            from zonepick.workbench.evaluation_profiles import Collections, Protocols, classical_preview, preview, scene_labels
+            from zonepick.workbench.evaluation_profiles import Collections, Protocols, classical_preview, preview, restore_collection, scene_labels
+
+            from zonepick.workbench.inference_variants import Variants, options as inference_options
 
             def evaluation_preview():
+                data["workflow"] = data.get("workflow") or "regular"
                 result = classical_preview(jobs, data) if data.get("classical") else preview(jobs, data)
                 if data.get("include_scenes") and result["controls"]:
                     result["scenes"] = scene_labels(jobs, result["controls"])
                 return result
+
+            def start_batch():
+                data["workflow"] = data.get("workflow") or "regular"
+                resolved = preview(jobs, data)
+                if not resolved["can_submit"] or data.get("preview_digest") != resolved["preview_digest"]:
+                    raise ValueError("请核验当前方案并重新预览")
+                return start(workbench, "evaluation-batch", data)
 
             def start_classical():
                 expected = data.get("preview_digest")
@@ -624,11 +634,14 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 "calibration-preview": lambda: calibration_preview(jobs, data),
                 "evaluation-preview": evaluation_preview,
                 "evaluation-profiles": lambda: Protocols(jobs).mutate(data),
-                "evaluation-collections": lambda: Collections(jobs).mutate(data),
+                "evaluation-collections": lambda: (restore_collection(jobs, data["id"], data["collection"])
+                                                   if data["action"] == "copy" else Collections(jobs).mutate(data)),
                 "evaluation-cancel": lambda: cancel_pending(workbench, data["task"]),
                 "calibration-fit": lambda: start(workbench, "calibration-fit", data),
                 "evaluation-edit": lambda: workbench.edit_evaluation(data),
-                "research-evaluate-batch": lambda: start(workbench, "evaluation-batch", data),
+                "research-evaluate-batch": start_batch,
+                "inference-variants": lambda: (Variants(jobs).register(data) if data.get("model")
+                                               else Variants(jobs).list(data["id"])),
                 "research-model-comparison": lambda: workbench.model_comparison(data),
                 "model-pin": lambda: workbench.results.pin_model(data),
                 "research-groups": lambda: Groups(jobs).mutate(data),
@@ -643,8 +656,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 "experiment-evaluate": lambda: jobs.evaluate_experiment(
                     data["id"], data["stage"], data["role"], data["split"], data["start"], data["limit"],
                     data["metrics"], data.get("force", False), data.get("sha256"), data.get("checkpoint"),
-                    calibrated=data.get("calibrated", False), output_mode=data.get("output_mode"),
-                    calibration_id=data.get("calibration_id")),
+                    **inference_options(jobs, data["id"], data)),
                 "training-attachments": lambda: start(workbench, "attachments", attachment_args()) if background else results.add_attachments(*attachment_args()),
                 "training-save-preview": lambda: results.preview(data["id"], data["options"]),
                 "training-save": lambda: start(workbench, "save", data) if background else results.save(data["id"], **{k: v for k, v in data.items() if k != "id"}),
@@ -662,7 +674,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
 
         def do_POST(self):
             path = urlsplit(self.path).path
-            if (path in ("/api/v2/experiment-evaluate", "/api/v2/model-pin", "/api/v2/evaluation-edit")
+            if (path in ("/api/v2/experiment-evaluate", "/api/v2/model-pin", "/api/v2/evaluation-edit", "/api/v2/inference-variants")
                     or path.startswith(("/api/v2/training-", "/api/v2/storage-", "/api/v2/research-", "/api/v2/evaluation-", "/api/v2/calibration-"))):
                 try:
                     self._local_action(path.rsplit("/", 1)[-1])

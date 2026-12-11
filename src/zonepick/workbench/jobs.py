@@ -636,7 +636,7 @@ class Jobs:
                 config=dict(dataset=dataset, model_name="identity", mic_count=mic),
                 resolved=dict(dataset=str(directory), limit=limit)))
 
-    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None, *, calibrated=False, output_mode=None, calibration_id=None):
+    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None, *, calibrated=False, output_mode=None, calibration_id=None, expected_evaluation_id=None):
         from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
         from zonepick.workbench.evaluations import build_plan
 
@@ -648,6 +648,8 @@ class Jobs:
                           output_mode=output_mode, calibration_id=calibration_id)
         identity = plan["identity"]
         identifier = evaluation_id(identity)
+        if expected_evaluation_id is not None and identifier != expected_evaluation_id:
+            raise ValueError("实际方案与已核验的评测计划不一致")
         with lock(self.root / ".jobs.lock"):
             self.ensure_checkpoint_active(plan["checkpoint_id"])
             existing = next((job for job in self.list() if job.get("evaluation_id") == identifier

@@ -6,10 +6,10 @@
 <link rel="stylesheet" href="/static/app.css">
 <script type="module" src="/static/app.js"></script>
 </head>
-<body>
-<aside id="sidebar"></aside>
+<body data-lg-role="stage">
+<aside id="sidebar" data-lg-role="rail"></aside>
 <div class="workspace">
-<header id="topbar" aria-label="工作台工具栏">
+<header id="topbar" data-lg-role="dock" aria-label="工作台工具栏">
   <div id="project-status" aria-label="项目状态"></div>
   <div class="appearance">
     <button id="tasks-button">任务中心</button>
@@ -17,7 +17,7 @@
     <label class="density-control"><input type="checkbox" id="density"> 紧凑</label>
   </div>
 </header>
-<main id="content" aria-live="polite"></main>
+<main id="content" data-lg-role="focus" aria-live="polite"></main>
 </div>
 </body>
 </html>

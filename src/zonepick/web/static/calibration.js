@@ -1,3 +1,4 @@
+import {zoneGrid} from './zones.js';
 import { $, api, esc, options, post, waitAction } from './ui.js';
 
 export const outputModes = [
@@ -44,9 +45,8 @@ export async function calibrationPanel(root, models, modelLabel, profileName) {
     listing.innerHTML=rows.map(({profile:p,id})=>{
       const weight=models.find(m=>m.id===p.checkpoint_id&&m.sha256===p.binding.weight_sha256)
         ||models.find(m=>m.sha256===p.binding.weight_sha256);
-      const gains=p.gains.map((gain,index)=>`<div><dt>${['FL','FR','RL','RR'][index]}</dt><dd>${esc(gain.toPrecision(6))}</dd></div>`).join('');
       return `<article><strong>${esc(weight?profileName(weight):'来源检查点未出现在模型库')} · 固定分区增益</strong>
-        <dl class="gain-overview">${gains}</dl>
+        ${zoneGrid((_,index)=>esc(p.gains[index].toPrecision(6)), 'gain-overview')}
         <p>${esc(p.binding.dataset)} · ${esc(p.train_scene_ids.at(0))} 至 ${esc(p.train_scene_ids.at(-1))} · 已登记 · ${weight?.exists?'本机权重可用':'本机权重不可用'}</p>
         <details><summary>版本、来源与绑定条件</summary><pre>${esc(JSON.stringify({id,...p},null,2))}</pre></details></article>`;
     }).join('')||'<p>尚无已登记配置。</p>';

@@ -67,6 +67,7 @@ def assessment(archive, record, *, include_values=False):
         output_mode = "fixed" if identity.get("postprocess") else None
     return dict(id=record["evaluation_id"], revision=record["revision"], split=identity["split"],
                 output_mode=output_mode,
+                processing={key: identity[key] for key in ("postprocess", "output_processing") if key in identity},
                 scenes=len(identity["scene_ids"]), reference=identity["reference"],
                 channels=identity["channel_ids"], protocol=identity["protocol"], metrics=metrics,
                 date=record["run_id"][:10] if record["run_id"][:4].isdigit() else None)

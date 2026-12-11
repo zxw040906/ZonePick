@@ -74,9 +74,9 @@ def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, forc
     path = jobs.checkpoint(snapshot["checkpoint"])
     if expected_sha256 is not None and expected_sha256 != snapshot["sha256"]:
         raise ValueError("检查点内容与阶段摘要不一致")
-    from zonepick.training.train import load_model
+    from zonepick.training.train import read_checkpoint
 
-    _, state = load_model(path, expected_sha256=snapshot["sha256"])
+    state = read_checkpoint(path, expected_sha256=snapshot["sha256"])
     dataset, info = jobs.dataset(snapshot["dataset"])
     config = info["config"]
     if any(state["compatibility"].get(key) != config[key] for key in ("dataset_version", "split_hash")):
@@ -92,7 +92,7 @@ def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, forc
     mode = output_mode or ("fixed" if calibrated else "deployment")
     identity.update(resolve_output(jobs.project, identity, state, mode, calibration_id, local=jobs.root))
     return dict(identity=identity, checkpoint_id=snapshot["checkpoint"], metrics=sorted(set(metrics)), force=force,
-                role=role, step=snapshot["step"], output_mode=mode,
+                role=role, step=state.get("step", snapshot["step"]), output_mode=mode,
                 group_id=snapshot["group_id"], series_id=snapshot["series_id"], l1_weight=snapshot["l1_weight"],
                 training_calibration=state.get("training_calibration"))
 

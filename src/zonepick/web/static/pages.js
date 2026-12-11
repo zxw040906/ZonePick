@@ -7,14 +7,13 @@ import { $, api, archiveDownloadName, badge, chart, esc, hero, icon, note, num, 
 
 const displayNames={aishell3:'AISHELL-3',librispeech:'LibriSpeech',dns_noise:'DNS 噪声',dns_rirs:'DNS RIR',mcvampire:'McVAMPIRE',cavemove:'CAVEMOVE'};
 const title = entry => entry.title || entry.name;
-const expLink = entry => uri('/experiments',{id:entry.experiment_id});
 const metrics = [
   ['algorithm','算法',v=>algorithms[v]||v],['mic_count','MIC'],['si_sdr_db','SI-SDR (dB)',num],['si_sdri_db','SI-SDRi (dB)',num],
   ['rtf','RTF',v=>num(v,4)],['failures','失败行']
 ];
 const empty = '当前归档没有保存该内容';
 const card = (name, label, value, detail) => `<section class="panel tint summary"><span class="tile-icon">${icon(name)}</span><div><h3>${esc(label)}</h3><strong class="value">${esc(value)}</strong><small>${esc(detail)}</small></div></section>`;
-const expCard = (entry, selected=false) => `<a class="experiment-card ${selected?'selected':''}" data-nav href="${esc(expLink(entry))}"><div class="row between"><strong>${esc(entry.number||entry.experiment_id)}</strong>${badge(entry.status)}</div><h3>${esc(title(entry))}</h3><small>${esc(entry.dataset_version)} · ${esc(routes[entry.route]||'公共研究')} · ${esc(entry.date)}</small></a>`;
+const expCard = (entry, selected=false, path='/experiments') => `<a class="experiment-card ${selected?'selected':''}" data-nav href="${esc(uri(path,{id:entry.experiment_id}))}"><div class="row between"><strong>${esc(entry.number||entry.experiment_id)}</strong>${badge(entry.status)}</div><h3>${esc(title(entry))}</h3><small>${esc(entry.dataset_version)} · ${esc(routes[entry.route]||'公共研究')} · ${esc(entry.date)}</small></a>`;
 const memo = new Map();
 async function archive(id, refresh=false) {
   if (!id) return null;
@@ -77,18 +76,19 @@ function heatmap(matrix) {
   const scale=Math.max(1e-12,...values.flat());
   return `<small>输出区 × 参考区 · ${esc(matrix.metric)}</small><div class="table-wrap"><table class="heat"><tr><th></th>${regions.map(z=>`<th style="color:var(--${z.toLowerCase()})">${z}</th>`).join('')}</tr>${values.map((row,i)=>`<tr><th style="color:var(--${regions[i].toLowerCase()})">${regions[i]}</th>${row.map(v=>`<td style="background:rgba(42,98,235,${Math.min(.65,.05+.6*v/scale)})">${num(v,3)}</td>`).join('')}</tr>`).join('')}</table></div>`;
 }
-export async function experiments(view, query) {
+export async function experiments(view, query, {evaluation=false}={}) {
+  const path=evaluation?'/evaluations':'/experiments';
   const trash=query.get('trash')==='1';
   const catalog=await api('research',trash?{trash:1}:null);
   const list=newest(catalog.experiments);
   const refresh=(id='')=>{const args=new URLSearchParams(id?{id}:{});if(trash)args.set('trash','1');
-    history.replaceState({},'',uri('/experiments',args));return experiments(view,args);};
+    history.replaceState({},'',uri(path,args));return experiments(view,args,{evaluation});};
   const filterKeys=[['route','科研路线'],['dataset_version','数据版本'],['algorithm','算法'],['mic_counts','MIC'],['status','状态']];
   const linked=list.find(entry=>entry.experiment_id===query.get('id'));
   const stored=linked ? {} : JSON.parse(sessionStorage.getItem('zonepick.experiments')||'{}');
   const split=(entry,key)=>entry[key]?.split('|').filter(Boolean)||[];
-  view.innerHTML=hero('科研实验','Experiments','')+
-  `<div class="toolbar"><button id="research-new" class="primary">新建实验</button><button id="research-tags">管理标签</button><a data-nav href="${trash?'/experiments':'/experiments?trash=1'}">${trash?'正式科研':'回收站'}</a></div>`+
+  view.innerHTML=hero(evaluation?'科研评测':'科研实验','','')+
+  `<div class="toolbar" ${evaluation?'hidden':''}><button id="research-new" class="primary">新建实验</button><button id="research-tags">管理标签</button><a data-nav href="${trash?'/experiments':'/experiments?trash=1'}">${trash?'正式科研':'回收站'}</a></div>`+
   `<div class="panel" id="filters"><div class="row">
   <label>实验编号 <input id="filter-id" placeholder="EXP-…" value="${esc(stored.id||'')}"></label><button id="filter-reset">重置筛选</button>
   </div><details ${stored.date||filterKeys.some(([key])=>stored[key])?'open':''}><summary>更多筛选</summary>
@@ -103,7 +103,7 @@ export async function experiments(view, query) {
   async function show(id) {
     selected=id;
     const request=++requestId;
-    history.replaceState({},'',uri('/experiments',trash?{id,trash:1}:{id}));
+    history.replaceState({},'',uri(path,trash?{id,trash:1}:{id}));
     const target=el('#experiment-detail');
     target.innerHTML=note('正在读取实验…');
     try {
@@ -164,7 +164,7 @@ export async function experiments(view, query) {
         }
       }
       navigation.onclick=event=>{if(event.target.dataset.section)showSection(event.target.dataset.section);};
-      showSection(query.has('checkpoint')||query.has('stage')?'eval':'overview');
+      showSection(evaluation||query.has('checkpoint')||query.has('stage')?'eval':'overview');
       if(el('#experiment-groups')) {
         const groups=el('#experiment-groups');
         experimentGroups(groups,entry).catch(error=>{groups.innerHTML=note(error.message,true);});
@@ -260,7 +260,7 @@ export async function experiments(view, query) {
     const tags=Array.from(el('#filter-tags').selectedOptions,option=>option.value);
     const matches=list.filter(e=>(e.number||e.experiment_id).includes(id)&&tags.every(tag=>e.tags?.includes(tag))&&(!date||e.date===date)&&Object.entries(values).every(([key,value])=>!value||split(e,key).includes(value)));
     el('#result-count').textContent=`${matches.length} 项`;
-    el('#experiment-list').innerHTML=matches.map(entry=>expCard(entry,entry.experiment_id===selected)).join('')||note('没有匹配的实验');
+    el('#experiment-list').innerHTML=matches.map(entry=>expCard(entry,entry.experiment_id===selected,path)).join('')||note('没有匹配的实验');
     if(direct)return;
     if(!matches.length) {selected=null;el('#experiment-detail').innerHTML=note('请选择匹配的实验');}
     else if(!matches.some(entry=>entry.experiment_id===selected)) show(matches[0].experiment_id);

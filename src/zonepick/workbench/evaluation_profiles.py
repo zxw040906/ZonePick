@@ -8,8 +8,9 @@ import h5py
 from zonepick.datasets.generate import digest, dump
 from zonepick.evaluation.incremental import METRICS, condition, prediction_keys
 from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
-from zonepick.workbench.evaluations import build_plan, _metric_versions
+from zonepick.workbench.evaluations import available_snapshots, build_plan, _metric_versions
 from zonepick.workbench.jobs import local_child, lock, read
+from zonepick.workbench.inference_variants import Variants, options, processing, semantic
 
 CONTROLS = ("dataset", "split_hash", "split", "scene_ids", "shard_sha256", "mic_count",
             "channel_ids", "reference", "alignment", "protocol", "sample_rate", "classical_version")
@@ -42,11 +43,17 @@ def preview(jobs, request):
     if not jobs.research().get(owner):
         raise ValueError("所属实验不可用")
     models = request["models"]
-    if not isinstance(models, list) or not 1 <= len(models) <= 24:
+    if not isinstance(models, list) or not 1 <= len(models) <= 24 or any(not isinstance(model, dict) for model in models):
         raise ValueError("请选择 1 至 24 个推理方案")
     variables = request.get("variables", ["group", "step", "output"])
     if not isinstance(variables, list) or any(v not in VARIABLES for v in variables):
         raise ValueError("有未识别的研究变量")
+    workflow = request.get("workflow")
+    if workflow not in (None, "regular", "mechanism"):
+        raise ValueError("未知评测入口")
+    fixed_step = request.get("fixed_step")
+    if fixed_step is not None and (type(fixed_step) is not int or fixed_step < 1):
+        raise ValueError("固定训练步数无效")
     identifier = request.get("profile_id")
     profile = Protocols(jobs).get(owner, identifier) if identifier else None
     scope = {key: (profile["scope"][key] if profile else request[key])
@@ -55,14 +62,23 @@ def preview(jobs, request):
     items, plans, seen = [], [], set()
     for model in models:
         source = model.get("experiment", owner)
+        variant = None
         try:
             source_entry = jobs.research().get(source, include_deleted=True)
             if not source_entry or source_entry.get("deleted_at") or source_entry["status"] == "invalidated":
                 raise ValueError("来源实验不可用")
+            output = options(jobs, source, model) if workflow else dict(
+                output_mode=model.get("output_mode"), calibration_id=model.get("calibration_id"),
+                calibrated=model.get("calibrated", False))
             plan = build_plan(jobs, source, model["stage"], model["role"], **scope, force=force,
                               expected_sha256=model.get("sha256"), expected_checkpoint=model.get("checkpoint"),
-                              output_mode=model.get("output_mode"), calibration_id=model.get("calibration_id"),
-                              calibrated=model.get("calibrated", False))
+                              **output)
+            if workflow and model.get("variant_id"):
+                variant = Variants(jobs).get(model["variant_id"], source, model)
+                if variant["processing"] != processing(plan["identity"]):
+                    raise ValueError("登记方案的实际参数已变化")
+            if fixed_step is not None and source == owner and plan["step"] != fixed_step:
+                raise ValueError(f"此对照需要 {fixed_step} 步检查点")
         except (KeyError, OSError, ValueError, RuntimeError) as error:
             items.append(dict(model=model, error=str(error)))
             continue
@@ -81,7 +97,8 @@ def preview(jobs, request):
                      for scene in identity["scene_ids"])
         item = dict(model=dict(model, group_id=plan["group_id"]), source=source, checkpoint=plan["checkpoint_id"],
                     step=plan["step"], series_id=plan["series_id"], l1_weight=plan["l1_weight"],
-                    output_mode=plan["output_mode"], training_calibration=plan["training_calibration"],
+                    output_mode=plan["output_mode"], processing=processing(identity), variant=variant, execution_options=output,
+                    training_calibration=plan["training_calibration"],
                     evaluation_id=eid, revision=record["revision"] if record else None,
                     missing=missing, raw_cached=cached,
                     execution=("repeat" if force else "reuse" if record and not missing else
@@ -100,7 +117,7 @@ def preview(jobs, request):
         for name, values in (
             ("architecture", [{k: v for k, v in p["identity"]["model"].items()
                                if k != "mic_count" or "mic_count" not in variables} for p in plans]),
-            ("output", [p["output_mode"] for p in plans]),
+            ("output", [processing(p["identity"]) if workflow else p["output_mode"] for p in plans]),
             ("step", [p["step"] for p in plans]),
             ("group", [(p["identity"]["experiment"], p["group_id"]) for p in plans]),
         ):
@@ -114,6 +131,9 @@ def preview(jobs, request):
     can_submit = bool(plans) and all("error" not in row for row in items) and all(check["allowed"] for check in checks)
     material = dict(experiment=owner, profile_id=identifier, scope=scope, controls=same,
                     variables=variables, checks=checks, plans=plans, force=force)
+    if workflow:
+        material.update(workflow=workflow, fixed_step=fixed_step,
+                        objects=[item["model"].get("variant_id") for item in items])
     return material | dict(items=items, can_submit=can_submit, preview_digest=digest(material))
 
 
@@ -251,7 +271,8 @@ class Collections:
             name = f'{protocol["split"]} · {protocol["scene_ids"][0]}–{protocol["scene_ids"][-1]}'
             records[identifier] = dict(id=identifier, experiment=owner, name=name, archived=False,
                                        protocol=protocol, scope=material["scope"], results=results,
-                                       models=material["items"], variables=material["variables"])
+                                       models=material["items"], variables=material["variables"],
+                                       workflow=material.get("workflow"))
             dump(self.path, records)
 
     def mutate(self, request):
@@ -285,6 +306,8 @@ def collection_detail(jobs, owner, identifier):
     from zonepick.workbench.groups import Groups
 
     groups = Groups(jobs).records()
+    snapshots = {source: available_snapshots(jobs, source)
+                 for source in {result["source"] for result in collection["results"]}}
     for item, result in zip(collection["models"], collection["results"]):
         eid = result["evaluation_id"]
         revision = result["revision"]
@@ -296,14 +319,19 @@ def collection_detail(jobs, owner, identifier):
             continue
         name = record["identity"]["model"].get("name", "neural_baseline_v0")
         measurements = archive.describe(record)
-        results.append(dict(result=result, model=item, summary=next(r for r in measurements["summary"]
-                                                                   if r["algorithm"] == name),
+        snapshot = next((row for row in snapshots[result["source"]]
+                         if row["stage"] == record["identity"]["stage"]
+                         and row["sha256"] == record["identity"]["weight_sha256"]), {})
+        embedded = snapshot.get("training_calibration", item.get("training_calibration"))
+        active = processing(record["identity"])
+        group = groups.get(item["model"].get("group_id"), {})
+        label = (group.get("name") or item.get("group_name", ""))[:1]
+        results.append(dict(result=result, model=item, semantic=semantic(active, embedded), group=label,
+                            summary=next(r for r in measurements["summary"] if r["algorithm"] == name),
                             zones=[r for r in measurements["zones"] if r["algorithm"] == name]))
         rows = archive.rows(record, name)
         samples.append((record, rows))
-        group = groups.get(item["model"].get("group_id"), {})
-        label = (group.get("name") or item.get("group_name", ""))[:1]
-        if (label in {"A", "B", "C", "D"} and result["output_mode"] == "frozen"
+        if (label in {"A", "B", "C", "D"} and result["output_mode"] in ("frozen", "deployment")
                 and record["identity"].get("output_processing", {}).get("profile")):
             profile = record["identity"]["output_processing"]["profile"]
             parity = digest([record["identity"][key] for key in CONTROLS] + [profile, item["step"]])
@@ -344,3 +372,34 @@ def collection_detail(jobs, owner, identifier):
                            if not row["failure"] and row.get(metric) is not None} for group in (first, rows)]
                 comparisons.setdefault(metric, {})[f"{number + 1}−1"] = paired_differences(values, [-1, 1])
     return dict(collection=collection, results=results, contrasts=contrasts, comparisons=comparisons)
+
+
+def restore_collection(jobs, owner, identifier):
+    """Reconstruct editable object references and verify each against its archived identity."""
+    detail = collection_detail(jobs, owner, identifier)
+    collection = detail["collection"]
+    if len(detail["results"]) != len(collection["models"]):
+        raise ValueError("历史对照包含未完成的结果，请先复用评测范围")
+    models = []
+    registry = Variants(jobs)
+    for row in detail["results"]:
+        item, result = row["model"], row["result"]
+        source = result["source"]
+        prior = item["model"]
+        model = dict(experiment=source, **{key: prior[key] for key in ("stage", "role", "sha256", "checkpoint")})
+        mode = result["output_mode"]
+        if prior.get("variant_id"):
+            model["variant_id"] = prior["variant_id"]
+        elif row["semantic"] != "complete":
+            alternate = model | dict(output_mode=mode, calibration_id=prior.get("calibration_id")
+                                     if mode in ("fixed", "frozen") else None)
+            model["variant_id"] = registry.register(dict(id=source, model=alternate))["id"]
+        models.append(model | dict(step=item["step"], series_id=item.get("series_id"),
+                                   display=prior.get("display") or item.get("group_name")))
+    workflow = collection.get("workflow") or ("mechanism" if any(m.get("variant_id") for m in models) else "regular")
+    result = preview(jobs, collection["scope"] | dict(id=owner, workflow=workflow, models=models,
+                                                     variables=collection.get("variables", list(VARIABLES))))
+    if not result["can_submit"] or [item["evaluation_id"] for item in result["items"]] != [
+            row["result"]["evaluation_id"] for row in detail["results"]]:
+        raise ValueError("当前模型、协议或处理无法复现历史身份，请查阅原归档")
+    return dict(models=models, scope=collection["scope"], workflow=workflow)

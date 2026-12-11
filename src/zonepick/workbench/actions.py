@@ -86,8 +86,7 @@ def evaluate_batch(workbench, request, path):
         job = workbench.jobs.evaluate_experiment(
             item["source"], model["stage"], model["role"], **resolved["scope"], force=resolved["force"],
             expected_sha256=model.get("sha256"), expected_checkpoint=model.get("checkpoint"),
-            calibrated=model.get("calibrated", False), output_mode=model.get("output_mode"),
-            calibration_id=model.get("calibration_id"))
+            expected_evaluation_id=item["evaluation_id"], **item["execution_options"])
         while job["status"] == "running":
             dump(path / "progress.json", dict(done=len(results), total=len(resolved["items"]), run_id=job["run_id"]))
             sleep(1)

@@ -364,3 +364,67 @@ button[aria-pressed=true]:focus-visible { outline-offset:3px; }
 [data-plan-preview] ul { overflow-wrap:anywhere; }
 .model-filters { flex-basis:100%; }
 .model-filters > .toolbar { margin:.5rem 0 0; }
+
+/* B18 workbench command surfaces and model pipelines. */
+:root {
+  --workbench-radius:12px;
+  --command-rim:inset 0 1px 0 #ffffffb3;
+  --command-shadow:0 4px 16px #15294112;
+}
+:root[data-theme="dark"] { --command-rim:inset 0 1px 0 #ffffff20 }
+#topbar {
+  position:sticky;
+  top:0;
+  z-index:3;
+  box-shadow:var(--command-rim),var(--command-shadow);
+}
+#topbar:focus-within { z-index:3 }
+@supports (backdrop-filter:blur(12px)) and (background:color-mix(in srgb, white, transparent)) {
+  #topbar {
+    background:color-mix(in srgb,var(--surface) 88%,transparent);
+    backdrop-filter:blur(12px) saturate(130%);
+  }
+}
+@media (prefers-contrast:more), (prefers-reduced-transparency:reduce), (max-height:540px) {
+  #topbar { background:var(--surface); backdrop-filter:none }
+}
+@media (max-height:540px) { #topbar { position:relative } }
+.panel,.panel.tint { border-radius:var(--workbench-radius) }
+.hero h1 { font-size:clamp(1.6rem,2.35vw,2.15rem) }
+.inference-flow {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:.35rem .65rem;
+  list-style:none;
+  margin:.35rem 0;
+  padding:0;
+  color:var(--muted);
+  font-size:.875rem;
+}
+.inference-flow li + li::before { content:'→'; margin-inline-end:.65rem }
+[data-eval-workflow] { margin:.5rem 0 }
+[data-mechanism-tools] {
+  min-width:0;
+  border:1px solid var(--line);
+  border-radius:var(--workbench-radius);
+  padding:.75rem;
+}
+[data-mechanism-tools] label { display:inline-block; margin:.25rem }
+[data-mechanism-tools] select { max-width:min(100%,25rem) }
+html { scroll-padding-top:5rem }
+.evaluation-plan-items th,.evaluation-plan-items td {
+  white-space:normal;
+  vertical-align:top;
+}
+.evaluation-plan-items th:nth-child(4),.evaluation-plan-items td:nth-child(4) { min-width:6em }
+[data-plan-preview] .panel > p { margin-block:.35rem }
+
+#model-list:not(.model-cards) .model-row { padding-block:12px }
+#model-list:not(.model-cards) .model-row h2 { margin-bottom:0 }
+[hidden] { display:none !important }
+.dashrow .progress { grid-template-columns:minmax(8rem,auto) 1fr auto }
+@media (max-width:510px) {
+  .dashrow .progress { grid-template-columns:minmax(0,1fr) 1fr auto }
+}
+canvas[data-wave] { cursor:crosshair }

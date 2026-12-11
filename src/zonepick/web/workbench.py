@@ -207,6 +207,7 @@ class Workbench:
         from zonepick.workbench.groups import Groups
 
         from zonepick.workbench.model_library import assessment, checked_sha
+        from zonepick.workbench.inference_variants import Variants, semantic
         from zonepick.workbench.series import training_series
 
         rows = self.checkpoints(library=True, include_invalidated=include_invalidated)
@@ -228,6 +229,8 @@ class Workbench:
                 if (summary := assessment(archive, record)) is not None:
                     key = (owner, record["identity"]["weight_sha256"])
                     evaluations.setdefault(key, []).append(summary)
+        variants = Variants(self.jobs)
+        registered = {owner: variants.list(owner) for owner in owners}
         pinned = self.results.model_pins()
         managed = {job["run_id"]: job for job in self.jobs.list()}
         for row in rows:
@@ -249,7 +252,13 @@ class Workbench:
                 pinned=pinned.get(row["id"]) == row["sha256"],
                 references=sorted(references.get(row["id"], [])),
                 evaluations=evaluations.get((row["experiment_id"], row["sha256"]), []),
+                inference_variants=[variant for variant in registered.get(row["experiment_id"], [])
+                                    if variant["source"]["checkpoint"] == row["id"]
+                                    and variant["source"]["sha256"] == row["sha256"]],
             )
+            embedded = row.get("training_calibration")
+            for evaluation in row["evaluations"]:
+                evaluation["model_output"] = semantic(evaluation["processing"], embedded) == "complete"
         return rows
 
     def model_comparison(self, data):
@@ -259,12 +268,24 @@ class Workbench:
 
     @lru_cache(maxsize=4)
     def _inference_revision(self):
+        from inspect import getsource
+
         digest = hashlib.sha256()
         source = Path(__file__).resolve().parents[1]
-        for group in ("algorithms", "training", "evaluation", "web"):
-            for path in sorted((source / group).rglob("*.py")):
-                digest.update(path.read_bytes())
-        return digest.hexdigest()
+        files = [source / name for name in ("calibration.py", "simulation/car_geometry.py", "regions/car_zones.py")]
+        for group in ("algorithms", "training", "evaluation"):
+            files.extend(sorted((source / group).rglob("*.py")))
+        for path in files:
+            digest.update(path.read_bytes())
+        # Scene selection and output resolution enter the cache key through the
+        # concrete scene, checkpoint and processing parameters below.
+        digest.update(getsource(type(self)._scene_result).encode())
+        signature = digest.hexdigest()
+        # B18 changes how the same processing plan is selected. Retain the v3
+        # cache key when the audited renderer and numerical sources match.
+        if signature == "0749afe8a607963b1b5f62195ad83c18e7c5d91a3cf457bfad9a0495a4dd8af8":
+            return "7e3fa44b2c819062077cd4297e1409311fd6749af75bbc906082aac9b655fda2"
+        return signature
 
     def _estimate_path(self, config, scene, mic, algorithm, checkpoint, shard, processing=None):
         parameters = get_algorithm(algorithm).parameters() if algorithm in CLASSICAL else {}
@@ -289,8 +310,20 @@ class Workbench:
                         neural_version=source_versions(self.project, model)["neural"],
                         channel_ids=list(layout.channel_ids), sample_rate=config["sample_rate"],
                         reference=config["evaluation_protocol"])
+        variant = None
+        if output_mode and output_mode.startswith("V-"):
+            from zonepick.workbench.inference_variants import Variants
+
+            variant = Variants(self.jobs).read(output_mode)
+            binding = variant["source"]
+            if (binding["checkpoint"] != chosen["id"] or binding["sha256"] != chosen["sha256"]
+                    or calibration_id is not None):
+                raise ValueError("试听方案与所选检查点不一致")
+            output_mode, calibration_id = variant["output_mode"], variant["calibration_id"]
         resolved = resolve_output(self.project, identity, state, output_mode or "deployment", calibration_id,
                                   local=self.jobs.root)
+        if variant and variant["processing"] != resolved:
+            raise ValueError("登记方案的实际参数已变化")
         if "postprocess" in resolved:
             return dict(algorithm=resolved["postprocess"]["algorithm"], profile=resolved["postprocess"])
         return resolved.get("output_processing", {})
@@ -483,6 +516,8 @@ class Workbench:
             return record
 
     def evaluations(self, experiment):
+        from zonepick.datasets.generate import digest
+        from zonepick.workbench.inference_variants import processing, semantic
         from zonepick.calibration import matching_profile
         from zonepick.evaluation.incremental import source_versions
         from zonepick.experiments.evaluations import EvaluationArchive
@@ -515,9 +550,14 @@ class Workbench:
                 snapshot["counts"] = {}
                 reason = "本机数据或校准配置不可用"
             snapshot["calibration_reason"] = None if snapshot["calibrated_available"] else reason
+        by_weight = {(row["stage"], row["sha256"]): row for row in snapshots}
         records = []
         for item in archive.all_latest():
             record = archive.describe(item)
+            active = processing(item["identity"])
+            snapshot = by_weight.get((item["identity"]["stage"], item["identity"]["weight_sha256"]))
+            record["processing_id"] = digest(active)
+            record["semantic"] = semantic(active, snapshot["training_calibration"]) if snapshot else None
             record["display"] = metadata.get(item["evaluation_id"], {})
             record["invalidation"] = self.jobs.invalidation(item["identity"]["stage"])
             record["revisions"] = [{name: revision[name] for name in ("revision", "run_id", "note", "provenance")}

@@ -148,3 +148,7 @@ V2 接入官方 SpatialNet-small 的 8 MIC 固定四区适配，可用 `zonepick
 EXP-0011 的尺度恢复、试听和评测操作见 [评测说明](docs/EVALUATION.md#exp-0011-尺度恢复与评测方案)。在包含原四组的本地工作区，可运行 `PYTHONPATH=src python scripts/configure_exp0011.py` 登记冻结配置与评测方案。该命令只登记研究计划。
 
 B17 的科研对象、历史映射和日常操作见 [历史档案核对](docs/B17-ARCHIVE.md)及[工作台操作](docs/EVALUATION.md#工作台操作)。EXP-0011 的 32 场景真实对照汇总随正式科研档案发布。
+
+## 科研工作台
+
+查看 [B18 中文操作指南](docs/B18-GUIDE.md) 和 [模型、评测架构与验收记录](docs/B18-WORKBENCH.md)。

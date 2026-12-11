@@ -7,6 +7,7 @@ const pages = {
   '/':['home','项目总览','Dashboard',dashboard],
   '/scene':['wave','场景试听','Scene Explorer',scene],
   '/experiments':['flask','科研实验','Experiments',experiments],
+  '/evaluations':['chart','科研评测','', (view,query)=>experiments(view,query,{evaluation:true})],
   '/training':['layers','模型训练','Training',training],
   '/models':['folder','模型库','',models],
   '/datasets':['db','数据集管理','Datasets',datasets],
@@ -24,7 +25,7 @@ function navigation(path) {
     <span class="brand-mark">${icon('wave')}</span><span class="brand-text"><b>ZonePick</b><small>车载区域拾音科研平台</small></span></a>
     <nav aria-label="工作台导航">
       ${link('/')}
-      <div class="nav-group"><span class="nav-label">科研工作流</span>${['/experiments','/models','/training','/scene'].map(link).join('')}</div>
+      <div class="nav-group"><span class="nav-label">科研工作流</span>${['/experiments','/training','/models','/evaluations','/scene'].map(link).join('')}</div>
       <div class="nav-group"><span class="nav-label">资源与环境</span>${['/datasets','/system'].map(link).join('')}</div>
     </nav>`;
 }
