@@ -20,7 +20,7 @@ def test_formal_mapping_and_development_filter():
     numbers = [row["number"] for row in published.values()]
     assert numbers == [f"EXP-{i:04d}" for i in range(1, 12)]
     assert all(row["question"] for row in published.values())
-    assert all(row["analysis"] and row["conclusion"] for row in list(published.values())[:10])
+    assert all(row["analysis"] and row["conclusion"] for row in published.values())
     assert all(read_archive(jobs.archive, key)["experiment"]["visibility"] == "research" for key in published)
     assert catalog.get("EXP-0005") is None
     assert catalog.get("EXP-0017")["number"] == "EXP-0009"
@@ -32,13 +32,38 @@ def test_published_mechanism_comparison_without_local_state(tmp_path):
 
     jobs = Jobs(ROOT, tmp_path)
     owner = next(row["experiment_id"] for row in jobs.research().entries() if row["number"] == "EXP-0011")
-    comparison, = Collections(jobs).list(owner)
-    result = collection_detail(jobs, owner, comparison["id"])
-    assert len(result["results"]) == 10
-    assert len(comparison["protocol"]["scene_ids"]) == 32
-    assert set(result["contrasts"]["si_sdr_db"]) == {"B−A", "D−C", "C−A", "D−B", "(D−C)−(B−A)"}
-    assert len(result["comparisons"]["si_sdr_db"]) == 9
-    assert sum(item["summary"]["rtf"] is not None for item in result["results"]) == 5
+    assert jobs.research().get(owner)["status"] == "completed"
+    comparisons = {(row["scope"]["start"], len(row["results"])): row
+                   for row in Collections(jobs).list(owner)}
+    assert set(comparisons) == {(0, 10), (32, 10), (32, 4)}
+    for start, scene_count, active_regions in ((0, 32, 84), (32, 128, 389)):
+        comparison = comparisons[start, 10]
+        assert len(comparison["protocol"]["scene_ids"]) == scene_count
+        result = collection_detail(jobs, owner, comparison["id"])
+        assert len(result["results"]) == 10
+        contrasts = result["contrasts"]["si_sdr_db"]
+        assert set(contrasts) == {"B−A", "D−C", "C−A", "D−B", "(D−C)−(B−A)"}
+        assert all(row["rows"] == active_regions for row in contrasts.values())
+        assert len(result["comparisons"]["si_sdr_db"]) == 9
+        assert sum(item["summary"]["rtf"] is not None for item in result["results"]) == 5
+
+    result = collection_detail(jobs, owner, comparisons[32, 4]["id"])
+    assert [item["result"]["output_mode"] for item in result["results"]] == [
+        "deployment", "frozen", "fixed", "adaptive_m0",
+    ]
+    for item in result["results"][2:]:
+        assert item["summary"]["rtf"] is None
+        assert item["summary"]["postprocess_rtf"] > 0
+        assert item["summary"]["pesq_wb_failed"] == 1
+
+    from zonepick.calibration import profile_id, profiles
+
+    matched = result["results"][2]["gain_profile"]
+    identifier = profile_id(matched)
+    local = tmp_path / ".calibration"
+    local.mkdir()
+    (local / f"{identifier}.json").write_text(json.dumps(matched))
+    assert sum(profile == matched for profile in profiles(ROOT, tmp_path)) == 1
 
 
 def test_lifecycle_tags_and_reserved_numbers(tmp_path):

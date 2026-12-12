@@ -1,0 +1,1712 @@
+{
+  "training": [
+    {
+      "group": "A",
+      "run_id": "2026-12-09_112339_SpatialNet-small_8MIC_small_v2_1000steps_9ca2052f",
+      "console_sha256": "f9a7b35a747290c6d321964c2ab29c4451b79a218ee3b1cc2488ed21077a71ae",
+      "console_lines": 7,
+      "train_rows": 1000,
+      "validation_steps": [
+        0,
+        200,
+        400,
+        600,
+        800,
+        1000
+      ],
+      "history_sha256": "d9fc5b86c451ccb5875ac252a230945d10fda32429267e0b0997b7abfb96d124",
+      "latest_step": 1000,
+      "latest_sha256": "2ebad33d5855170eeb783b189b577721460fddba3cda0a37de5c19b852a70c4d",
+      "best_step": 400,
+      "best_sha256": "cd47b43ff5eefb6d2d429b6f4da0bfb440c62d961b0ce739e16c5d413cddea19",
+      "elapsed_seconds": 345.4140385740902,
+      "last_validation_loss": -20.809928134083748,
+      "first_validation": {
+        "reconstruction_l1": 0.3610143354162574,
+        "weighted_l1": 0.0361014342342969,
+        "negative_si_sdr": -20.86802163720131,
+        "empty_zone_loss": 9.166548418448883e-05,
+        "si_sdr_db": 20.749436693167507
+      },
+      "last_validation": {
+        "reconstruction_l1": 0.361404272262007,
+        "weighted_l1": 0.036140427633654326,
+        "negative_si_sdr": -20.8461734354496,
+        "empty_zone_loss": 0.00010478895424625989,
+        "si_sdr_db": 20.730394272119632
+      },
+      "gradient_norm": {
+        "p10": 10.446385288238526,
+        "median": 19.61543846130371,
+        "p90": 46.401382827758795
+      }
+    },
+    {
+      "group": "B",
+      "run_id": "2026-12-09_112356_SpatialNet-small_8MIC_small_v2_1000steps_152913e5",
+      "console_sha256": "c950b707af9bd5e11dff84d3065ac21307145ec8ab825136b66144e6f38732e4",
+      "console_lines": 7,
+      "train_rows": 1000,
+      "validation_steps": [
+        0,
+        200,
+        400,
+        600,
+        800,
+        1000
+      ],
+      "history_sha256": "5d73e64c6d35a9747d776b81543b9acbb12e2edc8e54c643c51f881307c94748",
+      "latest_step": 1000,
+      "latest_sha256": "43c87be7bba7b4ce32045db4ce8c96b8439da318bfdac96913a36c3c6dce416f",
+      "best_step": 1000,
+      "best_sha256": "ce3f421701df9c822b2b9b45590541ac9338057cc18b0cd1d2766f36f8ac768c",
+      "elapsed_seconds": 346.6951185259968,
+      "last_validation_loss": -19.217161148786545,
+      "first_validation": {
+        "reconstruction_l1": 0.3610143354162574,
+        "weighted_l1": 1.80507168546319,
+        "negative_si_sdr": -20.86802163720131,
+        "empty_zone_loss": 9.166548418448883e-05,
+        "si_sdr_db": 20.749436693167507
+      },
+      "last_validation": {
+        "reconstruction_l1": 0.32063972810283303,
+        "weighted_l1": 1.6031986437737942,
+        "negative_si_sdr": -20.820433124899864,
+        "empty_zone_loss": 7.3380461778072e-05,
+        "si_sdr_db": 20.703308163121605
+      },
+      "gradient_norm": {
+        "p10": 10.706712245941162,
+        "median": 19.595852851867676,
+        "p90": 46.30062026977541
+      }
+    },
+    {
+      "group": "C",
+      "run_id": "2026-12-09_112409_SpatialNet-small_8MIC_small_v2_1000steps_a72824d6",
+      "console_sha256": "ba42230f89e951877cdc3854f0198b3a9fe066241d14dd52a6793a33cf6588f0",
+      "console_lines": 7,
+      "train_rows": 1000,
+      "validation_steps": [
+        0,
+        200,
+        400,
+        600,
+        800,
+        1000
+      ],
+      "history_sha256": "a21ecba67b1bc501f263b6ad6f04dd898b3052e732eb57054fe3b960ac2572f2",
+      "latest_step": 1000,
+      "latest_sha256": "4656fc950e13cc69c2aaaa743c195169c6cc95776b9c4ce75e98814466bda185",
+      "best_step": 400,
+      "best_sha256": "48c5059eac5d67532d1351fcdb8bb3b27e52f1a132899afa7448354ce5a289c6",
+      "elapsed_seconds": 346.3854999060277,
+      "last_validation_loss": -20.834608539938927,
+      "first_validation": {
+        "reconstruction_l1": 0.002271007683020798,
+        "weighted_l1": 0.00022710077206511414,
+        "negative_si_sdr": -20.867014527320862,
+        "empty_zone_loss": 1.3509579404463734e-07,
+        "si_sdr_db": 20.748303026636542
+      },
+      "last_validation": {
+        "reconstruction_l1": 0.0022808981234447856,
+        "weighted_l1": 0.00022808981577782106,
+        "negative_si_sdr": -20.834836721420288,
+        "empty_zone_loss": 1.547349849362334e-07,
+        "si_sdr_db": 20.719436251546632
+      },
+      "gradient_norm": {
+        "p10": 10.573134899139404,
+        "median": 19.568137168884277,
+        "p90": 46.48105125427247
+      }
+    },
+    {
+      "group": "D",
+      "run_id": "2026-12-09_112417_SpatialNet-small_8MIC_small_v2_1000steps_774ae68b",
+      "console_sha256": "518efa82c9a5a1e5328b68455c6d71e6bbbca3eb56e96c5da412797e38c9f734",
+      "console_lines": 7,
+      "train_rows": 1000,
+      "validation_steps": [
+        0,
+        200,
+        400,
+        600,
+        800,
+        1000
+      ],
+      "history_sha256": "c1af7d106d0f35ccf7b83ebdf08940deea7a46bd64e469375b586ed06777e13e",
+      "latest_step": 1000,
+      "latest_sha256": "fb3973fd3f89aa43d4fcc2f5c06574fd6cbe3e1e9a8bfa32f26ce11f7f821899",
+      "best_step": 400,
+      "best_sha256": "b89bdf50ed5d024841a43c008e2855f85171e390da1281f05abbf43ace0d5a6c",
+      "elapsed_seconds": 346.15222971281037,
+      "last_validation_loss": -20.824281990528107,
+      "first_validation": {
+        "reconstruction_l1": 0.002271007683020798,
+        "weighted_l1": 0.011355038412148133,
+        "negative_si_sdr": -20.867014527320862,
+        "empty_zone_loss": 1.3509579404463734e-07,
+        "si_sdr_db": 20.748303026636542
+      },
+      "last_validation": {
+        "reconstruction_l1": 0.0022745492269677925,
+        "weighted_l1": 0.011372746117558563,
+        "negative_si_sdr": -20.835654884576797,
+        "empty_zone_loss": 1.4985833184100184e-07,
+        "si_sdr_db": 20.72020895354994
+      },
+      "gradient_norm": {
+        "p10": 10.528875732421875,
+        "median": 19.72610855102539,
+        "p90": 46.99781341552735
+      }
+    }
+  ],
+  "evaluation_actions": [
+    {
+      "collection_id": "a751dbf00de14f7c96a80f7ec1d68e13",
+      "status": "completed",
+      "result_count": 10,
+      "computed_count": 9,
+      "reused_count": 1,
+      "console_bytes": 0
+    },
+    {
+      "collection_id": "7d57b774fdd54ab2835681a979c68342",
+      "status": "completed",
+      "result_count": 10,
+      "computed_count": 10,
+      "reused_count": 0,
+      "console_bytes": 0
+    },
+    {
+      "collection_id": "20f831882d704a0d874afda9a5e1da70",
+      "status": "completed",
+      "result_count": 4,
+      "computed_count": 2,
+      "reused_count": 2,
+      "console_bytes": 0
+    }
+  ],
+  "evaluation_jobs": [
+    {
+      "collection_id": "a751dbf00de14f7c96a80f7ec1d68e13",
+      "scheme": "A-raw",
+      "run_id": "2026-12-09_155507_SpatialNet-small_8MIC_small_v2_32val_e72c3eec",
+      "evaluation_id": "EVAL-40a60a1e4397238172a147a4d663da5a39a4f870c3f82813f0ab3efa34d3dfde",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 32,
+      "units": 1536,
+      "console_bytes": 0,
+      "cache_hits": 96,
+      "cache_misses": 32,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "pesq_wb": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_ratio": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "signed_gain": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "projection_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "polarity_reversed": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_snr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "sd_sdr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_peak": {
+          "ok": 128
+        },
+        "clip_fraction": {
+          "ok": 128
+        }
+      },
+      "metric_failures": []
+    },
+    {
+      "collection_id": "a751dbf00de14f7c96a80f7ec1d68e13",
+      "scheme": "A-common",
+      "run_id": "2026-12-09_160103_SpatialNet-small_8MIC_small_v2_32val_55eb85a1",
+      "evaluation_id": "EVAL-6019f6929ada978c7b544b75eae8776a03c65a38ccfe9282ef7496aec7fc04d7",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 32,
+      "units": 384,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 32,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "pesq_wb": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_ratio": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "signed_gain": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "projection_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "polarity_reversed": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_snr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "sd_sdr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_peak": {
+          "ok": 128
+        },
+        "clip_fraction": {
+          "ok": 128
+        }
+      },
+      "metric_failures": []
+    },
+    {
+      "collection_id": "a751dbf00de14f7c96a80f7ec1d68e13",
+      "scheme": "B-raw",
+      "run_id": "2026-12-09_160111_SpatialNet-small_8MIC_small_v2_32val_d98d716f",
+      "evaluation_id": "EVAL-fe86d4e84eae8b6f3a881a68d80500936a36e10d5b61f257b9334d171a4243dd",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 32,
+      "units": 384,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 32,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "pesq_wb": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_ratio": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "signed_gain": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "projection_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "polarity_reversed": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_snr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "sd_sdr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_peak": {
+          "ok": 128
+        },
+        "clip_fraction": {
+          "ok": 128
+        }
+      },
+      "metric_failures": []
+    },
+    {
+      "collection_id": "a751dbf00de14f7c96a80f7ec1d68e13",
+      "scheme": "B-common",
+      "run_id": "2026-12-09_160632_SpatialNet-small_8MIC_small_v2_32val_abff2549",
+      "evaluation_id": "EVAL-2ba0b2a45efb466d2fb06b7abc582effbc10d39ee0253c9929ae0fc8b0208cd5",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 32,
+      "units": 384,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 32,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "pesq_wb": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_ratio": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "signed_gain": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "projection_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "polarity_reversed": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_snr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "sd_sdr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_peak": {
+          "ok": 128
+        },
+        "clip_fraction": {
+          "ok": 128
+        }
+      },
+      "metric_failures": []
+    },
+    {
+      "collection_id": "a751dbf00de14f7c96a80f7ec1d68e13",
+      "scheme": "C-raw",
+      "run_id": "2026-12-09_160640_SpatialNet-small_8MIC_small_v2_32val_575f1d82",
+      "evaluation_id": "EVAL-41395e673dad92f30606482d8b054aea42a15df1c7f81374bdc24574c707e273",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 32,
+      "units": 384,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 32,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "pesq_wb": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_ratio": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "signed_gain": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "projection_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "polarity_reversed": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_snr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "sd_sdr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_peak": {
+          "ok": 128
+        },
+        "clip_fraction": {
+          "ok": 128
+        }
+      },
+      "metric_failures": []
+    },
+    {
+      "collection_id": "a751dbf00de14f7c96a80f7ec1d68e13",
+      "scheme": "C-common",
+      "run_id": "2026-12-09_161210_SpatialNet-small_8MIC_small_v2_32val_a019a40e",
+      "evaluation_id": "EVAL-e6bb75a4e68084a2a9fefca43b7cc350089fa7aa123833c6352c3662b248b4b9",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 32,
+      "units": 384,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 32,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "pesq_wb": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_ratio": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "signed_gain": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "projection_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "polarity_reversed": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_snr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "sd_sdr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_peak": {
+          "ok": 128
+        },
+        "clip_fraction": {
+          "ok": 128
+        }
+      },
+      "metric_failures": []
+    },
+    {
+      "collection_id": "a751dbf00de14f7c96a80f7ec1d68e13",
+      "scheme": "D-raw",
+      "run_id": "2026-12-09_161219_SpatialNet-small_8MIC_small_v2_32val_8b2f8283",
+      "evaluation_id": "EVAL-ab461bcfd67c3da707ad4bca08b876986128f7b851e914155b3116c2458e629b",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 32,
+      "units": 384,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 32,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "pesq_wb": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_ratio": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "signed_gain": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "projection_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "polarity_reversed": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_snr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "sd_sdr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_peak": {
+          "ok": 128
+        },
+        "clip_fraction": {
+          "ok": 128
+        }
+      },
+      "metric_failures": []
+    },
+    {
+      "collection_id": "a751dbf00de14f7c96a80f7ec1d68e13",
+      "scheme": "D-common",
+      "run_id": "2026-12-09_161746_SpatialNet-small_8MIC_small_v2_32val_b80a8525",
+      "evaluation_id": "EVAL-103f87bca0ea6b63f3cd435edb5e0b66f0ef2c324fe5d85f9d41f52f94c97a6d",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 32,
+      "units": 384,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 32,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "pesq_wb": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_ratio": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "signed_gain": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "projection_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "polarity_reversed": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_snr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "sd_sdr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_peak": {
+          "ok": 128
+        },
+        "clip_fraction": {
+          "ok": 128
+        }
+      },
+      "metric_failures": []
+    },
+    {
+      "collection_id": "a751dbf00de14f7c96a80f7ec1d68e13",
+      "scheme": "A12000-raw",
+      "run_id": "2026-12-09_161754_SpatialNet-small_8MIC_small_v2_32val_906e3da6",
+      "evaluation_id": "EVAL-634731086a8e767a5cfa3df8e7099eefa5ba09a9b21c47dd74ee476a2e337d41",
+      "revision": 2,
+      "status": "reused",
+      "scenes": 32,
+      "units": 0,
+      "console_bytes": null,
+      "cache_hits": 0,
+      "cache_misses": 0,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "pesq_wb": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_ratio": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "signed_gain": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "projection_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "polarity_reversed": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_snr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "sd_sdr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_peak": {
+          "ok": 128
+        },
+        "clip_fraction": {
+          "ok": 128
+        }
+      },
+      "metric_failures": []
+    },
+    {
+      "collection_id": "a751dbf00de14f7c96a80f7ec1d68e13",
+      "scheme": "A12000-fixed",
+      "run_id": "2026-12-09_161754_SpatialNet-small_8MIC_small_v2_32val_53e4b85d",
+      "evaluation_id": "EVAL-9f4f44ece7508b6051a6c3f15de8be9b6f7a24d93b6f8980126dd7468b0c903b",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 32,
+      "units": 384,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 32,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "pesq_wb": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_ratio": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "rms_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "signed_gain": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "projection_error": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "polarity_reversed": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_snr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "sd_sdr_db": {
+          "ok": 84,
+          "not_applicable": 44
+        },
+        "output_peak": {
+          "ok": 128
+        },
+        "clip_fraction": {
+          "ok": 128
+        }
+      },
+      "metric_failures": []
+    },
+    {
+      "collection_id": "7d57b774fdd54ab2835681a979c68342",
+      "scheme": "A-raw",
+      "run_id": "2026-12-11_141541_SpatialNet-small_8MIC_small_v2_128val_5366932c",
+      "evaluation_id": "EVAL-a9ca3fa4205859026605972578743d36d27ec13db4205d9f13d07b80d8605259",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 128,
+      "units": 6144,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 512,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "7d57b774fdd54ab2835681a979c68342",
+      "scheme": "A-common",
+      "run_id": "2026-12-11_143639_SpatialNet-small_8MIC_small_v2_128val_f19df3ec",
+      "evaluation_id": "EVAL-0a42a0f142ea254ef6a02c9bfc8d9e9ed877afa5ce07e408b5746daebf1064c0",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 128,
+      "units": 1536,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 128,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "7d57b774fdd54ab2835681a979c68342",
+      "scheme": "B-raw",
+      "run_id": "2026-12-11_143702_SpatialNet-small_8MIC_small_v2_128val_d57e70e4",
+      "evaluation_id": "EVAL-c9ed40097bdbee599e4fb8196a046287a0543db4229eb2a3a91218bd776c9dc7",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 128,
+      "units": 1536,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 128,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "7d57b774fdd54ab2835681a979c68342",
+      "scheme": "B-common",
+      "run_id": "2026-12-11_145559_SpatialNet-small_8MIC_small_v2_128val_b1e146db",
+      "evaluation_id": "EVAL-119d153bdf541285478669cd0ffaf071ec83fb73e5a9f5deb315b822e0232772",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 128,
+      "units": 1536,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 128,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "7d57b774fdd54ab2835681a979c68342",
+      "scheme": "C-common",
+      "run_id": "2026-12-11_145623_SpatialNet-small_8MIC_small_v2_128val_81e46223",
+      "evaluation_id": "EVAL-cf1c8889a01c58b0eb41bce42c20a0c7b76f103e1155ddcd61b87ca83e12ecd6",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 128,
+      "units": 1536,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 128,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "7d57b774fdd54ab2835681a979c68342",
+      "scheme": "C-raw",
+      "run_id": "2026-12-11_151510_SpatialNet-small_8MIC_small_v2_128val_3f3c4852",
+      "evaluation_id": "EVAL-32dcf4cbfe62fb63931b51563ae3d2eb0febac08f6611ff357f943bc33203691",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 128,
+      "units": 1536,
+      "console_bytes": 0,
+      "cache_hits": 128,
+      "cache_misses": 0,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "7d57b774fdd54ab2835681a979c68342",
+      "scheme": "D-common",
+      "run_id": "2026-12-11_151532_SpatialNet-small_8MIC_small_v2_128val_ea6124d9",
+      "evaluation_id": "EVAL-8d09cf23daec91254838c03b117483d52e94bb702285fd483b7c5ef7f765fa0c",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 128,
+      "units": 1536,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 128,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "7d57b774fdd54ab2835681a979c68342",
+      "scheme": "D-raw",
+      "run_id": "2026-12-11_153400_SpatialNet-small_8MIC_small_v2_128val_6aea1436",
+      "evaluation_id": "EVAL-fc10341c7d84ebe5a7c614edb44d21f6d8f7bd56e68b3a7cdb6ebe92601c0e90",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 128,
+      "units": 1536,
+      "console_bytes": 0,
+      "cache_hits": 128,
+      "cache_misses": 0,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "7d57b774fdd54ab2835681a979c68342",
+      "scheme": "A12000-raw",
+      "run_id": "2026-12-11_153422_SpatialNet-small_8MIC_small_v2_128val_28f7e947",
+      "evaluation_id": "EVAL-97085ec5c5e2b3836abb654eaa5fb7ab73739b6d0ad7057a134fe38803369dfb",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 128,
+      "units": 6144,
+      "console_bytes": 0,
+      "cache_hits": 384,
+      "cache_misses": 128,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "7d57b774fdd54ab2835681a979c68342",
+      "scheme": "A12000-fixed",
+      "run_id": "2026-12-11_155510_SpatialNet-small_8MIC_small_v2_128val_db87f281",
+      "evaluation_id": "EVAL-589124988caf57567c73ea0d7d273a0cc7738a31076a2c1a7022457d8ecc26d1",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 128,
+      "units": 1536,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 128,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "20f831882d704a0d874afda9a5e1da70",
+      "scheme": "B-raw",
+      "run_id": "2026-12-11_172540_SpatialNet-small_8MIC_small_v2_128val_e5925178",
+      "evaluation_id": "EVAL-c9ed40097bdbee599e4fb8196a046287a0543db4229eb2a3a91218bd776c9dc7",
+      "revision": 1,
+      "status": "reused",
+      "scenes": 128,
+      "units": 0,
+      "console_bytes": null,
+      "cache_hits": 0,
+      "cache_misses": 0,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "20f831882d704a0d874afda9a5e1da70",
+      "scheme": "B-common",
+      "run_id": "2026-12-11_172540_SpatialNet-small_8MIC_small_v2_128val_dd2874e8",
+      "evaluation_id": "EVAL-119d153bdf541285478669cd0ffaf071ec83fb73e5a9f5deb315b822e0232772",
+      "revision": 1,
+      "status": "reused",
+      "scenes": 128,
+      "units": 0,
+      "console_bytes": null,
+      "cache_hits": 0,
+      "cache_misses": 0,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "20f831882d704a0d874afda9a5e1da70",
+      "scheme": "B-matched",
+      "run_id": "2026-12-11_172540_SpatialNet-small_8MIC_small_v2_128val_228cddec",
+      "evaluation_id": "EVAL-f017078d3672b3470368d268b9fdfa3e49254f0a8c2afee8583e705dc2dc7c8b",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 128,
+      "units": 1536,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 128,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    },
+    {
+      "collection_id": "20f831882d704a0d874afda9a5e1da70",
+      "scheme": "B-adaptive",
+      "run_id": "2026-12-11_172603_SpatialNet-small_8MIC_small_v2_128val_ffaf58b3",
+      "evaluation_id": "EVAL-69d179b86e9a4952413058e0960ee3c69c70e143ad519eab860956714f64d78a",
+      "revision": 1,
+      "status": "completed",
+      "scenes": 128,
+      "units": 1536,
+      "console_bytes": 0,
+      "cache_hits": 0,
+      "cache_misses": 128,
+      "metric_status_counts": {
+        "stoi": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "pesq_wb": {
+          "ok": 388,
+          "not_applicable": 123,
+          "failed": 1
+        },
+        "rms_ratio": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "rms_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "signed_gain": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "projection_error": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "polarity_reversed": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_snr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "sd_sdr_db": {
+          "ok": 389,
+          "not_applicable": 123
+        },
+        "output_peak": {
+          "ok": 512
+        },
+        "clip_fraction": {
+          "ok": 512
+        }
+      },
+      "metric_failures": [
+        {
+          "scene_id": "val-000082",
+          "zone": "FR",
+          "metric": "pesq_wb"
+        }
+      ]
+    }
+  ],
+  "calibration": {
+    "action_id": "86cab8ead8a546a6ab87f5a5b5f10163",
+    "status": "completed",
+    "profile_id": "8a5318a5eb3bd12c671eaa06f0703f7350c1f05fe1c03de585c15711d1437520",
+    "checkpoint_id": "2026-12-09_112356_SpatialNet-small_8MIC_small_v2_1000steps_152913e5.latest.pt",
+    "scenes": 16,
+    "console_bytes": 0,
+    "cross": [
+      81959.06430128252,
+      -58486.03361797771,
+      27019.72468754887,
+      -23702.04627332747
+    ],
+    "energy": [
+      1509162.7886147513,
+      1212770.4378060068,
+      578225.1929589562,
+      585037.3182053402
+    ]
+  },
+  "verification": {
+    "verified_checkpoint_files": 9,
+    "verified_shards": 9,
+    "unique_revisions": 22,
+    "scene_zone_rows": 7424
+  }
+}

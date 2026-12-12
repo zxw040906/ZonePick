@@ -72,15 +72,19 @@ def profiles(project, local=None):
     paths = list((Path(project) / "configs/calibration").glob("*.json"))
     if local is not None:
         paths.extend((Path(local) / ".calibration").glob("*.json"))
+    seen = set()
     for path in sorted(paths):
         if path.resolve() != path.absolute():
             raise ValueError("校准配置不可通过符号链接读取")
         profile = json.loads(path.read_text())
         binding = profile["binding"]
         validate_calibration(profile, binding)
-        if path.stem not in (binding["weight_sha256"], profile_id(profile)):
+        identifier = profile_id(profile)
+        if path.stem not in (binding["weight_sha256"], identifier):
             raise ValueError("校准配置文件名必须匹配权重摘要")
-        yield profile
+        if identifier not in seen:
+            seen.add(identifier)
+            yield profile
 
 
 def matching_profile(project, identity, selected=None, local=None):
