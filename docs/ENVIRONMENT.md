@@ -111,7 +111,7 @@ conda run -n pytorch python -B -m pip check
 
 双进程 Gloo 与 NCCL 入口均使用 `python -m torch.distributed.run --standalone --nproc-per-node=2 --module zonepick train <dataset> --device <cpu|cuda> --steps 2`。训练用 DistributedSampler，验证集按样本切分并归并损失，主进程独立保存检查点及 TensorBoard。DDP 检查点可用于推理，续训验证使用单进程检查点。
 
-Web V2.0 由 Python 服务直接加载本地 ES Modules。VS Code Remote-SSH 用户选择 `zxw` 解释器并运行仓库的 `main.py`，将远端 Web 8022 和 TensorBoard 6006 转发至本机同号端口。远程无图形会话时自动打开浏览器保持关闭。浏览器回归脚本 `tests/web_v2.cjs` 使用带 Chromium 的 Playwright 环境，截图写入 Git 忽略的 `runs/web-v2-acceptance/screenshots/`。
+Web V2.0 由 Python 服务直接加载本地 ES Modules。VS Code Remote-SSH 用户选择 `zxw` 解释器并运行仓库的 `main.py`，将远端 Web 8022 和 TensorBoard 6006 转发至本机同号端口。远程无图形会话时自动打开浏览器保持关闭。浏览器回归脚本 `tests/web_v2.cjs` 使用带 Chromium 的 Playwright 环境。
 
 ## B10-B 手动启动 SpatialNet-small
 
@@ -182,7 +182,7 @@ python -m zonepick experiment export "$TRAIN_PUBLICATION" \
 
 使用 Conda `zxw` 运行 `python main.py`。通过本机或 Remote-SSH 转发打开启动日志列出的 Web 地址，再进入「模型训练」。默认是 `http://127.0.0.1:8022/training`。终端 SSH 可使用 `-L 8022:127.0.0.1:8022`，需要 TensorBoard 时追加 `-L 6006:127.0.0.1:6006`。训练和存储操作从本机工作台发起。页面刷新、关闭浏览器或重启工作台时，独立训练进程继续运行。
 
-1. **配置与启动**。在「模型训练」选择 Pilot、Small 或 GPU Smoke 预设，再按需要修改参数。SpatialNet-small 提供 8 MIC，四区 CNN 提供 8/6/4/3/2 MIC。Pilot 预设为 100 步、100 个固定验证场景、300 秒。Small 为 1000 步、128 个固定验证场景、6200 秒。两者用 batch 2、4 秒、4 个 worker、学习率 0.001、种子 42 和 BF16 自动混合精度。页面显示实际数据容量、每 Epoch 步数和计划样本数。参数可以保存为本地预设。
+1. **配置与启动**。在「模型训练」选择 Pilot、Small 或 GPU Smoke 预设，再按需要修改参数。SpatialNet-small 提供原生 8／6 MIC，四区 CNN 提供 8/6/4/3/2 MIC。Pilot 预设为 100 步、100 个固定验证场景、300 秒。Small 为 1000 步、128 个固定验证场景、6200 秒。两者用 batch 2、4 秒、4 个 worker、学习率 0.001、种子 42 和 BF16 自动混合精度。页面显示实际数据容量、每 Epoch 步数和计划样本数。参数可以保存为本地预设。
 2. **核对资源**。提交 CUDA 训练时，后端重新检查所选物理 GPU 的 PCI 地址、UUID 和占用。获准卡忙时等待空闲。选择 CPU 时关闭 AMP，可用少量步数和较短片段检查通路。训练开始后，查看实测 Loss、SI-SDR、空区功率、梯度范数、显存及吞吐。TensorBoard 仍通过 6006 访问。
 3. **停止和继续**。选择运行并点「安全停止」，等待当前更新及检查点写入。点「载入续训配置」，保持模型、数据划分及关键参数，再填写本次新增步数。Epoch 上限以完成的 epoch 边界为准，达到步数、Epoch 或时间预算之一即停止。默认保留 `latest.pt` 和 `best.pt`。按需设置保留最近 N 个或每隔指定步数长期保留。
 4. **试听与评测**。待处理训练可以直接打开最佳权重的验证场景，也可在页面启动 CPU 验证评测。评测按同一批 M0 参考场景比较 Identity、DAS、MVDR 和当前模型。按需启用 STOI/PESQ。Scene Explorer 可播放混合、目标和估计，或下载相应 WAV。
@@ -203,7 +203,7 @@ PYTHONPATH=src python -m zonepick train-config settings.json
 
 ### B13 在实验内评测和补充指标
 
-打开「实验评测」中的 EXP-0016，或在「模型训练」展开对应训练系列。选择阶段与最佳/最新权重、验证集或测试集，填写起始场景序号和场景上限。表格会显示已有评测范围、该范围的指标、缺失指标及同条件阶段比较。选择 STOI/PESQ 后点击「评测 / 补充缺失指标」。相同条件及已完成指标直接复用。点击「重新评测」可创建一条独立修订。逐场景明细显示指标状态、运行来源及 CPU 计时。运行结束自动刷新，任务状态收纳在实验的「后台任务」。
+打开「科研评测」中的 EXP-0016，或在「模型训练」展开对应训练系列。选择阶段与最佳/最新权重、验证集或测试集，填写起始场景序号和场景上限。表格会显示已有评测范围、该范围的指标、缺失指标及同条件阶段比较。选择 STOI/PESQ 后点击「评测 / 补充缺失指标」。相同条件及已完成指标直接复用。点击「重新评测」可创建一条独立修订。逐场景明细显示指标状态、运行来源及 CPU 计时。运行结束自动刷新，任务状态收纳在实验的「后台任务」。
 
 第一阶段仍由用户决定是否正式保存。后续正常续训自动追加到同一实验。已归档阶段可在本地运行中选择「保存可选附件」。清理预测数组可继续使用系统页的缓存保留期与空间上限。
 
@@ -219,8 +219,6 @@ Web 与 CLI 从 `configs/local/gpu.json` 读取本机放行列表，格式为 `{
 
 实验评测按钮下方显示已提交任务的实际范围、完成场景、算法、阶段和预计剩余时间。场景上限输入框用于编辑下一次评测，历史结果在后台任务完成时自动更新。旧版任务若未写进度快照，页面仍显示已保存的实际范围和任务状态。
 
-### B16 隔离验收
+### 回归测试
 
-在 `zxw` 环境运行 `PYTHONPATH=src python -m pytest -q`。允许 localhost 直连。使用 Chromium 验收时沿用 `tests/web_v2.cjs` 与 `tests/training_console_browser.cjs` 的环境配置。B16 本地证据放在 Git 忽略的 `runs/b16-verification/`。CLI 预训练初始化参数为 `--warm-start` 和 `--source-sha256`。SpatialNet 的 `--l1-weight` 默认值为 0.1。
-
-B17 手工与自动化浏览器验收使用真实 Chromium。Linux 浏览器环境需可用的中文字体。浏览器文件和截图放在 Git 忽略的验收运行目录。验收只读取正式数据、读取归档和提交预览，实际任务提交使用隔离测试环境。正式工作台沿用 8022，TensorBoard 沿用 6006。
+在 `zxw` 环境使用 `PYTHONPATH=src:data/cache/pytest-runtime python -m pytest -q`，让回环地址直连。浏览器测试使用隔离工作区及可用中文字体。CLI 预训练初始化使用 `--warm-start` 和 `--source-sha256`。SpatialNet 的 `--l1-weight` 默认值为 0.1。历次验收结论和证据位置见 [审计记录](AUDIT.md)。
