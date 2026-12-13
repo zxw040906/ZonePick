@@ -13,7 +13,7 @@ from threading import current_thread, main_thread
 from time import perf_counter
 import math
 
-from zonepick.training.config import TIMEZONE, run_name
+from zonepick.training.config import SPATIALNET_RANDOM_INITIALIZATION, TIMEZONE, run_name
 
 import numpy as np
 import torch
@@ -244,8 +244,10 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     scaler = torch.amp.GradScaler("cuda", enabled=amp and not bf16)
     step, epoch, consumed, best = 0, 0, 0, float("inf")
     best_checkpoint = None
+    initialization = SPATIALNET_RANDOM_INITIALIZATION if spatial and not warm_start else None
     if resume:
         state = read_checkpoint(resume, source_sha256)
+        initialization = state.get("initialization")
         previous = dict(state["compatibility"])
         if previous.get("loss") == "zone_si_sdr":
             previous.setdefault("l1_weight", 0.1)
@@ -312,6 +314,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                     scheduler=scheduler.state_dict(), scaler=scaler.state_dict(), step=step, epoch=epoch,
                     consumed=consumed, best=best, best_checkpoint=best_checkpoint,
                     validation_indices=validation_indices, model_config=train_config, compatibility=compatibility,
+                    initialization=initialization, training_world_size=world,
                     **({"pretrained_source": source} if source else {}),
                     **({"training_calibration": training_calibration} if training_calibration else {}),
                     torch_rng=torch.get_rng_state(), numpy_rng=np.random.get_state(), python_rng=random.getstate(),
@@ -515,7 +518,7 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
                     evaluation_protocol="neural-training-validation-v1", reference=config["evaluation_protocol"],
                     train=compatibility, architecture=train_config, start_step=start_step,
                     validation_batches=validation_batches, validation_indices=validation_indices,
-                    validation_interval=validation_interval, time_budget_s=time_budget,
+                    validation_interval=validation_interval, validate_initial=validate_initial, time_budget_s=time_budget,
                     workers=workers, requested_steps=requested_steps, planned_steps=steps, requested_epochs=epochs, start_epoch=start_epoch,
                     timezone=TIMEZONE.replace("/", "-"), keep_recent=keep_recent, keep_every=keep_every,
                     world_size=world, precision=precision,

@@ -52,6 +52,14 @@ def source_versions(project, model=None):
     neural = [source / "training" / name for name in ("model.py", "spatialnet.py")]
     neural.extend(sorted((source / "training/nbss").rglob("*.py")))
     hashes = list(map(file_sha, neural))
+    # 已核验的 8 MIC 前向与旧版本逐元素一致，保留已冻结的评测和校准身份。
+    if ((not model or model.get("name") != "spatialnet_small" or model["mic_count"] == 8)
+            and hashes[1] == "751f21f3989f395cb9418778fdcf3acafdf1c20b6e060de14dbce6051290dbad"
+            and file_sha(source / "training/nbss/spatialnet.py")
+            == "ae6e4aa8af8b098fb85c0514f072a60142d5f28f1b051e0d321d58e168bfe35b"):
+        hashes[1] = "902224ed53525d0049142cde6e5381bdca6b7359b99bed6d6b67751239f47b46"
+        hashes[neural.index(source / "training/nbss/spatialnet.py")] = (
+            "fbd95263fb607fa75726b795ef0736a6d1c7f59fc827ba5935c2e38306f81fb9")
     # B16 的 SpatialNet 文件仅变动训练损失，逐字节核对前向部分与 B15.1 一致。
     # 只为已核验的文件摘要保留历史评测键。其他源码改动仍产生新身份。
     custom_spatial = model and model.get("name") == "spatialnet_small" and model.keys() - {"name", "mic_count"}

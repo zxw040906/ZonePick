@@ -8,6 +8,8 @@ import h5py
 from zonepick.datasets.generate import digest, dump
 from zonepick.evaluation.incremental import METRICS, condition, prediction_keys
 from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
+from zonepick.simulation.car_geometry import load_car_geometry
+from zonepick.training.config import SPATIALNET_RANDOM_INITIALIZATION
 from zonepick.workbench.evaluations import available_snapshots, build_plan, _metric_versions
 from zonepick.workbench.jobs import local_child, lock, read
 from zonepick.workbench.inference_variants import Variants, options, processing, semantic
@@ -15,6 +17,45 @@ from zonepick.workbench.inference_variants import Variants, options, processing,
 CONTROLS = ("dataset", "split_hash", "split", "scene_ids", "shard_sha256", "mic_count",
             "channel_ids", "reference", "alignment", "protocol", "sample_rate", "classical_version")
 VARIABLES = ("architecture", "mic_count", "output", "step", "group")
+ARRAY_FIELDS = ("mic_count", "channel_ids")
+
+
+def shared_m0_layout(identity):
+    mic = identity["mic_count"]
+    if mic not in (6, 8) or identity["reference"] != "physical-M0-reverberant-v1":
+        return False
+    layout = load_car_geometry().layout(mic)
+    return (list(layout.channel_ids) == identity["channel_ids"]
+            and layout.channel_ids[layout.reference_channel] == "M0")
+
+
+def cross_array_checks(plans):
+    identities = [plan["identity"] for plan in plans]
+    reference = plans[0]
+    spec = {key: value for key, value in identities[0]["model"].items() if key != "mic_count"}
+    calibration = identities[0].get("postprocess")
+    mode = reference["output_mode"]
+    checks = {
+        "physical_M0_layout": all(map(shared_m0_layout, identities)),
+        "same_spatialnet": spec.get("name") == "spatialnet_small" and all(
+            {key: value for key, value in identity["model"].items() if key != "mic_count"} == spec
+            for identity in identities),
+        "same_random_training": all(
+            plan["step"] == reference["step"]
+            and plan["training_conditions"] == reference["training_conditions"]
+            and plan["training_conditions"]["initialization"] == SPATIALNET_RANDOM_INITIALIZATION
+            for plan in plans),
+        "matched_output": all(
+            plan["output_mode"] == mode and "output_processing" not in identity
+            and (mode in ("raw", "deployment") or (
+                mode == "fixed" and calibration is not None
+                and identity.get("postprocess") is not None
+                and identity["postprocess"]["binding"]["weight_sha256"] == identity["weight_sha256"]
+                and all(identity["postprocess"][key] == calibration[key]
+                        for key in ("train_scene_ids", "train_shard_sha256"))
+            )) for plan, identity in zip(plans, identities)),
+    }
+    return [dict(field=key, equal=valid, allowed=valid) for key, valid in checks.items()]
 
 
 def controls(identity, metrics):
@@ -96,6 +137,7 @@ def preview(jobs, request):
             f"{key}:{scene}:{identity['mic_count']}".encode()).hexdigest()+".npy")).is_file()
                      for scene in identity["scene_ids"])
         item = dict(model=dict(model, group_id=plan["group_id"]), source=source, checkpoint=plan["checkpoint_id"],
+                    mic_count=identity["mic_count"], channel_ids=identity["channel_ids"],
                     step=plan["step"], series_id=plan["series_id"], l1_weight=plan["l1_weight"],
                     output_mode=plan["output_mode"], processing=processing(identity), variant=variant, execution_options=output,
                     training_calibration=plan["training_calibration"],
@@ -110,22 +152,30 @@ def preview(jobs, request):
     if plans:
         head = plans[0]["identity"]
         same = dict(controls(head, plans[0]["metrics"]))
+        cross_array = ("mic_count" in variables
+                       and len({plan["identity"]["mic_count"] for plan in plans}) > 1)
         for key in CONTROLS:
-            varied = key in ("mic_count", "channel_ids") and "mic_count" in variables
+            varied = key in ARRAY_FIELDS and cross_array
             equal = all(plan["identity"][key] == head[key] for plan in plans)
             checks.append(dict(field=key, equal=equal, allowed=varied or equal))
         for name, values in (
             ("architecture", [{k: v for k, v in p["identity"]["model"].items()
                                if k != "mic_count" or "mic_count" not in variables} for p in plans]),
-            ("output", [processing(p["identity"]) if workflow else p["output_mode"] for p in plans]),
+            ("output", [processing(p["identity"]) if workflow and not cross_array else p["output_mode"]
+                        for p in plans]),
             ("step", [p["step"] for p in plans]),
             ("group", [(p["identity"]["experiment"], p["group_id"]) for p in plans]),
         ):
             equal = all(v == values[0] for v in values)
             checks.append(dict(field=name, equal=equal, allowed=equal or name in variables))
+        if cross_array:
+            checks.extend(cross_array_checks(plans))
         if profile:
-            checks.append(dict(field="saved_protocol", equal=profile["protocol"] == same,
-                               allowed=profile["protocol"] == same))
+            saved = profile["protocol"]
+            allowed = saved == same or (
+                cross_array and shared_m0_layout(saved)
+                and all(saved[key] == same[key] for key in same.keys() - set(ARRAY_FIELDS)))
+            checks.append(dict(field="saved_protocol", equal=saved == same, allowed=allowed))
     else:
         same = {}
     can_submit = bool(plans) and all("error" not in row for row in items) and all(check["allowed"] for check in checks)
@@ -404,4 +454,5 @@ def restore_collection(jobs, owner, identifier):
     if not result["can_submit"] or [item["evaluation_id"] for item in result["items"]] != [
             row["result"]["evaluation_id"] for row in detail["results"]]:
         raise ValueError("当前模型、协议或处理无法复现历史身份，请查阅原归档")
-    return dict(models=models, scope=collection["scope"], workflow=workflow)
+    return dict(models=models, scope=collection["scope"], workflow=workflow,
+                variables=collection.get("variables", []))

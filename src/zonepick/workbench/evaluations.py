@@ -30,7 +30,8 @@ def available_snapshots(jobs, experiment):
         if jobs.invalidation(stage):
             continue
         config_path = local_child(local_child(repetitions, stage), "config.json")
-        train = read(config_path).get("train", {}) if config_path.is_file() else {}
+        config = read(config_path) if config_path.is_file() else {}
+        train = config.get("train", {})
         checks = [("best", meta.get("checkpoint")), ("latest", dict(
             id=stats.get("latest_checkpoint_id"), sha256=stats.get("latest_checkpoint_sha256")))]
         checks.extend((f"{snapshot_role(check['id'])}:{check['id']}", check)
@@ -54,6 +55,9 @@ def available_snapshots(jobs, experiment):
                                   if role == "best" else check.get("step", end_step), role=role,
                                   checkpoint=check["id"], sha256=check["sha256"], exists=usable,
                                   dataset=meta["dataset_version"], mic=meta["mic_counts"][0], model_config=meta["model"],
+                                  validation_interval=config.get("validation_interval"),
+                                  validate_initial=config.get("validate_initial", False),
+                                  precision=config.get("precision"),
                                   split_hash=meta["split_hash"]))
     return snapshots
 
@@ -94,7 +98,15 @@ def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, forc
     return dict(identity=identity, checkpoint_id=snapshot["checkpoint"], metrics=sorted(set(metrics)), force=force,
                 role=role, step=state.get("step", snapshot["step"]), output_mode=mode,
                 group_id=snapshot["group_id"], series_id=snapshot["series_id"], l1_weight=snapshot["l1_weight"],
-                training_calibration=state.get("training_calibration"))
+                training_calibration=state.get("training_calibration"),
+                training_conditions=dict(initialization=state.get("initialization"),
+                                         compatibility=state["compatibility"],
+                                         world_size=state.get("training_world_size"),
+                                         validation_indices=state.get("validation_indices"),
+                                         validation_interval=snapshot["validation_interval"],
+                                         validate_initial=snapshot["validate_initial"],
+                                         precision=snapshot["precision"],
+                                         scheduler_gamma=state.get("scheduler", {}).get("gamma")))
 
 
 

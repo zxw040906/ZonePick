@@ -78,7 +78,7 @@ def test_configuration_cli_roundtrip_and_budget(tmp_path):
     with pytest.raises(ValueError, match="已核实"):
         wb.jobs.stop(interrupted.name)
     with pytest.raises(ValueError):
-        wb.jobs.resolve(asdict(config) | dict(model_name="spatialnet_small", mic_count=6))
+        wb.jobs.resolve(asdict(config) | dict(model_name="spatialnet_small", mic_count=4))
     with pytest.raises(ValueError):
         wb.jobs.resolve(asdict(config) | dict(dataset="../pilot_v2"))
 

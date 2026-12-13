@@ -193,7 +193,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       if(disposed || serial!==planSerial)return;
       message('#train-plan',`${p.train_scenes} 个训练场景 · 数据 ${units(p.dataset_bytes)} · 每 Epoch ${p.steps_per_epoch} 步 · 最多新增 ${p.planned_steps} 步、${p.samples} 样本 · 时间预算 ${p.budget_seconds??'未设'} 秒`);
       message('#train-command',p.command);
-      message('#train-effective',JSON.stringify({parameters:p.parameters,architecture:p.architecture,...p.config},null,2));
+      message('#train-effective',JSON.stringify({parameters:p.parameters,architecture:p.architecture,array:p.array,...p.config},null,2));
       if(origin==='resume')el('#train-plan').append(` · 已完成 ${p.initial_step} 步 + 新增最多 ${p.planned_steps} 步 = 预计累计 ${p.initial_step+p.planned_steps} 步（时间预算可能使训练提前结束）`);
       if(p.group_name)el('#train-plan').append(` · 实验组 ${p.group_name}`);
       if(p.pretrained_source)el('#train-plan').append(` · 预训练来源 ${p.pretrained_source.step} 步 · SHA-256 ${p.pretrained_source.sha256.slice(0,12)}…`);

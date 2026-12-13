@@ -1,8 +1,11 @@
 """实验内的增量评测修订。正式索引仅记录科研实验。"""
 import json
 import re
+from math import isfinite
 from pathlib import Path
 from statistics import mean
+
+import numpy as np
 
 from zonepick.datasets.generate import digest
 from zonepick.evaluation.benchmark import summarize
@@ -107,6 +110,17 @@ class EvaluationArchive:
                 timing[name][field] = mean(values) if values else None
         for row in (*summary, *zones):
             row.update(timing[row["algorithm"]])
+        empty = {}
+        for row in rows:
+            power = row.get("empty_power")
+            if not row["failure"] and power is not None and isfinite(power):
+                empty.setdefault((row["algorithm"], row["zone"]), []).append((power, row["scene_id"]))
+        for row in zones:
+            samples = empty.get((row["algorithm"], row["zone"]), [])
+            if samples:
+                maximum, scene = min(samples, key=lambda item: (-item[0], item[1]))
+                row.update(empty_power_p90=float(np.percentile([power for power, _ in samples], 90)),
+                           empty_power_max=maximum, empty_power_max_scene=scene)
         missing = [name for name in METRICS if any(name not in part["metrics"]
                    for part in record["parts"].values())]
         return {**record, "summary": summary, "zones": zones, "metrics": list(metrics),

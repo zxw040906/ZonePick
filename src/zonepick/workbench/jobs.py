@@ -248,6 +248,11 @@ class Jobs:
         config = TrainingConfig.parse(plan["config"])
         plan["parameters"] = model_parameters(json.dumps(config.architecture(), sort_keys=True))
         plan["architecture"] = config.architecture()
+        from zonepick.simulation.car_geometry import load_car_geometry
+
+        layout = load_car_geometry().layout(config.mic_count)
+        plan["array"] = dict(id=layout.array_id, channel_ids=list(layout.channel_ids),
+                             reference=layout.channel_ids[layout.reference_channel])
         return plan
 
     def resolve(self, payload, *, check_resume=True):

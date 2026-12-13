@@ -168,9 +168,6 @@ class SpatialNet(nn.Module):
     ):
         super().__init__()
 
-        # 输入编码器
-        self.encoder = nn.Conv1d(in_channels=dim_input, out_channels=dim_hidden, kernel_size=encoder_kernel_size, stride=1, padding="same")
-
         # 跨频带和窄带交替处理的主干层
         full = None
         layers = []
@@ -191,10 +188,12 @@ class SpatialNet(nn.Module):
             if hasattr(layer, 'full'):
                 full = layer.full
             layers.append(layer)
+        decoder = nn.Linear(in_features=dim_hidden, out_features=dim_output)
+        # 先初始化同形状的层，再初始化输入编码器。注册顺序保留旧优化器的参数映射。
+        self.encoder = nn.Conv1d(in_channels=dim_input, out_channels=dim_hidden,
+                                 kernel_size=encoder_kernel_size, stride=1, padding="same")
         self.layers = nn.ModuleList(layers)
-
-        # 输出投影层
-        self.decoder = nn.Linear(in_features=dim_hidden, out_features=dim_output)
+        self.decoder = decoder
 
     def forward(self, x: Tensor, return_attn_score: bool = False) -> Tensor:
         # 输入维度依次为批次、频点、时间帧和特征

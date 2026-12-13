@@ -10,7 +10,8 @@ from zoneinfo import ZoneInfo
 from zonepick.training.components import optimizer_options, spatial_options, validate_components
 
 TIMEZONE = "Asia/Hong_Kong"
-MODELS = {"neural_baseline_v0": (8, 6, 4, 3, 2), "spatialnet_small": (8,)}
+MODELS = {"neural_baseline_v0": (8, 6, 4, 3, 2), "spatialnet_small": (8, 6)}
+SPATIALNET_RANDOM_INITIALIZATION = "spatialnet-shared-layers-first-v1"
 
 
 def run_name(model, mic, dataset, budget):

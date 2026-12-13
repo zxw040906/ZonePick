@@ -18,7 +18,7 @@ from zonepick.workbench import evaluations
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def stages(wb):
+def stages(wb, *, spatial=False):
     compatible = {"dataset_version": "pilot_v2", "split_hash": "a" * 64}
     model = {"name": "neural_baseline_v0", "mic_count": 8}
     torch.manual_seed(28)
@@ -27,20 +27,28 @@ def stages(wb):
     note.write_text("# CPU fixture\n")
     for step in (100, 400):
         run = f"stage-{step}"
+        if spatial:
+            model = dict(name="spatialnet_small", mic_count=8 if step == 100 else 6)
+            from zonepick.training.config import SPATIALNET_RANDOM_INITIALIZATION
+
+            conditions = dict(step=100, initialization=SPATIALNET_RANDOM_INITIALIZATION,
+                              training_world_size=1, validation_indices=[0], scheduler=dict(gamma=.99))
+        else:
+            conditions = {}
         check = wb.project / "checkpoints" / run / "best.pt"
         check.parent.mkdir(parents=True)
         torch.save(dict(model=build_model(**model).state_dict(), model_config=model,
-                        compatibility=compatible), check)
+                        compatibility=compatible, **conditions), check)
         sha = hashlib.sha256(check.read_bytes()).hexdigest()
         latest = check.with_name("latest.pt")
         torch.save(dict(model=build_model(**model).state_dict(), model_config=model,
-                        compatibility=compatible), latest)
+                        compatibility=compatible, **conditions), latest)
         latest_sha = hashlib.sha256(latest.read_bytes()).hexdigest()
         directory = wb.project / run
         directory.mkdir(parents=True, exist_ok=True)
         meta = dict(compatible, run_id=run, date="2026-12-02", code_commit="b"*40,
-                    evaluation_protocol="neural-training-validation-v1", mic_counts=[8],
-                    algorithms={"neural_baseline_v0": {}}, model=model,
+                    evaluation_protocol="neural-training-validation-v1", mic_counts=[model["mic_count"]],
+                    algorithms={model["name"]: {}}, model=model,
                     checkpoint=dict(id=f"{run}.best.pt", sha256=sha), seed=42,
                     environment={"device":"cpu"}, training_steps=step, splits={"val":4,"test":4},
                     status="completed", development_validation=True)
@@ -400,6 +408,39 @@ def test_protocol_range_frozen_identity_and_saved_lifecycle(trial):
     assert preview(wb.jobs, request)["can_submit"]
     too_many=preview(wb.jobs,dict(request, profile_id=None, split="val",start=3,limit=2,metrics=[]))
     assert not too_many["can_submit"] and "仅有 1 个" in too_many["items"][0]["error"]
+
+
+def test_native_cross_array_preview_preserves_saved_scope(tmp_path, monkeypatch):
+    from zonepick.workbench import evaluation_profiles as profiles
+
+    wb = fixture_workbench(tmp_path, samples=9600)
+    owner = stages(wb, spatial=True)
+    saved = profiles.Protocols(wb.jobs).mutate(dict(
+        id=owner, action="create", name="共同验证范围",
+        scope=dict(dataset="pilot_v2", mic=8, split="val", start=0, limit=1, metrics=["output_snr_db"])))
+    request = dict(id=owner, profile_id=saved["id"], workflow="regular", models=[
+        dict(stage="stage-400", role="best"), dict(stage="stage-100", role="best")])
+    assert not profiles.preview(wb.jobs, request)["can_submit"]
+    request["variables"] = ["mic_count"]
+    valid = profiles.preview(wb.jobs, request)
+    assert valid["can_submit"]
+    assert [item["mic_count"] for item in valid["items"]] == [6, 8]
+    assert len({item["evaluation_id"] for item in valid["items"]}) == 2
+    assert profiles.Protocols(wb.jobs).get(owner, saved["id"])["protocol"]["mic_count"] == 8
+
+    build_plan = profiles.build_plan
+
+    def legacy_plan(*args, **kwargs):
+        plan = build_plan(*args, **kwargs)
+        if plan["identity"]["mic_count"] == 8:
+            plan["training_conditions"]["initialization"] = None
+        return plan
+
+    monkeypatch.setattr(profiles, "build_plan", legacy_plan)
+    rejected = profiles.preview(wb.jobs, request)
+    assert not rejected["can_submit"]
+    assert any(check["field"] == "same_random_training" and not check["allowed"]
+               for check in rejected["checks"])
 
 
 def test_training_calibration_gradient_and_deployment_identity(tmp_path):

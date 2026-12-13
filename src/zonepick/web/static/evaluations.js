@@ -5,10 +5,16 @@ import { compatibleGainProfiles, gainSource, outputLabel, outputModes, profileCh
 import { checkpointRole, modelLabel, mountModelPicker } from './models.js';
 import { $, api, chart, esc, note, num, options, panel, post, table, waitAction } from './ui.js';
 
-const metricPresets={basic:[],amplitude:['rms_ratio','rms_error','signed_gain','projection_error','polarity_reversed','output_snr_db','sd_sdr_db','output_peak','clip_fraction'],quality:['stoi','pesq_wb']};
+const metricPresets={basic:[],zones:['output_snr_db'],amplitude:['rms_ratio','rms_error','signed_gain','projection_error','polarity_reversed','output_snr_db','sd_sdr_db','output_peak','clip_fraction'],quality:['stoi','pesq_wb']};
 metricPresets.all=optional.map(([key])=>key);
 const reasons = {imported:'历史导入', initial:'首次评测', supplement:'补算指标',
   numeric_drift:'独立数值修订', explicit_repeat:'重新评测'};
+const crossArrayChecks = {
+  physical_M0_layout:'请使用物理 M0 参考及登记的 8／6 MIC 阵列',
+  same_spatialnet:'请使用相同的 SpatialNet-small 主体配置',
+  same_random_training:'请核对随机初始化、训练步数、训练配置及验证条件',
+  matched_output:'请核对输出策略及各检查点的固定增益拟合范围',
+};
 const groupRange = row=>`${row.identity.split} · ${row.identity.scene_ids[0]}–${row.identity.scene_ids.at(-1)} · ${row.identity.scene_ids.length} 场景`;
 const startOf = row=>Number(row.identity.scene_ids[0].split('-').at(-1));
 const keyOf = row=>`${row.stage}:${row.role}`;
@@ -19,6 +25,16 @@ const phases = {metrics:'正在计算指标', planning:'正在规划', inference
 const algorithmStates = {pending:'待计算', inference:'正在推理', metrics:'正在计算指标',
   reused:'复用已有结果', completed:'已完成', failed:'失败'};
 const labels = {identity:'Identity', das:'DAS', mvdr:'MVDR', spatialnet_small:'SpatialNet-small'};
+const power = value => value == null ? '—' : Number(value).toExponential(3);
+const zoneFields = [
+  ['si_sdr_db','有人区 SI-SDR (dB)',value=>num(value,2)],
+  ['si_sdri_db','有人区 SI-SDRi (dB)',value=>num(value,2)],
+  ['output_snr_db','有人区波形 SNR (dB)',value=>num(value,2)],
+  ['empty_power','空区功率均值',power],
+  ['empty_power_p90','空区功率 P90',power],
+  ['empty_power_max','空区功率最大值',power],
+  ['empty_power_max_scene','最大值场景'],
+];
 const duration = seconds => {
   if (seconds == null) return '—';
   const total=Math.ceil(seconds), hours=Math.floor(total/3600), minutes=Math.floor(total%3600/60);
@@ -153,7 +169,7 @@ export function evaluationPanel(container, entry, {
     <label data-eval-step="2">场景上限 <input name="limit" type="number" min="1" max="1000" value="${novelty?32:12}" required></label>
     <label data-eval-step="3">模型检查点 <select name="snapshot"></select></label>
     <label data-eval-step="3" data-variant-select>推理对象 <select name="variant_id"></select></label>
-    <label data-eval-step="4">指标预设 <select name="metric_preset">${options([['basic','基础分离'],['amplitude','幅度与极性'],['quality','语音质量'],['all','完整科研评测'],['custom','自定义']],novelty?'all':'quality')}</select></label>
+    <label data-eval-step="4">指标预设 <select name="metric_preset">${options([['basic','基础分离'],['zones','四区基线'],['amplitude','幅度与极性'],['quality','语音质量'],['all','完整科研评测'],['custom','自定义']],novelty?'all':'quality')}</select></label>
     <details data-eval-step="4"><summary>具体指标</summary><div class="row">${optional.map(([key,label],index)=>`<label><input name="metric" type="checkbox" value="${key}" ${novelty||index<2?'checked':''}> ${label}</label>`).join('')}</div></details>
     <button type="submit" data-eval-run data-eval-step="5">预览评测 / 补充指标</button>
     <button type="submit" data-eval-repeat data-eval-step="5">预览重新评测</button>
@@ -171,7 +187,7 @@ export function evaluationPanel(container, entry, {
     <details><summary>允许变化的研究变量</summary>
     <label><input type="checkbox" data-variable="architecture"> 模型结构</label>
     <label><input type="checkbox" data-variable="mic_count"> MIC 与通道布局</label>
-    <p>实验组、训练步数及输出策略可变化。数据、实际场景与参考协议保持一致。</p></details>
+    <p>8／6 MIC 对照要求相同的随机初始化规则、训练条件、步数及输出策略。各组固定增益使用同一训练场景范围分别拟合。</p></details>
     <div data-group-picks></div><p data-batch-count class="muted"></p><ul data-batch-models></ul>
     <button type="button" data-clear-batch>清空对照对象</button></details>
       <button type="button" data-batch-start data-eval-step="5">预览对照评测</button>
@@ -353,24 +369,27 @@ export function evaluationPanel(container, entry, {
     if(generation!==previewGeneration||!container.isConnected)return;
     showStep(5);
     const actual=result.controls;
+    const blocked=result.checks.filter(check=>!check.allowed && crossArrayChecks[check.field]);
     const collapsed=models.length-result.items.length;
     const stateLabels={reuse:'已有结果',supplement:'补算指标',derive:'复用原始预测并应用处理',inference:'需要推理',repeat:'显式重新评测'};
     plans.innerHTML=`<section class="panel"><h3>${mechanism()?'科研机制研究':'常规科研评测'} · 提交前核验</h3>
       <p>${new Set(result.items.filter(item=>!item.error).map(item=>item.model.sha256)).size} 个权重 · ${result.items.filter(item=>!item.error).length} 个输出方案${collapsed?` · 已合并 ${collapsed} 个等价输出`:''}</p>
       <p>${actual.scene_ids?.length||0} 个场景 · ${esc(actual.scene_ids?.at(0)||'')}${actual.scene_ids?' 至 ':''}${esc(actual.scene_ids?.at(-1)||'')}</p>
-      <p>${esc(actual.dataset||'')} · ${esc(splitLabel(actual.split)||'')} · ${actual.mic_count||''} MIC · ${esc((actual.channel_ids||[]).join(' / '))} · ${actual.sample_rate||''} Hz · ${esc(actual.reference||'')}</p>
+      <p>${esc(actual.dataset||'')} · ${esc(splitLabel(actual.split)||'')} · ${actual.sample_rate||''} Hz · ${esc(actual.reference||'')}</p>
       <p>控制变量 · 数据、实际场景、参考协议、采样率、对齐及评价口径</p>
       <p>研究变量 · ${esc(request.variables.map(key=>({group:'实验组',step:'训练步数',output:'输出策略',architecture:'模型结构',mic_count:'MIC 与通道布局'})[key]).join('、'))}</p>
       <p>评价指标 · SI-SDR、SI-SDRi、空区功率${request.metrics.length?'、'+esc(request.metrics.map(key=>optional.find(([id])=>id===key)?.[1]||key).join('、')):''}</p>
       <div class="evaluation-plan-items">${table(result.items.map(item=>({
         model:item.model.display||groupNames.get(item.model.group_id)||'检查点',
+        array:item.mic_count?`${item.mic_count} MIC · ${item.channel_ids.join(' / ')}`:'—',
         step:item.step??'—', output:item.error?'—':item.output_mode==='deployment'?(item.training_calibration?'完整模型 · 内置固定增益':'完整模型 · 主体网络'):
           item.variant?variantName(item.variant,indexedModels):outputLabel(item.output_mode),
         status:item.error||stateLabels[item.execution],
-      })),[['model','对象'],['step','实际步数'],['output','推理对象'],['status','执行方式']])}</div>
+      })),[['model','对象'],['array','阵列'],['step','实际步数'],['output','推理对象'],['status','执行方式']])}</div>
       <details><summary>解析后的协议、数据摘要、完整场景与逐项比较</summary>
       <pre>${esc(JSON.stringify({protocol:actual,checks:result.checks,scenes:result.scenes,
         pipelines:result.items.map(({step,l1_weight,raw_cached,processing,variant})=>({step,l1_weight,raw_cached,processing,variant:variant?.id}))},null,2))}</pre></details>
+      ${blocked.length?`<ul>${blocked.map(check=>`<li>${esc(crossArrayChecks[check.field])}</li>`).join('')}</ul>`:''}
       ${needsExisting?'<p role="status">该范围与输出方式暂无评测记录，请选择已有记录或使用单模型评测。</p>'
         : result.can_submit?'<button type="button" class="primary" data-plan-submit>确认并提交</button>':'<p role="status">请先解决不可用项或未声明的条件差异。</p>'}</section>`;
     const button=$('[data-plan-submit]',plans);
@@ -549,6 +568,7 @@ export function evaluationPanel(container, entry, {
       ${!readOnly&&data.snapshots.some(item=>item.stage===identity.stage&&item.sha256===identity.weight_sha256)
         ?'<button data-use-scope>将此范围用于新评测</button>':''}</div>
       <div class="grid two" data-history-plots></div>
+      <details><summary>四区指标明细</summary><div data-history-zone-table></div></details>
       <details><summary>算法指标明细</summary>
       ${table(summaries,[['algorithm','算法'],...summaryFields])}</details>
       ${Object.values(record.timing_status||{}).includes('legacy_unverified')?note('历史校准结果的完整算法 RTF 来源无法核实，原始计时保留在归档。'):''}
@@ -559,6 +579,8 @@ export function evaluationPanel(container, entry, {
       <div data-eval-rows></div></details>`;
     const metric=el('[data-history-metric]'), algorithm=el('[data-history-algorithm]');
     const plot=()=>{
+      el('[data-history-zone-table]').innerHTML=table(
+        (record.zones||[]).filter(row=>row.algorithm===algorithm.value),[['zone','座区'],...zoneFields]);
       historyMetric=metric.value;
       const unit=metric.selectedOptions[0].text;
       const trend=historyMetric==='rtf'?[]:comparison.filter(row=>row.step!=null&&num(row[historyMetric])!=='—');
@@ -913,6 +935,9 @@ export function evaluationPanel(container, entry, {
         }
         invalidatePreview();currentProfile='';profilePicker.value='';applyScope(row.scope);
         if(restored){
+          container.querySelectorAll('[data-variable]').forEach(input=>{
+            input.checked=restored.variables?.includes(input.dataset.variable)??false;
+          });
           batch.clear();
           for(const model of restored.models)batch.set(JSON.stringify([model.sha256,model.variant_id]),model);
           variants=await post('inference-variants',{id:experiment});
@@ -924,8 +949,8 @@ export function evaluationPanel(container, entry, {
         const section=event.target.parentElement.querySelector('[data-collection-content]');
         try{
           const detail=await api('evaluation-collections',{id:experiment,collection});
-          const headers=detail.results.map(({model,result,semantic},index)=>[`v${index}`,
-            `${model.model.display||groupNames.get(model.model.group_id)||model.group_name||(result.source===baselineOwner?'EXP-0010 · A组 · 公共预训练基线':'检查点')} · ${model.step} 步 · ${semantic==='complete'?'完整模型':semantic==='ablate'?'消融内置固定增益':outputLabel(result.output_mode)}`]);
+          const headers=detail.results.map(({model,result,semantic,summary},index)=>[`v${index}`,
+            `${model.model.display||groupNames.get(model.model.group_id)||model.group_name||(result.source===baselineOwner?'EXP-0010 · A组 · 公共预训练基线':'检查点')} · ${summary.mic_count} MIC · ${model.step} 步 · ${semantic==='complete'?'完整模型':semantic==='ablate'?'消融内置固定增益':outputLabel(result.output_mode)}`]);
           const fields=[...columns,...optional,...timingMetrics.filter(([key])=>
             detail.results.some(({summary})=>summary[key]!=null))];
           const fullSystem=detail.results.filter(row=>row.result.source===experiment&&row.semantic==='complete');
@@ -956,11 +981,13 @@ export function evaluationPanel(container, entry, {
           const renderComparison=()=>{
             const format=view.value;
             const selected=format==='native'?fullSystem:format==='joint'?gainStudy:detail.results;
+            const zoneColumns=zoneFields.filter(([key])=>!fields.some(([field])=>key===field));
             const rows=selected.flatMap(row=>(format==='zones'?row.zones:[row.summary])
               .map(values=>({label:headers[detail.results.indexOf(row)][1],zone:values.zone,
+                ...Object.fromEntries(zoneColumns.map(([key])=>[key,values[key]])),
                 ...Object.fromEntries(fields.map(([key])=>[key,summaryMetric(values,key)]))})));
             body.innerHTML=format==='comparison'?compare:
-              table(rows,[['label','方案'],...(format==='zones'?[['zone','区域']]:[]),...fields]);
+              table(rows,[['label','方案'],...(format==='zones'?[['zone','区域']]:[]),...fields,...(format==='zones'?zoneColumns:[])]);
             const scroll=$('.table-wrap',body);
             if(scroll){
               scroll.tabIndex=0;

@@ -61,12 +61,25 @@ async function stop(service) {
     const waitText=async(selector,text)=>page.waitForFunction(
       ([selector,text])=>document.querySelector(selector)?.textContent.includes(text),[selector,text]);
     await page.goto(url+'/training');
+    await page.locator('select[name=model_name]').selectOption('spatialnet_small');
+    await page.locator('select[name=dataset]').selectOption('pilot_v2');
+    await page.locator('select[name=mic_count]').selectOption('6');
+    await page.locator('select[name=device]').selectOption('cpu');
+    await page.locator('input[name=crop_seconds]').fill('0.032');
+    await page.locator('input[name=crop_seconds]').blur();
+    await waitText('#train-effective','1587768');
+    const sixPlan=JSON.parse(await page.locator('#train-effective').textContent());
+    assert.deepEqual(sixPlan.array.channel_ids,['M0','M1','M2','M3','M4','M7']);
+    assert.equal(sixPlan.array.reference,'M0');
+    console.log('SpatialNet-small 6 MIC plan shows native parameter count, array and M0');
+    if(process.env.ZONEPICK_BROWSER_PLAN_ONLY==='1')return;
     await page.locator('select[name=model_name]').selectOption('neural_baseline_v0',{timeout:10000}).catch(async error=>{
       console.error(await page.locator('body').innerText(),errors,
         await (await page.request.get(url+'/api/v2/training-settings')).text());
       throw error;
     });
     await page.locator('select[name=dataset]').selectOption('pilot_v2');
+    await page.locator('select[name=mic_count]').selectOption('8');
     await page.locator('select[name=device]').selectOption('cpu');
     for(const [field,value] of Object.entries({steps:'50000',crop_seconds:'0.032',workers:'0',batch_size:'1',
         validation_interval:'25',validation_samples:'1',time_budget:'120'})){

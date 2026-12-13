@@ -11,7 +11,6 @@ FFT_SIZE = 512
 HOP_SIZE = 256
 LOSS_EPSILON = 1e-10
 ARCHITECTURE = dict(
-    dim_input=16,
     dim_output=8,
     num_layers=8,
     dim_hidden=96,
@@ -31,11 +30,13 @@ ARCHITECTURE = dict(
 class SpatialNetSmall(nn.Module):
     def __init__(self, mic_count=8, **parameters):
         super().__init__()
-        if mic_count != 8:
-            raise ValueError("SpatialNet-small currently requires the 8-MIC layout")
+        if mic_count not in (8, 6):
+            raise ValueError("SpatialNet-small requires the 8-MIC or 6-MIC layout")
         from zonepick.training.components import spatial_options
 
-        self.network = SpatialNet(**(ARCHITECTURE | spatial_options("spatialnet_small", parameters)))
+        self.mic_count = mic_count
+        self.network = SpatialNet(dim_input=2 * mic_count,
+                                  **(ARCHITECTURE | spatial_options("spatialnet_small", parameters)))
         self.register_buffer("window", torch.hann_window(FFT_SIZE), persistent=False)
 
     def analysis(self, waveform):
@@ -61,8 +62,8 @@ class SpatialNetSmall(nn.Module):
         return waveform.reshape(batch, channels, length)
 
     def forward(self, waveform):
-        if waveform.ndim != 3 or waveform.shape[1] != 8:
-            raise ValueError("Expected [B, 8, N] waveforms")
+        if waveform.ndim != 3 or waveform.shape[1] != self.mic_count:
+            raise ValueError(f"Expected [B, {self.mic_count}, N] waveforms")
         bins = self.analysis(waveform)
         # 所有通道共用 M0 的逐频时间均值，保留通道间幅度比例和相位差。
         scale = bins[:, :1].abs().mean(dim=-1, keepdim=True) + 1e-6
