@@ -25,7 +25,7 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = {"exp.css", "shell.js", "index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js", "inference.js", "zones.js", "evaluation-metrics.js"}
+STATIC_FILES = {"exp.css", "metrics-table.js", "shell.js", "index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js", "inference.js", "zones.js", "evaluation-metrics.js"}
 WORKBENCH_REVISION = "B18"
 PAGES = {"/", "/scene", "/experiments", "/evaluations", "/training", "/models", "/datasets", "/system"}
 
@@ -443,7 +443,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 self._send_json(200, workbench.evaluation_tasks(params["id"]))
             elif route == "evaluation-rows":
                 self._send_json(200, workbench.evaluation_rows(params["id"], params["evaluation"],
-                     int(params.get("revision", 0)), params["algorithm"], int(params.get("page", 1))))
+                     int(params.get("revision", 0)), params["algorithm"], int(params.get("page", 1)),
+                     **{k: params[k] for k in ("zone", "scene_filter", "sort", "order") if k in params}))
             elif route == "evaluation-summary":
                 import csv
                 job = workbench.jobs.get(params["id"])

@@ -33,3 +33,16 @@ test('gain choices match the actual file and display its registered training sou
     group_name:'B组 · 增强重建约束',step:1000,role:'latest'}];
   assert.match(profileChoices([latest],models)[1][1],/EXP-0011.*B组.*1,000 步.*最新训练状态.*train-000000/);
 });
+
+test('metric display keeps zeros, missing states, unverified timing and gain targets distinct',async()=>{
+  const {displayMetric,summaryMetric,metricInfo}=await import('../src/zonepick/web/static/evaluation-metrics.js');
+  assert.equal(displayMetric('empty_power',0),'0.0000');
+  assert.equal(displayMetric('empty_power',1e-11,3),'1.00e-11');
+  assert.equal(displayMetric('clip_fraction',1e-12),'1.000e-10%');
+  assert.equal(displayMetric('stoi',Infinity),'—');
+  assert.equal(summaryMetric({rtf:1,timing_status:'cache_only'},'rtf'),'复用缓存，无完整计时');
+  assert.equal(summaryMetric({stoi_failed:1},'stoi'),'计算失败（1）');
+  assert.equal(summaryMetric({stoi_not_applicable:1},'stoi'),'不适用');
+  assert.equal(summaryMetric({},'stoi'),'未评测');
+  for(const key of ['target_gain','rms_ratio','signed_gain'])assert.equal(metricInfo(key).direction,'接近 1');
+});

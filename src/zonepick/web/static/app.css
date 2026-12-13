@@ -36,7 +36,7 @@ nav a{display:flex;align-items:center;gap:10px;border-radius:12px;padding:10px 1
 .dashrow{grid-template-columns:minmax(0,4fr) minmax(0,6fr)}
 .dashbottom{grid-template-columns:minmax(0,6fr) minmax(0,5fr)}
 .summary{display:flex;gap:11px;align-items:flex-start}
-.tile-icon{background:#e9f0ff;color:var(--blue);padding:8px;border-radius:10px}
+.tile-icon{color:var(--blue);padding-top:3px}
 .value{font-size:23px;line-height:1.35;display:block;margin:3px 0;color:#142341}
 .stack{display:grid}
 .toolbar{display:flex;gap:9px;align-items:end;flex-wrap:wrap;margin-bottom:12px}
@@ -55,7 +55,7 @@ table{border-collapse:collapse;width:100%;font-size:12px}
 td,th{text-align:left;padding:8px 7px;border-bottom:1px solid #edf1f8;white-space:nowrap}
 th{background:#f5f8fe;color:#50617c;font-weight:600}
 .progress{display:grid;grid-template-columns:105px 1fr 100px;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #edf1f8}
-progress{appearance:none;width:100%;height:8px;border:0;border-radius:8px;overflow:hidden}
+progress{appearance:none;width:100%;height:4px;border:0;border-radius:8px;overflow:hidden}
 progress::-webkit-progress-bar{background:#e8eefb}
 progress::-webkit-progress-value{background:linear-gradient(90deg,#6797ff,#2455e9)}
 .experiment-card{display:block;padding:11px;border:1px solid var(--line);border-radius:9px;color:var(--ink);background:#f9fbff}
@@ -231,7 +231,7 @@ kbd { font:inherit; font-size:.75rem; margin-inline-start:8px; color:var(--muted
 .experiment-card,.zone,.evaluation-progress,.notice,pre,th,.wave {
   background:var(--subtle); color:var(--ink)
 }
-.experiment-card.selected,.chip,.badge,.tile-icon { background:var(--accent-fill); color:var(--blue) }
+.experiment-card.selected,.chip,.badge { background:var(--accent-fill); color:var(--blue) }
 .experiment-card strong,summary { color:var(--blue) }
 button,select,input:not([type=range]),textarea,dialog {
   border-color:var(--line); background:var(--surface); color:var(--ink); border-radius:8px;
@@ -335,6 +335,7 @@ pre,.chart-legend,.chip,.badge,.toolbar label,.toolbar .field,.appearance { font
 .quick-links .primary-link { background:var(--blue); border-color:var(--blue); color:var(--surface) }
 .quick-links .primary-link:hover { filter:brightness(.92); background:var(--blue); color:var(--surface) }
 .quick-links .icon { width:16px; height:16px }
+.overview-stats .panel { border:0; box-shadow:none }
 .overview-stats .value { font-size:clamp(1.2rem,1.9vw,1.65rem); overflow-wrap:anywhere }
 .overview-recent .experiment-card {
   padding:10px 8px; border:0; border-bottom:1px solid var(--line); border-radius:0; background:transparent;
@@ -545,3 +546,29 @@ html { scroll-padding-top:5rem }
   .dashrow .progress { grid-template-columns:minmax(0,1fr) 1fr auto }
 }
 canvas[data-wave] { cursor:crosshair }
+
+/* Evaluation data stays on an opaque reading surface. */
+.metric-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); gap:12px; margin-block:16px }
+.metric-cards button { display:grid; text-align:left; align-content:start; background:var(--subtle); border:0; border-radius:14px; padding:16px; gap:4px; font-size:.875rem; overflow-wrap:anywhere }
+.metric-cards button:disabled { cursor:default; opacity:1 }
+.metric-cards strong { font-size:1.35rem; color:var(--blue) }
+[data-eval-rows]:fullscreen { background:var(--surface); padding:24px; overflow:auto }
+[data-eval-rows] output { display:block; max-height:5rem; overflow:auto; user-select:all; margin:8px 0 }
+[data-eval-rows] .table-wrap { max-height:66vh; isolation:isolate }
+[data-eval-rows] :is(th,td) { white-space:nowrap; text-align:right; background:var(--surface) }
+[data-eval-rows] td button { border:none; padding:2px 4px; min-height:28px }
+[data-eval-rows] td button:hover { background:var(--accent-fill) }
+[data-eval-rows] tr>:first-child,.comparison-table tr>:first-child { position:sticky; left:0; z-index:1; background:var(--surface); text-align:left }
+[data-eval-rows] thead th,.comparison-table thead th { position:sticky; top:0; z-index:2; background:var(--subtle) }
+[data-eval-rows] thead th:first-child,.comparison-table thead th:first-child { z-index:3 }
+
+@supports (transition-behavior:allow-discrete) {
+  :is(#preferences,#commands) {
+    transition:opacity 150ms ease,display 150ms allow-discrete,overlay 150ms allow-discrete;
+  }
+  :is(#preferences,#commands):not([open]) { opacity:0 }
+  :is(#preferences,#commands)::backdrop {
+    transition:background-color 150ms ease,display 150ms allow-discrete,overlay 150ms allow-discrete;
+  }
+  :is(#preferences,#commands):not([open])::backdrop { background-color:transparent }
+}

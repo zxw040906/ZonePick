@@ -1,4 +1,5 @@
-import {baseMetrics as columns, optionalMetrics as optional, timingMetrics, metricLabels, metricStates as states, displayMetric, summaryMetric, timingLabels} from './evaluation-metrics.js';
+import {coreMetrics,rowInspector} from './metrics-table.js';
+import {targets,baseMetrics as columns, optionalMetrics as optional, timingMetrics, metricLabels, metricStates as states, displayMetric, summaryMetric, timingLabels} from './evaluation-metrics.js';
 import {zoneGrid} from './zones.js';
 import {variantName} from './inference.js';
 import { compatibleGainProfiles, gainSource, outputLabel, outputModes, profileChoices, profileDetail } from './calibration.js';
@@ -104,7 +105,7 @@ function bindRecordActions(target, experiment, record, display, refresh, message
   };
 }
 
-const targets={signed_gain:1,rms_ratio:1,polarity_reversed:0,rms_error:0,projection_error:0};
+
 export function metricBars(rows,key,label,unit) {
   const points=rows.filter(row=>num(row[key])!=='—');
   if(!points.length)return note('此指标暂无有效数据。');
@@ -430,24 +431,27 @@ export function evaluationPanel(container, entry, {
       const request=++serial;
       try {
         const view=await api('evaluation-rows',{id:experiment,evaluation:record.evaluation_id,
-          revision:revision.value,algorithm:algorithm.value,page});
+          revision:revision.value,algorithm:algorithm.value,page,
+          ...Object.fromEntries([...container.querySelectorAll('[data-row-filter]')].map(input=>[input.name,input.value]))});
         if(request!==serial||!target.isConnected)return;
         const fields=[...columns,...optional,...timingMetrics];
         const values=view.rows.map(row=>({...row,...Object.fromEntries(fields.map(([key])=>[key,
           row[key]!=null ? displayMetric(key,row[key]) :
             key==='rtf' ? (row.failure?'计算失败':timingLabels[view.timing_status==='measured'?'unmeasured':view.timing_status]) :
             states[row[key+'_status']] || (row.failure?'计算失败':Object.hasOwn(row,key)?'—':'未评测')]))}));
+        const headings=[['scene_id','场景'],['zone','区域'],['snr_db','混合 SNR (dB)',num],...fields,
+          ...['FL','FR','RL','RR'].map(zone=>['coupling_'+zone,`${zone} 串扰投影能量`,value=>displayMetric('coupling',value)]),
+          ['failure','推理失败']];
         target.innerHTML=`<p>第 ${page} 页 · ${view.total} 行 · ${esc(view.timing.device)} · ${esc(view.timing.processor)}
-          · ${esc(view.timing.workers)} worker · ${esc(view.timing.run_id)}</p>`+
-          table(values,[['scene_id','场景'],['zone','区域'],['snr_db','混合 SNR (dB)',num],...fields,
-            ...['FL','FR','RL','RR'].map(zone=>['coupling_'+zone,`${zone} 串扰投影能量`,value=>displayMetric('coupling',value)]),
-            ['failure','推理失败']]);
+          · ${esc(view.timing.workers)} worker · ${esc(view.timing.run_id)}</p>`+table(values,headings);
+        rowInspector(target,view.rows,headings);
         prev.disabled=page<=1;
         next.disabled=page*30>=view.total;
       } catch(error) {if(target.isConnected)target.innerHTML=note(error.message,true);}
     };
     target.parentElement.ontoggle=()=>{if(target.parentElement.open)load();};
     revision.onchange=algorithm.onchange=()=>{page=1;load();};
+    for(const input of container.querySelectorAll('[data-row-filter]'))input.onchange=revision.onchange;
     prev.onclick=()=>{page--;load();};
     next.onclick=()=>{page++;load();};
   }
@@ -567,7 +571,7 @@ export function evaluationPanel(container, entry, {
       <label>逐区算法 <select data-history-algorithm>${options(Object.keys(record.parts),model)}</select></label>
       ${!readOnly&&data.snapshots.some(item=>item.stage===identity.stage&&item.sha256===identity.weight_sha256)
         ?'<button data-use-scope>将此范围用于新评测</button>':''}</div>
-      <div class="grid two" data-history-plots></div>
+      <div data-core></div><div class="grid two" data-history-plots></div>
       <details><summary>四区指标明细</summary><div data-history-zone-table></div></details>
       <details><summary>算法指标明细</summary>
       ${table(summaries,[['algorithm','算法'],...summaryFields])}</details>
@@ -575,10 +579,15 @@ export function evaluationPanel(container, entry, {
       <details><summary>逐场景指标、修订与计时</summary>
       <div class="toolbar"><label>修订 <select data-eval-revision>${options(record.revisions.map(item=>[item.revision,`${item.revision} · ${reasons[item.note]||item.note}`]),record.revision)}</select></label>
       <label>算法 <select data-eval-algorithm>${options(Object.keys(record.parts),model)}</select></label>
+      <label>场景编号<input data-row-filter name="scene_filter" type="search" placeholder="输入编号后回车"></label>
+      <label>座区<select data-row-filter name="zone">${options([['','全部'],'FL','FR','RL','RR'],'')}</select></label>
+      <label>排序指标<select data-row-filter name="sort">${options([['','归档顺序'],...columns,...optional,...timingMetrics],'')}</select></label>
+      <label>排序方向<select data-row-filter name="order"><option value="asc">升序</option><option value="desc">降序</option></select></label>
       <button data-eval-prev>上一页</button><button data-eval-next>下一页</button></div>
       <div data-eval-rows></div></details>`;
     const metric=el('[data-history-metric]'), algorithm=el('[data-history-algorithm]');
     const plot=()=>{
+      coreMetrics(el('[data-core]'),record.summary.find(row=>row.algorithm===algorithm.value));
       el('[data-history-zone-table]').innerHTML=table(
         (record.zones||[]).filter(row=>row.algorithm===algorithm.value),[['zone','座区'],...zoneFields]);
       historyMetric=metric.value;

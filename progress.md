@@ -7,3 +7,5 @@ Phase 0 已启动主入口，核查八路由、19 份档案、5 个生成版本�
 Phase 1 从 7514947 开始。app.html、app.js、shell.js、app.css、models.js、server.py 与 tests/workbench_shell.cjs 完成导航、搜索、外观和状态反馈。Chromium 通过系统主题、保存恢复、快捷键、断网及错误重试。开发服务曾因提前登记未落盘静态文件启动失败，已恢复。后续按阶段同步白名单和文件。
 
 Phase 2 从 5866aa8 开始。pages、groups、research、exp.css 完成 EXP 标签与组管理。experiment_workbench_browser.cjs 在真实 EXP-0012 验证键盘、卡片、表格、复制和配置差异，拦截写入。分析入口留给第 6 阶段。自动流水线未实现。
+
+Phase 3 从 7f844d0 开始。评测表格、指标、筛选接口和 3 份测试已更新。EXP-0011 的 512 行中 FL 128 行，复制原值一致。六项 Python、三项 Node、Chromium 通过。外观弹窗离场初测失败，改为 150ms 离场后桌面和手机动效检查通过。子代理遇到额度限制，主代理接手剩余 4–8。分析 JS 尚需补全。

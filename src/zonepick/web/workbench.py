@@ -594,7 +594,8 @@ class Workbench:
             tasks.append(task)
         return tasks
 
-    def evaluation_rows(self, experiment, identifier, revision, algorithm, page):
+    def evaluation_rows(self, experiment, identifier, revision, algorithm, page, *,
+                        zone="", scene_filter="", sort="", order="asc"):
         from zonepick.experiments.evaluations import EvaluationArchive, timing_status_for
 
         archive = EvaluationArchive(self.archive, experiment)
@@ -604,8 +605,10 @@ class Workbench:
             raise ValueError("无效的评测修订、算法或页码")
         rows = archive.rows(item, algorithm)
         part = item["parts"][algorithm]
+        status = timing_status_for(part, rows)
+        rows = filtered_evaluation_rows(rows, zone, scene_filter, sort, order)
         return dict(rows=rows[(page-1)*30:page*30], total=len(rows), timing=part["timing"],
-                    timing_status=timing_status_for(part, rows))
+                    timing_status=status)
 
     def scene_metrics(self, identifier, run, page, algorithm):
         import csv
@@ -726,3 +729,21 @@ def system_status(project, time_slot):
 
 def status(project):
     return system_status(project, int(time.monotonic() // 10))
+
+
+def filtered_evaluation_rows(rows, zone, scene_filter, sort, order):
+    """Sort valid numbers before pagination. Missing values always come last."""
+    if zone and zone not in ZONE_ORDER or order not in ("asc", "desc"):
+        raise ValueError("未知座区或排序方向")
+    selected = [r for r in rows if (not zone or r.get("zone") == zone)
+                and scene_filter in r["scene_id"]]
+    if not sort:
+        return selected
+    valid, missing = [], []
+    for row in selected:
+        value = row.get(sort)
+        if isinstance(value, (int, float)) and np.isfinite(value):
+            valid.append(row)
+        else:
+            missing.append(row)
+    return sorted(valid, key=lambda r: r[sort], reverse=order == "desc") + missing
