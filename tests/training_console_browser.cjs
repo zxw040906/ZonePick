@@ -65,6 +65,7 @@ async function stop(service) {
     await page.locator('select[name=dataset]').selectOption('pilot_v2');
     await page.locator('select[name=mic_count]').selectOption('6');
     await page.locator('select[name=device]').selectOption('cpu');
+    await page.locator('#train-advanced summary').first().click();
     await page.locator('input[name=crop_seconds]').fill('0.032');
     await page.locator('input[name=crop_seconds]').blur();
     await waitText('#train-effective','1587768');
@@ -105,10 +106,11 @@ async function stop(service) {
     await waitText('#job-log','val_loss=');
     await page.locator('#save-job').click();
     await waitText('#save-size','当前选择');
+    await page.locator('#save-dialog select[name=visibility]').selectOption('research');
     await page.locator('#confirm-save').click();
     await waitText('#job-detail','已归档');
-    await page.locator('#resume-job').click();
-    assert((await page.locator('select[name=resume]').inputValue()).endsWith('.latest.pt'));
+    await page.getByRole('link',{name:'载入续训配置'}).click();
+    await page.waitForFunction(()=>document.querySelector('select[name=resume]')?.value.endsWith('.latest.pt'));
     await page.locator('input[name=steps]').fill('2');
     await page.locator('input[name=steps]').blur();
     await waitText('#train-plan','最多新增 2 步');
@@ -132,10 +134,11 @@ async function stop(service) {
     const evaluation=page.locator('#experiment-eval');
     await page.waitForFunction(()=>document.querySelector('#experiment-eval select[name=snapshot]')?.value);
     await evaluation.getByText('新建评测',{exact:true}).click();
+    await evaluation.locator('[data-eval-compact]').check();
     await evaluation.locator('[data-eval-form] input[name=limit]').fill('1');
-    await evaluation.locator('input[name=metric][value=stoi]').uncheck();
-    await evaluation.locator('input[name=metric][value=pesq_wb]').uncheck();
+    await evaluation.locator('select[name=metric_preset]').selectOption('basic');
     await evaluation.locator('[data-eval-run]').click();
+    await evaluation.locator('[data-plan-submit]').click();
     await evaluation.locator('[data-history-plots]').getByText('MVDR',{exact:true}).waitFor();
     await page.goto(url+'/training');
     await page.waitForFunction(()=>document.querySelector('#job-select')?.options.length===2);
@@ -143,7 +146,7 @@ async function stop(service) {
     await page.locator('#research-tags').click();
     await page.locator('#new-tag').fill('浏览器验收');
     await page.locator('[data-action=add]').click();
-    await page.locator('#filter-tags option').first().waitFor();
+    await page.locator('#filter-tags option').first().waitFor({state:'attached'});
     await page.locator('#research-new').click();
     await page.locator('dialog input[name=title]').fill('B15 计划');
     await page.locator('dialog input[name=dataset]').fill('pilot_v2');

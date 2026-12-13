@@ -70,7 +70,7 @@ export function bindShell(pages){
         `<button data-action="${url}">${esc(label)}</button>`:`<a data-nav href="${esc(url)}">${esc(label)}</a>`).join('')||'<p>没有匹配项</p>';
     }
     input.oninput=filter;filter();
-    const [models,tasks]=await Promise.allSettled([api('models'),api('tasks')]);
+    const [models,tasks]=await Promise.allSettled([api('models'),api('tasks',{compact:1})]);
     if(!dialog.open||input.oninput!==filter)return;
     for(const m of models.value||[])entries.push([['模型',m.experiment_number,m.group_name,m.id].filter(Boolean).join(' · '),uri('/models',{run:m.run_id,checkpoint:m.id})]);
     for(const row of [...tasks.value?.jobs||[],...tasks.value?.actions||[]])

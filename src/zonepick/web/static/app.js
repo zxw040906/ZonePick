@@ -1,5 +1,6 @@
-import {bindShell,indexProject,shortcuts,taskLink} from './shell.js';
-import { $, api, badge, compareExperiments, esc, experimentLabel, icon, naturalOrder, note, preferredDataset, uri } from './ui.js';
+import {bindShell,indexProject,shortcuts} from './shell.js';
+import {activeTask,openTaskCenter,taskRows} from './tasks.js';
+import { $, api, esc, icon, note, preferredDataset } from './ui.js';
 import { dashboard, datasets, experiments, system, training } from './pages.js';
 import { models } from './models.js';
 import { scene } from './scene.js';
@@ -34,8 +35,8 @@ function navigation(path) {
   shortcuts();
 }
 async function topbar() {
-  const results = await Promise.allSettled([api('system'),api('datasets'),api('research')]);
-  const [system, data, archive] = results.map(r=>r.value);
+  const results = await Promise.allSettled([api('system'),api('datasets'),api('research'),api('tasks',{compact:1})]);
+  const [system, data, archive,tasks] = results.map(r=>r.value);
   indexProject(archive?.experiments,data?.versions);
   const dataset = data ? preferredDataset(data.versions) : null;
   const train = system?.training;
@@ -46,48 +47,15 @@ async function topbar() {
     ['layers',train?.status==='running' ? `训练 ${train.step}/${train.target_step}` : system ? '训练空闲' : '训练状态不可用'],
     ['cpu',`主机 GPU ${system?.gpu.length ?? '—'} 张`]
   ].map(([name,value])=>`<span class="chip">${icon(name)}${esc(value)}</span>`).join('');
-}
-function taskCenter() {
-  if($('#task-center'))return;
-  const dialog=document.createElement('dialog');
-  dialog.id='task-center';dialog.className='research-dialog';
-  dialog.setAttribute('aria-labelledby','task-title');
-  dialog.innerHTML='<h2 id="task-title">任务中心</h2><button data-close>关闭</button><div data-tasks></div>';
-  document.body.append(dialog);dialog.showModal();
-  $('[data-close]',dialog).onclick=()=>dialog.close();
-  let timer;
-  const catalog=api('research').then(({experiments})=>new Map(experiments.map(row=>[row.experiment_id,row])))
-    .catch(()=>new Map());
-  dialog.onclose=()=>{clearTimeout(timer);dialog.remove();};
-  async function refresh(){
-    const target=$('[data-tasks]',dialog);
-    try {
-      const [{jobs,actions},experiments]=await Promise.all([api('tasks'),catalog]);
-      if(!dialog.open)return;
-      const types={train:'模型训练',evaluate:'CPU 评测','evaluation-batch':'CPU 对照评测',scene:'场景试听',save:'实验归档',attachments:'保存附件'};
-      const rows=[...jobs,...actions].filter(row=>row.status!=='discarded')
-        .sort((a,b)=>compareExperiments(experiments.get(a.experiment_id)||{},experiments.get(b.experiment_id)||{})||
-          naturalOrder(b.date||b.run_id,a.date||a.run_id));
-      target.innerHTML=rows.map(row=>{
-        const progress=row.progress;
-        const href=row.kind==='train'&&row.run_id?uri('/training',{run:row.run_id}):row.experiment_id?uri('/experiments',{id:row.experiment_id,stage:row.source_run||''}):
-          row.run_id?uri('/training',{run:row.run_id}):'';
-        return `<article class="panel"><div class="row between"><strong>${esc(types[row.kind]||row.kind)}</strong>${badge(row.status)}</div>
-          <small>${esc([experiments.has(row.experiment_id)?experimentLabel(experiments.get(row.experiment_id)):'',
-            row.scope||[row.config?.model_name,row.config?.dataset].filter(Boolean).join(' · ')].filter(Boolean).join(' · '))}</small>
-          ${progress?.percent!=null?`<progress aria-label="评测进度" max="100" value="${progress.percent}"></progress>`:''}
-          ${progress?.target_step?`<p>${progress.step} / ${progress.target_step} 步</p>`:''}
-          ${row.waiting_reason?note(row.waiting_reason):''}${row.failure?note(row.failure,true):''}${href?`<a data-nav href="${esc(href)}">查看详情</a>`:''}</article>`;
-      }).join('')||note('暂无后台任务');
-      target.querySelectorAll('a').forEach(link=>link.addEventListener('click',()=>dialog.close()));
-    }catch(error){target.innerHTML=note(error.message,true);}
-    if(dialog.open)timer=setTimeout(refresh,3000);
-  }
-  refresh();
+  const count=taskRows(tasks).filter(activeTask).length;
+  const badge=$('[data-active-task-count]');
+  badge.hidden=!count;
+  badge.textContent=count;
+  $('#tasks-button').title=count?`${count} 项项目任务运行中、排队或暂停`:'任务中心';
 }
 
 bindShell(pages);
-$("#tasks-button").onclick=taskCenter;
+$('#tasks-button').onclick=openTaskCenter;
 async function navigate() {
   const current = ++generation;
   dispose?.();
@@ -110,6 +78,7 @@ async function navigate() {
   }
 }
 document.addEventListener('click', event => {
+  if(event.target.closest('[data-open-tasks]'))openTaskCenter();
   const link = event.target.closest('a[data-nav]');
   if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();

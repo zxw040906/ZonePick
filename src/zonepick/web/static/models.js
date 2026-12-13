@@ -22,7 +22,7 @@ const loss = row => Array.isArray(row.configuration?.loss)
   : row.l1_weight == null ? '' : `L1=${row.l1_weight}`;
 const structure = row => {
   const spec=row.model_config || {};
-  return row.model==='spatialnet_small' ? `${spec.num_layers??8} 层 / 隐藏维度 ${spec.dim_hidden??96}`
+  return row.model==='spatialnet_small' ? [spec.num_layers&&`${spec.num_layers} 层`,spec.dim_hidden&&`隐藏维度 ${spec.dim_hidden}`].filter(Boolean).join(' · ')
     : spec.width ? `宽度 ${spec.width}` : '';
 };
 const experimentNumber = row => row.experiment_number || row.experiment_name || '未归属实验';
@@ -234,7 +234,8 @@ export async function models(view, query = new URLSearchParams()) {
           ${best==null?'':`<strong>${esc(metricLabels[metric()])} ${valueLabel(best)} · ${cohort.evaluation.scenes} 场景</strong>`}
         </div>
         ${inferenceFlow(family(row),row.training_calibration?'内置固定增益':null)}
-        <details><summary>训练条件</summary><small>${esc(structure(row))} · ${esc(loss(row)||'训练损失未记录')}
+        <details><summary>训练条件</summary><small>${esc(structure(row)||'结构细节未记录')} · ${esc(loss(row)||'训练损失未记录')}
+          ${row.parameters==null?'':` · ${esc(row.parameters.toLocaleString())} 参数`}
           ${row.configuration?.seed==null?'':` · 随机种子 ${row.configuration.seed}`}
           · 最近训练 ${esc(row.series_date||row.date)}${lastEvaluation?` · 最近正式评测 ${esc(lastEvaluation)}`:''}</small></details>
       </section>`;
@@ -425,6 +426,14 @@ export async function models(view, query = new URLSearchParams()) {
     host.innerHTML=`<h3>检查点详情 · ${stepLabel(row)}</h3>
       <label>文件身份 <select id="model-alias">${options([...new Map(weight.aliases.map(r=>[r.id,`${checkpointRole(r.role)} · ${stepLabel(r)}`]))],row.id)}</select></label>
       <p>${esc(status(row))} · ${row.training_calibration?'训练内固定增益已启用':'模型默认输出来自主体网络'}</p>
+      <dl class="exp-facts model-facts">
+        <div><dt>模型与阵列</dt><dd>${esc(family(row))} · ${esc(row.mic_count)} MIC</dd></div>
+        <div><dt>网络结构</dt><dd>${esc(structure(row)||'未记录结构细节')}</dd></div>
+        <div><dt>参数量</dt><dd>${esc(row.parameters?.toLocaleString())}</dd></div>
+        <div><dt>训练数据</dt><dd><a data-nav href="${esc(uri('/datasets',{id:row.dataset}))}">${esc(row.dataset)}</a></dd></div>
+        <div><dt>本阶段配置预算</dt><dd>${row.configuration?.steps==null?'—':`${esc(row.configuration.steps.toLocaleString())} 步`}</dd></div>
+        <div><dt>初始化来源</dt><dd>${esc(row.pretrained_source?.id||row.configuration?.warm_start||row.configuration?.resume||'无登记来源')}</dd></div>
+      </dl>
       ${inferenceFlow(family(row),row.training_calibration?'内置固定增益':null)}
       ${row.training_calibration?`<details><summary>内置四区增益 · 冻结参数</summary>
         ${zoneGrid((_,index)=>esc(row.training_calibration.gains[index]))}</details>`:''}
@@ -435,7 +444,8 @@ export async function models(view, query = new URLSearchParams()) {
       ${row.invalidation?note('已失效 · '+row.invalidation.reason):''}
       <div class="row">${!trash&&usable(row)?`<a data-nav href="${esc(scene)}">场景试听</a><a data-nav href="${esc(train)}">预训练初始化</a>
       <button id="model-pin">${row.pinned?'取消固定':'固定常用模型'}</button>`:''}
-      ${!trash&&row.experiment_id?`<a data-nav href="${esc(evaluation)}">CPU 评测 / 补充指标</a>`:''}
+      ${!trash&&row.experiment_id?`<a data-nav href="${esc(evaluation)}">CPU 评测 / 补充指标</a>
+        <a data-nav href="${esc(uri('/experiments',{id:row.experiment_id,tab:'training'}))}">实验训练记录</a>`:''}
       ${!trash&&usable(row)&&row.role==='latest'?`<a data-nav href="${esc(resume)}">加载断点续训配置</a>`:''}
       ${trash?'':`<button id="model-compare">${comparison.has(comparisonKey)?'移出对照':'加入实验组对照'}</button>`}
       ${row.can_invalidate?`<button id="model-invalidate" ${trash?'':'class="destructive"'}>${trash?'恢复运行…':'移入运行回收站…'}</button>`:''}

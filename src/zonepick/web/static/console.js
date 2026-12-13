@@ -12,6 +12,9 @@ const numeric = [
   ['keep_recent','保留最近 N 个检查点'], ['keep_every','每隔 N 步长期保留']
 ];
 const booleans = [['amp','AMP（SpatialNet 优先 BF16）'], ['validate_initial','训练前验证']];
+const common = new Set(['batch_size','steps','lr','seed','time_budget']);
+const numericFields = advanced => numeric.filter(([key])=>common.has(key)!==advanced).map(([key,label,step])=>
+  `<label>${label} <input type="number" name="${key}" step="${step||1}"></label>`).join('');
 const defaults = {batch_size:2, steps:12, lr:0.001, workers:0, seed:42, l1_weight:0.1, keep_recent:0, device:'cpu'};
 const labels = {queued:'等待资源', paused:'已暂停排队', cancelled:'已取消', running:'运行中', pending:'待归档', publication_failed:'训练完成，发布失败', archived:'已归档', discarded:'已丢弃', failed:'失败', historical:'历史'};
 const attachments = {best:'最佳权重',latest:'最新检查点',figures:'科研图表',audio:'代表性四区试听',log:'完整日志',full_metrics:'完整逐场景评测'};
@@ -24,7 +27,8 @@ function progress(job) {
     ['Train SI-SDR (dB)',p.si_sdr_db], ['Val SI-SDR (dB)',p.val_si_sdr_db], ['Val SI-SDRi (dB)',p.val_si_sdri_db],
     ['FL / FR / RL / RR 有符号投影系数（线性）',['FL','FR','RL','RR'].map(k=>num(p['val_gain_'+k],3)).join(' / ')],
     ['空区功率',num(p.val_empty_power,6)], ['学习率',num(p.lr,6)], ['梯度范数',p.gradient_norm],
-    ['峰值显存',units(p.device_memory_peak_bytes)], ['吞吐 (step/s)',num(p.speed)], ['ETA (秒)',num(p.eta)],
+    ['峰值显存',units(p.device_memory_peak_bytes)], ['已耗时 (秒)',num(p.elapsed,1)],
+    ['吞吐 (step/s)',num(p.speed)], ['预计剩余 (秒)',job.status==='running'?num(p.eta):null],
     ['单步秒数',num(p.step_seconds,3)], ['设备',p.gpu_uuid || p.device], ['精度',p.precision],
     ['最佳检查点',r.best_checkpoint_id || p.best_checkpoint], ['最新检查点',r.latest_checkpoint_id || p.latest_checkpoint],
     ['实际新增步数',r.train_steps], ['停止原因',r.stop_reason]
@@ -61,13 +65,16 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
         <label>数据集 <select name="dataset">${options(settings.datasets.map(x=>[x.id,x.id]))}</select></label>
         <label>阵列 <select name="mic_count"></select></label>
         <label>所属实验 <select name="experiment_id">${options([['','快速训练'],...catalog.experiments.filter(e=>e.status!=='invalidated').sort(compareExperiments).map(e=>[e.experiment_id,experimentLabel(e)])],owner)}</select></label><label>设备 <select name="device">${settings.gpus.map(g=>`<option value="cuda:${g.index}" ${g.authorized?'':'disabled'} title="${esc(g.authorized?g.name:'未授权')}">GPU ${g.index}</option>`).join('')}${options([['cpu','CPU']],'cpu')}</select></label>
-        ${numeric.map(([key,label,step])=>`<label>${label} <input type="number" name="${key}" step="${step||1}"></label>`).join('')}
+        ${numericFields(false)}
       </div>
-      <div class="row">${booleans.map(([key,label])=>`<label><input type="checkbox" name="${key}"> ${label}</label>`).join('')}</div>
       <p class="muted">步数和 Epoch 预算取先达到的一项。续训的步数表示本次新增更新。</p>
-      <label>训练内固定增益 <select name="training_calibration"></select></label><div data-calibration-summary></div>
-      <div id="training-components"></div>
-      <p id="train-plan"></p>
+      <details id="train-advanced"><summary>高级参数</summary><div class="grid train-fields">${numericFields(true)}</div>
+        <div class="row">${booleans.map(([key,label])=>`<label><input type="checkbox" name="${key}"> ${label}</label>`).join('')}</div>
+        <label>训练内固定增益 <select name="training_calibration"></select></label><div data-calibration-summary></div>
+        <div id="training-components"></div>
+      </details>
+      <section class="training-preflight" aria-labelledby="train-check-heading"><h3 id="train-check-heading">启动前检查</h3>
+        <p id="train-plan" role="status"></p><ul id="train-checks" hidden></ul><div id="train-related"></div></section>
       <details><summary>实际生效配置</summary><pre id="train-effective"></pre></details>
       <div class="row"><button type="button" id="copy-train">复制等效命令</button><button class="primary" id="start-train">开始训练</button></div>
       <details><summary>等效命令</summary><pre id="train-command"></pre></details>
@@ -82,8 +89,10 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       </details><div id="job-detail"></div><div id="job-result"></div><p id="job-message" role="status"></p>
       <details id="job-logs"><summary>终端日志</summary><pre id="job-log"></pre></details>`)+
       '<dialog id="save-dialog" aria-label="保存正式实验"></dialog>';
-  const [library, groups] = await Promise.all([api('models'),owner?api('research-groups',{id:owner}):[]]);
-  const modelOptions = library.filter(row=>row.exists&&!row.integrity_error);
+  const retryId=query.get('retry');
+  const [library, groups, failedRun] = await Promise.all([api('models'),owner?api('research-groups',{id:owner}):[],
+    retryId?api('training-run',{id:retryId}).catch(()=>null):null]);
+  const modelOptions = library.filter(row=>row.exists&&!row.integrity_error&&!row.invalidation);
   const experiments=new Map(catalog.experiments.map(row=>[row.experiment_id,row]));
   const groupLabels=new Map([...library.filter(row=>row.group_name).map(row=>[row.group_id,row.group_name]),
     ...groups.map(row=>[row.id,row.name])]);
@@ -133,24 +142,29 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       <button type="button" id="group-copy-config">复制为新组</button>`;
     banner.after(controls);
   }
-  let runs = [], selected = selectedRun, timer, disposed = false, ready = false, planSerial = 0;
+  let runs = [], selected = selectedRun || retryId, timer, planTimer, disposed = false, ready = false, planSerial = 0;
   const message = (selector, value) => {el(selector).textContent=value;};
   const syncMic = number => {
     field('mic_count').innerHTML=options(settings.models[field('model_name').value].map(n=>[n,`${n} MIC`]),number);
   };
-  function apply(config) {
+  function apply(config, preserveUnavailable=Boolean(group)) {
     const value={...defaults,...config};
     field('model_name').value=value.model_name || 'neural_baseline_v0';
-    field('dataset').value=settings.datasets.some(x=>x.id===value.dataset)?value.dataset:settings.datasets[0].id;
-    const device=field('device');
-    device.value=Array.from(device.options).some(option=>option.value===value.device&&!option.disabled)?value.device:'cpu';
+    function choose(name,wanted,fallback) {
+      const select=field(name);
+      const found=Array.from(select.options).find(option=>option.value===wanted);
+      if(preserveUnavailable&&wanted&&!found)select.add(new Option(`${wanted} · 当前不可用`,wanted,false,false));
+      select.value=(wanted&&preserveUnavailable)||found&&!found.disabled?wanted:fallback;
+    }
+    choose('dataset',value.dataset,settings.datasets[0].id);
+    choose('device',value.device,'cpu');
     showResume(value.resume || '',true);
     showSource(value.resume?'':value.warm_start||'',true);
     showOrigin(value.resume?'resume':value.warm_start?'warm':'random');
     syncMic(value.mic_count || 8);
     numeric.forEach(([name])=>{field(name).value=value[name]??'';});
     booleans.forEach(([name])=>{field(name).checked=Boolean(value[name]);});
-    if(device.value==='cpu'&&!group)field('amp').checked=false;
+    if(field('device').value==='cpu'&&!group)field('amp').checked=false;
     components.apply(value);
     calibration.apply(value.training_calibration);
   }
@@ -177,10 +191,14 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     return {...result,...components.payload(),training_calibration:calibration.value()};
   }
   async function plan() {
+    clearTimeout(planTimer);
     const serial=++planSerial;
     ready=false;
     el('#start-train').disabled=true;
     el('#copy-train').disabled=true;
+    const checks=el('#train-checks');
+    checks.hidden=true;
+    el('#train-related').replaceChildren();
     try {
       message('#train-command','');
       message('#train-effective','');
@@ -197,13 +215,27 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       if(origin==='resume')el('#train-plan').append(` · 已完成 ${p.initial_step} 步 + 新增最多 ${p.planned_steps} 步 = 预计累计 ${p.initial_step+p.planned_steps} 步（时间预算可能使训练提前结束）`);
       if(p.group_name)el('#train-plan').append(` · 实验组 ${p.group_name}`);
       if(p.pretrained_source)el('#train-plan').append(` · 预训练来源 ${p.pretrained_source.step} 步 · SHA-256 ${p.pretrained_source.sha256.slice(0,12)}…`);
+      const stateLabels={verified:'已核对',recorded:'已记录',warning:'注意',unknown:'待确认'};
+      checks.innerHTML=(p.checks||[]).map(row=>`<li data-state="${esc(row.state)}"><strong>${stateLabels[row.state]}</strong> ${esc(row.detail)}</li>`).join('');
+      checks.hidden=!checks.innerHTML;
+      const previous=p.related_runs||[];
+      if(previous.length)el('#train-related').innerHTML=`<strong>相同保存配置的历史运行</strong><ul>${previous.map(run=>
+        `<li><a data-nav href="${esc(uri('/training',{run:run.run_id}))}">${esc(run.run_id)}</a> · ${esc(labels[run.status]||run.status)}</li>`).join('')}</ul>`;
       ready=true;
       el('#start-train').disabled=false;
       el('#copy-train').disabled=false;
     } catch(error) {
-      if(serial===planSerial){message('#train-plan',error.message);message('#train-effective','');}
+      if(serial===planSerial){message('#train-plan',`无法启动 · ${error.message}`);message('#train-effective','');}
     }
   }
+  form.oninput=event=>{
+    if(event.target.type!=='number')return;
+    planSerial++;
+    ready=false;
+    el('#start-train').disabled=el('#copy-train').disabled=true;
+    clearTimeout(planTimer);
+    planTimer=setTimeout(plan,250);
+  };
   el('#train-preset').disabled=Boolean(group);
   el('#train-preset').onchange=()=>{apply(settings.presets[el('#train-preset').value]);plan();};
   form.onchange=event=>{
@@ -383,6 +415,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     if(detailKey!==key) {
       detailKey=key;
       el('#job-detail').innerHTML=`<p>${esc(job.invalidation?'已失效':job.archive_failure?'训练完成，归档失败':labels[job.status])} · ${job.kind==='train'?'训练':'验证评测'} · ${esc(job.run_id)}</p>
+        ${job.progress?.target_step>0?`<progress aria-label="训练进度" value="${job.progress.step}" max="${job.progress.target_step}"></progress>`:''}
         ${job.waiting_reason?note(job.waiting_reason):''}
         ${job.failure||job.archive_failure||job.publication_failure?note(job.publication_failure||job.archive_failure||job.failure,true):''}${job.kind==='train'?progress(job):''}
         <details><summary>实际配置和运行目录</summary><pre>${esc(JSON.stringify({directory:r.run||`runs/${job.run_id}`,...job.config},null,2))}</pre></details>
@@ -392,6 +425,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
           ${['queued','paused'].includes(job.status)?'<button id="cancel-job">取消排队</button>':''}
           ${job.status==='running'&&job.kind==='train'?'<button id="stop-job">安全停止</button>':''}
           ${r.latest_checkpoint_id&&!job.invalidation?`<a data-nav href="${esc(uri('/training',{resume:r.latest_checkpoint_id,experiment:job.experiment_id||'',group:job.group_id||''}))}">载入续训配置</a>`:''}
+          ${job.kind==='train'&&['failed','cancelled'].includes(job.status)&&!job.invalidation?`<a data-nav href="${esc(uri('/training',{retry:job.run_id,experiment:job.experiment_id||'',group:job.group_id||''}))}">载入重试配置</a>`:''}
           ${r.latest_checkpoint_id?`<a data-nav href="${esc(uri('/models',{run:job.run_id,...(job.invalidation?{trash:1}:{})}))}">${job.invalidation?'在回收站查看':'管理模型运行'}</a>`:''}
           ${r.best_checkpoint_id&&!job.invalidation?`<a data-nav href="${esc(uri('/scene',{dataset:job.config.dataset,split:'val',scene:'val-000000',mic:job.config.mic_count,algorithm:job.config.model_name,checkpoint:r.best_checkpoint_id}))}">验证场景试听</a>${job.experiment_id?`<a data-nav href="${esc(uri('/experiments',{id:job.experiment_id,stage:job.run_id}))}">查看 / 更新实验评测</a>`:'<label>验证场景数 <input id="eval-limit" type="number" min="1" max="1000" value="12"></label><label><input type="checkbox" id="eval-perceptual"> STOI/PESQ</label><button id="eval-job">运行 CPU 评测</button>'}`:''}
           ${job.kind==='train'&&(job.status==='publication_failed'||job.archive_failure)?'<button id="republish-job">重新发布 / 恢复归档</button>':''}
@@ -467,17 +501,21 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   const requestedWarm=query.get('pretrained')||(!requestedResume&&sourceSelection.warm_start);
   const initial = !group && modelOptions.find(row=>row.id===requestedWarm);
   const resume = resumeRows.some(row=>row.id===requestedResume) && settings.resumes.find(row=>row.id===requestedResume);
+  const retry=failedRun?.kind==='train'&&!failedRun.invalidation&&['failed','cancelled'].includes(failedRun.status)&&
+    (failedRun.experiment_id||'')===owner&&(failedRun.group_id||'')===groupId?failedRun:null;
   if(query.has('resume')&&!resume)message('#train-message','所选检查点没有可用的断点续训配置。');
   if(query.has('pretrained')&&!initial)message('#train-message','所选预训练检查点不可用。');
   apply({...settings.presets.Pilot,...(experiment?.plan||{}),...(group?.config||{}),
     ...(initial?{warm_start:initial.id,model_name:initial.model,dataset:initial.dataset,mic_count:initial.mic_count}:{}),
     ...(resume?{...resume.config,resume:resume.id}:{}),
-    ...(group||settings.gpus.some(g=>g.authorized)?{}:{device:'cpu',amp:false})});
+    ...(retry?.config||{}),
+    ...(retry||group||settings.gpus.some(g=>g.authorized)?{}:{device:'cpu',amp:false})},Boolean(retry||group));
+  if(retryId)message('#train-message',retry?'已载入上次训练配置。核对预检查后可提交新的运行。':'此运行没有可载入的重试配置。');
   const linkedGain=initial&&profiles.find(row=>row.id===query.get('gain')&&row.profile.binding.weight_sha256===initial.sha256);
   if(linkedGain)calibration.apply(linkedGain.profile);
   await Promise.all([plan(),safeRefresh()]);
   timer=setInterval(safeRefresh,2500);
-  return ()=>{disposed=true;clearInterval(timer);};
+  return ()=>{disposed=true;clearInterval(timer);clearTimeout(planTimer);};
 }
 
 export function storageConsole(container) {

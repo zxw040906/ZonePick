@@ -5,6 +5,8 @@ import { algorithms, routes, markdown, description, editResearch, manageTags, co
 import { trainingCharts } from './training-charts.js';
 import { evaluationPanel, metricBars } from './evaluations.js';
 import {trainingConsole, storageConsole} from './console.js';
+import { activeTask, taskKinds, taskProgress, taskRows } from './tasks.js';
+import { taskLink } from './shell.js';
 import { $, api, archiveDownloadName, badge, chart, compareExperiments, compareSeries, esc, experimentLabel, groupedOptions, hero, icon, naturalOrder, note, num, options, panel, post, table, units, uri } from './ui.js';
 
 const displayNames={aishell3:'AISHELL-3',librispeech:'LibriSpeech',dns_noise:'DNS 噪声',dns_rirs:'DNS RIR',mcvampire:'McVAMPIRE',cavemove:'CAVEMOVE'};
@@ -47,18 +49,25 @@ function datasetProgress(data) {
   }).join('');
 }
 export async function dashboard(view) {
-  const [data,entries,sys]=await Promise.all([api('datasets'),archiveList(),api('system')]);
+  const [data,entries,models]=await Promise.all([api('datasets'),archiveList(),api('models').catch(()=>null)]);
   const list=entries.filter(research);
+  const main=list.find(entry=>entry.number==='EXP-0012'&&['planned','running'].includes(entry.status))||
+    newest(list).find(entry=>['running','planned'].includes(entry.status))||newest(list)[0];
+  const groupsResult=main?api('research-groups',{id:main.experiment_id}).catch(()=>null):Promise.resolve([]);
   const comparison=recent(list).find(e=>e.category==='comparisons'&&e.status==='completed'&&e.mic_counts.includes('|'));
   const trainingEntry=recent(list).find(e=>e.evaluation_protocol.startsWith('neural-training'));
   const latestEvaluation=recent(list).find(e=>e.evaluation_protocol.startsWith('four-zone'));
-  const [comparisonDetail,trainingDetail]=await Promise.all([archive(comparison?.experiment_id),archive(trainingEntry?.experiment_id)]);
+  const [comparisonDetail,trainingDetail,groups]=await Promise.all([archive(comparison?.experiment_id),archive(trainingEntry?.experiment_id),groupsResult]);
   const mainRun=compareRun(comparisonDetail);
   const trainingRun=trainingDetail?.runs.filter(r=>r.history?.length).sort((a,b)=>b.metadata.date.localeCompare(a.metadata.date))[0];
   const history=trainingRun?.history.filter(row=>row.split==='val') || [];
   const loss=trainingRun?.config?.train?.loss;
   const lossLabel={l1:'L1 Loss',mse:'MSE Loss',zone_si_sdr:'四区联合 Loss'}[loss] || '验证 Loss';
-  const count=data.versions.reduce((sum,v)=>sum+(v.quality.scenes || 0),0);
+  const weightCounts=group=>new Set((models||[]).filter(row=>row.group_id===group.id&&row.exists&&!row.integrity_error)
+    .map(row=>row.verified_sha256||row.id)).size;
+  const workingGroups=[...(groups||[])].filter(group=>!group.archived).sort((a,b)=>Number(b.role==='baseline')-Number(a.role==='baseline')||naturalOrder(a.name,b.name));
+  const mainHref=main?uri('/experiments',{id:main.experiment_id,tab:'groups'}):'/experiments';
+  const primaryVersion=data.versions.find(row=>row.id===(main?.plan?.dataset||main?.dataset_version));
   view.innerHTML=`<section class="hero overview-header">
     <div><h1>项目总览</h1><p>查看科研实验、模型训练和数据集的最新状态。</p></div>
     <nav class="toolbar quick-links" aria-label="常用操作">
@@ -68,19 +77,56 @@ export async function dashboard(view) {
       <a data-nav href="/scene">${icon('wave')}场景试听</a>
     </nav>
   </section>
-  <div class="grid four overview-stats">${card('db','数据集状态',`${count.toLocaleString()} 场景`,`${data.versions.length} 个生成版本 · ${data.resources.filter(r=>r.available).length} 个原始资源目录可用`)}
-  ${card('layers','训练状态',sys.training?.status==='running'?'运行中':'当前空闲',sys.training?.run_id || trainingEntry?.number || '暂无历史训练')}
-  ${card('chart','最近评测档案',latestEvaluation?.number || '暂无',latestEvaluation?.dataset_version || '暂无四区评测档案')}
-  ${card('folder','实验档案',`${list.length} 条实验`,newest(list)[0]?.number || '暂无实验')}</div>
+  ${main?`<section class="panel overview-lead"><div class="row between"><div class="row"><span class="exp-number">${esc(main.number)}</span>${badge(main.status)}</div>
+    <a data-nav href="${esc(mainHref)}">打开实验组</a></div><h2>${esc(title(main))}</h2>
+    ${(main.plan?.dataset||main.dataset_version)?`<a data-nav href="${esc(uri('/datasets',{id:main.plan?.dataset||main.dataset_version}))}">${esc(main.plan?.dataset||main.dataset_version)} · ${primaryVersion?.quality?.scenes==null?'待核对场景规模':`${primaryVersion.quality.scenes.toLocaleString()} 场景`}</a>`:''}
+    <div class="overview-arrays">${workingGroups.map(group=>{
+      const count=weightCounts(group);
+      return `<article class="overview-array" data-overview-group="${esc(group.id)}"><small>${esc(group.name)}</small><strong>${group.config.mic_count} MIC · ${esc(algorithms[group.config.model_name]||group.config.model_name)}</strong>
+        <p>计划新增 ${esc(group.config.steps)} 步 · ${models?(count?`${count} 份可用权重`:'无已登记权重'):'检查点状态不可用'}</p>
+        <a data-nav href="${esc(uri('/training',{experiment:main.experiment_id,group:group.id}))}">配置训练</a>
+        ${count?`<a data-nav href="${esc(uri('/models',{group:group.id}))}">查看模型</a>`:''}</article>`;
+    }).join('')||note(groups?'尚无已保存的实验组。':'实验组状态读取失败。')}</div></section>`:''}
+  <div class="grid two overview-operations"><div id="overview-tasks">${panel('layers','任务与近期完成','',note('正在读取任务…'))}</div><div id="overview-resources">${panel('cpu','运行资源','',note('正在读取主机状态…'))}</div></div>
   <div class="grid dashrow overview-work">${panel('target','数据集生成进度','',datasetProgress(data))}
   ${panel('flask','最近实验','Latest Experiments',`<div class="overview-recent">${recent(list).slice(0,3).map(item=>expCard(item)).join('') || note('暂无实验')}</div>`)}</div>
   <div class="grid dashbottom">${panel('chart','性能对比','Performance Comparison',mainRun?`<div class="row between"><small>${esc(comparison.number||comparison.experiment_id)} · ${esc(comparison.dataset_version)} · ${esc(comparison.evaluation_protocol)}</small><select id="dash-metric" aria-label="性能指标"><option value="si_sdr_db">SI-SDR</option><option value="si_sdri_db">SI-SDRi</option></select></div><div id="dash-chart"></div>`:note('暂无可比的多布局实验'))}
   ${panel('layers','模型验证','Model Validation',history.length?chart(history,{x:'step',y:'loss',group:'split',label:'步数',unit:lossLabel,numeric:true}):note('暂无验证历史'))}</div>`;
+  async function refreshOperations() {
+    const [taskResult,resourceResult]=await Promise.allSettled([api('tasks',{compact:1}),api('system')]);
+    if(!view.isConnected)return;
+    const resources=resourceResult.value;
+    const tasks=taskRows(taskResult.value);
+    const active=tasks.filter(activeTask);
+    const completed=tasks.filter(row=>['archived','completed','reused'].includes(row.status)).slice(0,2);
+    const describe=row=>{
+      const ref=taskLink(row);
+      const exp=list.find(entry=>entry.experiment_id===row.experiment_id);
+      return `<div class="overview-task"><div class="row between"><strong>${esc(taskKinds[row.kind]||row.kind)}</strong>${badge(row.status)}</div>
+        <p>${esc([exp?.number,row.group_name,row.config?.dataset,row.config?.mic_count&&`${row.config.mic_count} MIC`].filter(Boolean).join(' · ')||row.key)}</p>
+        ${taskProgress(row)}${row.waiting_reason?note(row.waiting_reason):''}${ref?`<a data-nav href="${esc(ref)}">查看详情</a>`:''}</div>`;
+    };
+    const taskHost=$('#overview-tasks',view), recentOpen=$('details',taskHost)?.open;
+    if(!taskHost.contains(document.activeElement))taskHost.innerHTML=panel('layers','任务与近期完成','',
+      (taskResult.status==='rejected'?note(taskResult.reason.message,true):active.map(describe).join('')||note('当前没有正在执行或排队的项目任务。'))+
+      (completed.length?`<details ${recentOpen?'open':''}><summary>最近完成的任务</summary>${completed.map(describe).join('')}</details>`:'')+
+      '<button type="button" data-open-tasks>打开任务中心</button>');
+    const resourceHost=$('#overview-resources',view);
+    if(!resourceHost.contains(document.activeElement))resourceHost.innerHTML=panel('cpu','运行资源','',resources?
+      `<p>主机 GPU 占用包含其他项目。ZonePick 活跃和排队任务见任务中心。</p>${resources.gpu.length?table(resources.gpu,[['index','GPU'],['used','主机已用 MiB'],['free','主机余量 MiB'],['utilization','利用率 %'],['authorized','训练授权',value=>value?'已授权':'未授权']]):note('未报告可见 GPU。')}
+      <p>可用内存 ${units(resources.memory.MemAvailable)} · 磁盘余量 ${units(resources.disk.free)}</p>
+      <div class="overview-models"><a data-nav href="/models">模型库 · ${models?`${new Set(models.filter(row=>row.exists&&!row.integrity_error).map(row=>row.verified_sha256||row.id)).size} 份已核对的本地权重`:'状态不可用'}</a>
+        ${latestEvaluation?`<a data-nav href="${esc(uri('/evaluations',{id:latestEvaluation.experiment_id}))}">最近评测档案 · ${esc(latestEvaluation.number)}</a>`:''}</div>`:
+      note(resourceResult.reason.message,true));
+  }
   const control=$('#dash-metric',view);
   if(control) {
     const render=()=>{$('#dash-chart',view).innerHTML=chart(mainRun['summary.csv'],{y:control.value,unit:control.selectedOptions[0].text+' (dB)'});};
     control.onchange=render;render();
   }
+  refreshOperations();
+  const timer=setInterval(()=>{if(!document.hidden)refreshOperations();},5000);
+  return ()=>clearInterval(timer);
 }
 function heatmap(matrix) {
   if (!matrix) return note('此运行没有串扰矩阵');
@@ -175,6 +221,10 @@ export async function experiments(view, query, {evaluation=false}={}) {
         description(entry,['analysis','conclusion','next_steps','note'])||
         note(entry.number&&!trash?'可在「编辑实验」中填写分析与结论。':'暂无分析与结论。'))}</div>
       <section class="panel" id="experiment-training">
+        ${!trash&&entry.number?`<section class="exp-workflow" aria-labelledby="workflow-heading"><h2 id="workflow-heading">训练到归档</h2>
+          <ol class="workflow-steps">${[['groups','实验组',groupError?'读取失败':`${groups.filter(group=>!group.archived).length} 组已配置`],
+            ['eval','正式评测','选择检查点与范围'],['analysis','分析与结论',entry.analysis||entry.conclusion?'已记录分析或结论':'查阅已保存结果'],
+            ['files','归档',`${detail.runs.length} 条历史运行`]].map(([key,label,status])=>`<li><button type="button" data-exp-workflow="${key}">${label}</button><small>${status}</small></li>`).join('')}</ol></section>`:''}
         <div class="row between"><h2>训练记录与训练内验证 <small>${trainingRuns.length} 条</small></h2>
         ${!trash&&entry.number?'<button id="research-link">关联已有运行</button>':''}</div>
         ${(entry.linked_runs||[]).map(run=>`<p><a data-nav href="${esc(uri('/training',{run}))}">关联训练 · ${esc(run)}</a></p>`).join('')}
@@ -251,6 +301,10 @@ export async function experiments(view, query, {evaluation=false}={}) {
         }
       }
       navigation.onclick=event=>{if(event.target.dataset.section)showSection(event.target.dataset.section);};
+      el('#experiment-training').addEventListener('click',event=>{
+        const key=event.target.closest('[data-exp-workflow]')?.dataset.expWorkflow;
+        if(key){showSection(key);el(`#tab-${key}`).focus();}
+      });
       navigation.onkeydown=event=>{
         const current=sections.findIndex(([key])=>key===event.target.dataset.section);
         if(current<0||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
@@ -394,7 +448,7 @@ export async function training(view, query) {
         </details>`).join('')}<div data-series-eval></div>`;
     trainingCharts($('[data-training-charts]',seriesDetail),series);
     const stage=series.stages.findLast(item=>item.experiment_id);
-    if(stage) evaluationPanel($('[data-series-eval]',seriesDetail),{experiment_id:stage.experiment_id},{initialStage:stage.run_id});
+    if(stage)$('[data-series-eval]',seriesDetail).innerHTML=`<a data-nav href="${esc(uri('/evaluations',{id:stage.experiment_id,stage:stage.run_id}))}">查看正式评测</a>`;
   }
   function filterSeries() {
     const filtered=seriesList.filter(item=>item.visibility===seriesScope.value);
@@ -473,19 +527,41 @@ export async function training(view, query) {
   const timer=setInterval(refresh,10000);
   return ()=>{clearInterval(timer);disposeConsole();};
 }
-export async function datasets(view) {
-  const data=await api('datasets');
+export async function datasets(view,query=new URLSearchParams()) {
+  const data=await api('datasets',{details:1});
+  const requested=query.get('id');
+  const displays=(value, label, format=key=>key)=>value?table(Object.entries(value)
+    .map(([key,count])=>({key,count})),[['key',label,format],['count','计数']]):note('这个数据版本未记录此分布。');
   view.innerHTML=hero('数据集管理','Datasets','检查原始资源、生成规模和划分完整性。')+
   `<div class="grid two">${panel('db','核心原始资源','Raw Resources',table(Object.entries(displayNames).map(([id,name])=>({name,state:data.resources.find(item=>item.id===id)?.available?'目录可用':'未配置或不可用'})),[['name','来源'],['state','状态']]))}
   ${panel('target','数据集生成进度','Dataset Versions',datasetProgress(data))}</div>
   <div class="grid two">${data.versions.map(v=>{
-    const q=v.quality,c=v.config;
-    return panel('db',v.id,c.domain,`<p class="row"><span class="chip">${q.scenes} 场景</span><span class="chip">${c.sample_rate} Hz</span><span class="chip">${num(c.samples/c.sample_rate,1)} s / 场景</span><span class="chip">${units(q.bytes)}</span></p>
-    ${table(Object.entries(c.counts).map(([split,count])=>({split,count,speakers:q.speakers?.[split]})),[['split','划分',value=>({train:'训练集',val:'验证集',test:'测试集'})[value]||value],['count','场景数'],['speakers','说话人']])}
-    <p class="muted">平均活动 ${q.activity_mean==null?'—':num(q.activity_mean*100,1)+'%'} · 平均重叠 ${q.overlap_mean==null?'—':num(q.overlap_mean*100,1)+'%'}</p><p class="muted">语言分布 ${Object.entries(q.languages||{}).map(([key,value])=>`${esc(key)} ${value}`).join(' · ')}</p>
-    <p class="muted">说话人交集 ${esc(q.speaker_overlap)} · 语音交集 ${esc(q.speech_path_overlap)} · 噪声交集 ${esc(q.noise_recording_overlap)}</p>
-    <a data-nav href="${esc(uri('/scene',{dataset:v.id,split:'test',scene:'test-000000'}))}">浏览场景 →</a>`);
+    const q=v.quality,c=v.config,inventory=v.inventory||{}, manifest=inventory.manifest;
+    const refs=data.references?.[v.id]||[];
+    const verified=manifest?.matches?'划分摘要已核对':manifest?'划分摘要异常':'划分清单待确认';
+    const links=refs.map(row=>`<li><a data-nav href="${esc(uri('/experiments',{id:row.id,tab:row.groups.length?'groups':'overview'}))}">${esc([row.number,row.title].join(' · '))}</a>${row.groups.length?` <small>${esc(row.groups.join('、'))}</small>`:''}</li>`).join('');
+    const anySplit=['val','test','train'].find(key=>c.counts[key]>0);
+    return `<div id="dataset-${esc(v.id)}">${panel('db',v.id,c.domain,`<p class="row"><span class="chip">${esc(q.scenes)} 场景</span><span class="chip">${esc(c.sample_rate)} Hz</span><span class="chip">${num(c.samples/c.sample_rate,1)} s / 场景</span><span class="chip">${units(q.bytes)}</span></p>
+    <div class="dataset-quality"><p>${esc(c.domain)} · ${c.development_validation?'开发划分':'正式划分'} · ${verified}</p><p>参考协议 ${esc(c.evaluation_protocol)}</p>
+    ${manifest?.corpora?.length?`<p>语音来源 ${manifest.corpora.map(key=>esc(displayNames[key]||key)).join('、')}</p>`:''}
+    ${inventory.layouts?.length?`<p>按各划分首分片抽查，母阵列 ${inventory.master_channels} 通道 · 可选 ${inventory.layouts.join('、')} MIC</p>`:''}</div>
+    ${table(Object.entries(c.counts).map(([split,count])=>({split,count,speakers:q.speakers?.[split],...inventory.splits?.[split]})),[['split','划分',value=>({train:'训练集',val:'验证集',test:'测试集'})[value]||value],['count','场景数'],['speakers','说话人'],['shards','本地分片'],['complete','文件清单',value=>value==null?'待核对':value?'匹配':'缺失或异常']])}
+    <details class="dataset-distribution"><summary>场景分布</summary><div class="grid two">
+      <div><h3>每场景说话人数</h3>${displays(q.speakers_per_scene,'人数')}</div>
+      <div><h3>目标 SNR</h3>${displays(q.snr,'dB',key=>key==='None'?'无加噪目标':key.replace('minus','−'))}</div>
+      <div><h3>噪声类型</h3>${displays(q.noise_types,'类型',key=>key==='clean'?'无加噪':key)}</div>
+      <div><h3>发声安排</h3>${displays(q.schedules,'模式')}</div></div>
+      <p class="muted">平均活动 ${q.activity_mean==null?'—':num(q.activity_mean*100,1)+'%'} · 平均重叠 ${q.overlap_mean==null?'—':num(q.overlap_mean*100,1)+'%'}</p>
+      ${q.languages?displays(q.languages,'语种'):''}</details>
+    <details class="dataset-quality"><summary>质量记录与生成身份</summary>
+      <p>说话人交集 ${esc(q.speaker_overlap)} · 语音交集 ${esc(q.speech_path_overlap)} · 噪声交集 ${esc(q.noise_recording_overlap)}</p>
+      <p>RIR 交集 ${esc(q.observed_rir_ids_overlap)} · 已观察说话人交集 ${esc(q.observed_identities_overlap)} · 已观察语音片段交集 ${esc(q.observed_locations_overlap)}</p>
+      <p>划分摘要 <code>${esc(c.split_hash)}</code></p><p>生成提交 <code>${esc(c.code_commit)}</code></p></details>
+    <details class="dataset-references" ${requested===v.id?'open':''}><summary>引用本版本的正式实验 · ${refs.length} 项</summary>
+      ${links?`<ul>${links}</ul>`:note('暂无引用此版本的正式实验。')}</details>
+    ${anySplit?`<a data-nav href="${esc(uri('/scene',{dataset:v.id,split:anySplit,scene:`${anySplit}-000000`}))}">浏览场景 →</a>`:''}`)}</div>`;
   }).join('')}</div>`;
+  if(requested)view.querySelector(`#dataset-${CSS.escape(requested)}`)?.scrollIntoView({block:'start'});
 }
 export async function system(view) {
   const state=await api('system');

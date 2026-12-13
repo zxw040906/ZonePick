@@ -25,7 +25,7 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = {"analysis.css", "analysis.js", "studio.css", "studio.js", "exp.css", "metrics-table.js", "shell.js", "index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js", "inference.js", "zones.js", "evaluation-metrics.js"}
+STATIC_FILES = {"analysis.css", "analysis.js", "studio.css", "studio.js", "exp.css", "metrics-table.js", "shell.js", "tasks.js", "operations.css", "index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js", "inference.js", "zones.js", "evaluation-metrics.js"}
 WORKBENCH_REVISION = "B18"
 PAGES = {"/", "/scene", "/experiments", "/evaluations", "/training", "/models", "/datasets", "/system"}
 
@@ -406,8 +406,42 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 self._send_json(200, dict(runs=runs, evaluations=len(evaluations)))
             elif route == "tasks":
                 from zonepick.workbench.actions import recent
+                from zonepick.workbench.groups import Groups
 
-                self._send_json(200, {"jobs": workbench.jobs.list()[:30], "actions": recent(workbench)})
+                records = workbench.jobs.list()
+                history = params.get("history") == "1"
+                compact = params.get("compact") == "1"
+                active = {"running", "queued", "paused"}
+                groups = Groups(workbench.jobs).records() if compact else {}
+
+                def task(row):
+                    if not compact:
+                        return row
+                    keep = ("run_id", "kind", "status", "date", "source_run", "experiment_id", "group_id", "group_name",
+                            "waiting_reason", "failure", "archive_failure", "publication_failure", "evaluation_id", "invalidation")
+                    payload = {key: row[key] for key in keep if key in row}
+                    if row.get("group_id") in groups:
+                        payload["group_name"] = groups[row["group_id"]]["name"]
+                    for key, fields in {
+                        "config": ("model_name", "dataset", "mic_count", "device"),
+                        "physical_gpu": ("index", "uuid"),
+                        "progress": ("step", "target_step", "eta", "elapsed", "device_memory_peak_bytes", "percent",
+                                     "scenes_done", "scenes_total", "latest_checkpoint", "best_checkpoint"),
+                        "result": ("latest_checkpoint_id", "best_checkpoint_id", "evaluation_id", "revision"),
+                    }.items():
+                        data = row.get(key)
+                        if data:
+                            payload[key] = {field: data[field] for field in fields if field in data}
+                    return payload
+
+                rows = [task(row) for index, row in enumerate(records)
+                        if history or index < 30 or row["status"] in active]
+                self._send_json(200, {"jobs": rows, "actions": recent(workbench, limit=None if history else 20)})
+            elif route == "task-log":
+                from zonepick.workbench.actions import log
+
+                self._send_json(200, log(workbench, params["id"]) if params.get("action") == "1"
+                                else workbench.jobs.log(params["id"]))
             elif route == "action-status":
                 from zonepick.workbench.actions import status
                 self._send_json(200, status(workbench, params["id"]))
@@ -420,6 +454,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 self._send_json(200, training_series(workbench.jobs))
             elif route == "training-runs":
                 self._send_json(200, workbench.jobs.list())
+            elif route == "training-run":
+                self._send_json(200, workbench.jobs.get(params["id"]))
             elif route == "training-log":
                 self._send_json(200, workbench.jobs.log(params["id"]))
             elif route == "training-result":
@@ -462,7 +498,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             elif route == "storage":
                 self._send_json(200, workbench.results.inventory())
             elif route == "datasets":
-                self._send_json(200, workbench.datasets())
+                self._send_json(200, workbench.datasets(details=params.get("details") == "1"))
             elif route == "system":
                 self._send_json(200, workbench.system())
             elif route == "experiment":

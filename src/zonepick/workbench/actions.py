@@ -1,5 +1,7 @@
 """后台试听与归档附件任务，结果和故障保存在本地运行目录。"""
 from pathlib import Path
+from datetime import datetime, timezone
+from functools import lru_cache
 import os
 import subprocess
 import sys
@@ -45,26 +47,60 @@ def status(workbench, identifier):
 
 
 
+@lru_cache(maxsize=1024)
+def _finished_summary(path, stamp):
+    payload = read(path)
+    result = payload.get("result")
+    return dict(status=payload["status"], error=payload.get("error"),
+                experiment_id=result.get("experiment_id") if isinstance(result, dict) else None)
+
+
 def recent(workbench, limit=20):
     root = workbench.runs / ".actions"
     if not root.is_dir() or root.is_symlink():
         return []
     paths = (path for path in root.iterdir() if path.is_dir() and not path.is_symlink())
-    latest = sorted(paths, key=lambda path: path.stat().st_mtime, reverse=True)[:limit]
+    latest = sorted(paths, key=lambda path: path.stat().st_mtime, reverse=True)
     tasks = []
     for path in latest:
         try:
-            request = read(local_child(path, "request.json"))
-            result = status(workbench, path.name)
+            request_path = local_child(path, "request.json")
+            finished = local_child(path, "result.json")
+            if limit is not None and len(tasks) >= limit and finished.is_file():
+                continue
+            request = read(request_path)
+            if finished.is_file():
+                stat = finished.stat()
+                result = _finished_summary(finished, (stat.st_ino, stat.st_mtime_ns, stat.st_size))
+            else:
+                result = status(workbench, path.name)
+            created = datetime.fromtimestamp(request_path.stat().st_mtime, timezone.utc).isoformat()
         except (OSError, ValueError, KeyError):
             continue
         arguments = request["arguments"]
         kind = request["kind"]
-        tasks.append(dict(id=path.name, kind=kind, status=result["status"], failure=result.get("error"),
-                          experiment_id=arguments[0] if kind == "attachments" else
-                          arguments.get("id") if kind == "evaluation-batch" else None,
-                          scope=" · ".join(map(str, arguments[:6])) if kind == "scene" else None))
+        record = dict(id=path.name, kind=kind, status=result["status"], failure=result.get("error"), date=created,
+                      experiment_id=arguments[0] if kind == "attachments" else
+                      arguments.get("id") if kind == "evaluation-batch" else None,
+                      scope=" · ".join(map(str, arguments[:6])) if kind == "scene" else None)
+        if result["status"] == "running":
+            record["progress"] = {key: result[key] for key in ("done", "total", "run_id", "scene") if key in result}
+        if kind == "save":
+            record["source_run"] = arguments["id"]
+            if result["status"] == "completed":
+                record["experiment_id"] = result.get("experiment_id")
+        if limit is None or len(tasks) < limit or record["status"] == "running":
+            tasks.append(record)
     return tasks
+
+
+def log(workbench, identifier):
+    path = local_child(local_child(workbench.runs / ".actions", identifier), "console.log")
+    if not path.is_file():
+        return {"text": "此后台任务尚无终端日志。"}
+    with path.open("rb") as stream:
+        stream.seek(max(0, path.stat().st_size - 32_768))
+        return {"text": stream.read().decode(errors="replace")}
 
 
 def evaluate_batch(workbench, request, path):

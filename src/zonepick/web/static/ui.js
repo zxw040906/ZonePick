@@ -34,7 +34,7 @@ const paths = {
  folder:'M3 6h7l2 2h9v11H3z', target:'M20 11a8 8 0 1 1-7-7m4 0 2 2 3 0-5 5-3 0-2 2'
 };
 export const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name] || paths.chart}"/></svg>`;
-export const badge = status => `<span class="badge ${({completed:'good',failed:'bad',running:'warn',invalidated:'bad'})[status] || ''}">${esc(({completed:'已完成',failed:'失败',running:'运行中',planned:'计划中',paused:'暂停',queued:'等待资源',cancelled:'已取消',invalidated:'已失效'})[status] || status)}</span>`;
+export const badge = status => `<span class="badge ${({completed:'good',archived:'good',failed:'bad',archive_failed:'bad',publication_failed:'bad',running:'warn',invalidated:'bad'})[status] || ''}">${esc(({completed:'已完成',archived:'已归档',failed:'失败',archive_failed:'归档失败',publication_failed:'发布失败',running:'运行中',planned:'计划中',paused:'暂停',queued:'等待资源',cancelled:'已取消',invalidated:'已失效',pending:'待归档',reused:'已复用',discarded:'已丢弃'})[status] || status)}</span>`;
 export function archiveDownloadName(entry, run, name) {
   if (!entry.number) return name;
   const experiment=entry.number.replace('-','');

@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/exp.css">
 <link rel="stylesheet" href="/static/studio.css">
 <link rel="stylesheet" href="/static/analysis.css">
+<link rel="stylesheet" href="/static/operations.css">
 <script type="module" src="/static/app.js"></script>
 </head>
 <body data-lg-role="stage">
@@ -17,7 +18,7 @@
   <div id="project-status" aria-label="项目状态"></div>
   <div class="appearance">
     <button id="search" aria-label="搜索命令">搜索 <kbd>Ctrl K</kbd></button>
-    <button id="tasks-button">任务中心</button>
+    <button id="tasks-button">任务中心<span data-active-task-count aria-hidden="true" hidden></span></button>
     <button id="look" aria-label="外观设置">外观</button>
   </div>
 </header>

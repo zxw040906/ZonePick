@@ -253,6 +253,13 @@ class Jobs:
         layout = load_car_geometry().layout(config.mic_count)
         plan["array"] = dict(id=layout.array_id, channel_ids=list(layout.channel_ids),
                              reference=layout.channel_ids[layout.reference_channel])
+        matches = [row for row in self.list() if row.get("kind") == "train" and not row.get("invalidation")
+                   and row.get("group_id") == group_id
+                   and row.get("config") == plan["config"]]
+        if any(row["status"] in ("running", "queued", "paused") for row in matches):
+            raise ValueError("此配置已有运行或排队中的训练")
+        related = (row for row in matches if row.get("experiment_id") == experiment)
+        plan["related_runs"] = [dict(run_id=row["run_id"], status=row["status"]) for row in list(related)[:3]]
         return plan
 
     def resolve(self, payload, *, check_resume=True):
@@ -340,7 +347,7 @@ class Jobs:
         # 管理式等效命令接受同一 JSON，仍执行设备核对和任务互斥。
         command = ("PYTHONPATH=src python -m zonepick train-config /dev/stdin <<'ZONEPICK_CONFIG'\n"
                    + json.dumps(asdict(config), ensure_ascii=False, indent=2) + "\nZONEPICK_CONFIG")
-        return dict(config=asdict(config), resolved=resolved, physical_gpu=gpu, command=command,
+        plan = dict(config=asdict(config), resolved=resolved, physical_gpu=gpu, command=command,
                     direct_command=shlex.join([*env, "python", "-m", "zonepick", *TrainingConfig(**cli_config).argv()]),
                     samples=samples, train_scenes=scene_count, dataset_bytes=info.get("quality", {}).get("bytes"),
                     steps_per_epoch=per_epoch, planned_steps=steps, initial_step=resumed,
@@ -348,6 +355,11 @@ class Jobs:
                     resume_sha256=source_sha if config.resume and check_resume else None,
                     pretrained_source=dict(id=source_id, sha256=source_sha, step=state["step"])
                     if config.warm_start and check_resume else None)
+        if check_resume:
+            from zonepick.workbench.training_checks import training_checks
+
+            plan["checks"] = training_checks(self, directory, info, plan)
+        return plan
 
     def _historical_resumes(self, existing):
         from zonepick.experiments import read_archive
@@ -552,6 +564,7 @@ class Jobs:
                 records = groups.records()
                 row = groups.validate_start(records, group_id, identifier, config)
                 plan["group_id"] = group_id
+                plan["group_name"] = row["name"]
             gpu = plan["physical_gpu"]
             if gpu and enqueue:
                 directory, job = self._new_job("train", plan)

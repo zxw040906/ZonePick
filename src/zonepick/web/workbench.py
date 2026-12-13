@@ -77,12 +77,14 @@ class Workbench:
         return dict(status(self.project), training=max(current, key=lambda item: item["updated"], default=None),
                     checkpoints=self.checkpoints())
 
-    def datasets(self):
+    def datasets(self, *, details=False):
         items = []
         for directory in sorted(self.scenes.iterdir()) if self.scenes.is_dir() else []:
             file = directory / "dataset_info.json"
             if file.is_file() and directory.resolve().is_relative_to(self.scenes.resolve()):
                 info = read_json(file)
+                if details:
+                    info["inventory"] = self.dataset_inventory(directory, info)
                 items.append(dict(id=directory.name, **info))
         resources = [{"id": key, "available": bool(path and path.is_dir())}
                      for key, path in self.dataset_paths().items()]
@@ -92,7 +94,62 @@ class Workbench:
             path = self.project / "configs/benchmark" / f"{name}.json"
             if path.is_file():
                 development_plans[name] = sum(read_json(path)["counts"])
-        return dict(versions=items, resources=resources, plan=plan, development_plans=development_plans)
+        result = dict(versions=items, resources=resources, plan=plan, development_plans=development_plans)
+        if details:
+            from zonepick.workbench.groups import Groups
+
+            owners = {row["experiment_id"]: row for row in self.jobs.research().entries()}
+            references = {}
+
+            def register(dataset, owner, group=None):
+                if dataset:
+                    rows = references.setdefault(dataset, {})
+                    entry = rows.setdefault(owner["experiment_id"], dict(id=owner["experiment_id"],
+                                            number=owner["number"], title=owner["title"], groups=[]))
+                    if group is not None:
+                        entry["groups"].append(group)
+
+            for owner in owners.values():
+                for dataset in {owner.get("dataset_version"), owner.get("plan", {}).get("dataset")}:
+                    register(dataset, owner)
+            for group in Groups(self.jobs).records().values():
+                owner = owners.get(group["experiment_id"])
+                if owner and not group["archived"]:
+                    register(group["config"]["dataset"], owner, group["name"])
+            result["references"] = {key: list(rows.values()) for key, rows in references.items()}
+        return result
+
+    @staticmethod
+    def dataset_inventory(directory, info):
+        import h5py
+
+        from zonepick.simulation.car_geometry import LAYOUT_SIZES, MIC_IDS
+        from zonepick.workbench.training_checks import inspect_manifest
+
+        config = info["config"]
+        size = config.get("shard_size")
+        splits = {}
+        channels = set()
+        for split, planned in config["counts"].items():
+            files = sorted(path for path in (directory / split).glob("*.h5") if path.is_file())
+            expected = {f"{index:06d}.h5" for index in range(0, planned, size)} if size else None
+            splits[split] = dict(shards=len(files), complete={path.name for path in files} == expected if expected is not None else None)
+            for path in files[:1]:
+                try:
+                    with h5py.File(path, "r") as shard:
+                        channels.add(shard["mixture"].shape[-2])
+                except (OSError, KeyError, IndexError):
+                    channels.add(None)
+        try:
+            manifest = inspect_manifest(directory / "split_manifest.json")
+            manifest = manifest | {"matches": manifest["sha256"] == config.get("split_hash")}
+        except FileNotFoundError:
+            manifest = None
+        except (OSError, ValueError, TypeError):
+            manifest = {"matches": False, "corpora": []}
+        master = next(iter(channels)) if len(channels) == 1 else None
+        return dict(manifest=manifest, splits=splits, master_channels=master,
+                    layouts=LAYOUT_SIZES if master == len(MIC_IDS) else ())
 
     def _scene(self, dataset, split, scene):
         if split not in SPLITS or not re.fullmatch(rf"{split}-[0-9]{{6,}}", scene):
