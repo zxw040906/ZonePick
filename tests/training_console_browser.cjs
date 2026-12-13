@@ -125,8 +125,9 @@ async function stop(service) {
     assert.equal(archive.runs.length,2);
     await page.getByRole('link',{name:'验证场景试听'}).click();
     await page.locator('#run-inference').click();
-    await page.locator('audio#estimate-FL').waitFor({state:'attached'});
-    assert.equal((await page.request.get(new URL(await page.locator('audio#estimate-FL').getAttribute('src'),url).href)).status(),200);
+    const output = page.locator('[data-track="estimate-FL"] canvas[data-ready]');
+    await output.waitFor({state:'attached'});
+    assert.equal((await page.request.get(new URL(await output.getAttribute('data-source'),url).href)).status(),200);
     await page.goto(url+'/experiments?id=EXP-0001&stage='+encodeURIComponent(resumed));
     const evaluation=page.locator('#experiment-eval');
     await page.waitForFunction(()=>document.querySelector('#experiment-eval select[name=snapshot]')?.value);

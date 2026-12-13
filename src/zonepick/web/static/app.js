@@ -3,6 +3,7 @@ import { $, api, badge, compareExperiments, esc, experimentLabel, icon, naturalO
 import { dashboard, datasets, experiments, system, training } from './pages.js';
 import { models } from './models.js';
 import { scene } from './scene.js';
+import { bindPlayback } from './studio.js';
 
 const pages = {
   '/':['home','项目总览','Dashboard',dashboard],
@@ -117,11 +118,7 @@ document.addEventListener('click', event => {
   navigate();
 });
 window.addEventListener('popstate', navigate);
-document.addEventListener('play', event => {
-  if (event.target instanceof HTMLAudioElement) document.querySelectorAll('audio').forEach(audio=> {
-    if (audio !== event.target) audio.pause();
-  });
-}, true);
+bindPlayback();
 topbar();
 setInterval(()=>{if(!document.hidden)topbar()}, 15000);
 navigate();

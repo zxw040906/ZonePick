@@ -291,6 +291,10 @@ class Workbench:
         # cache key when the audited renderer and numerical sources match.
         if signature == "0749afe8a607963b1b5f62195ad83c18e7c5d91a3cf457bfad9a0495a4dd8af8":
             return "7e3fa44b2c819062077cd4297e1409311fd6749af75bbc906082aac9b655fda2"
+        # Workbench 2.0 changes scene inspection after the cached prediction
+        # is read. The renderer, processing plan and numerical files are unchanged.
+        if signature == "f6ab44499ca56e41eb65d95f1868e60776ddc5394c6bc8172bd9ad16115f9948":
+            return "8647add724f356e463d6616e3f099229279fdf3a563c0613ca1920aa78b53251"
         return signature
 
     def _estimate_path(self, config, scene, mic, algorithm, checkpoint, shard, processing=None):
@@ -404,13 +408,21 @@ class Workbench:
         baseline = classical_estimates(get_algorithm("identity"), selected, geometry, layout, rate) if estimate is not None else None
         from zonepick.evaluation.metrics import AMPLITUDE_PROTOCOL, amplitude_diagnostics
 
+        coupling = None
+        if estimate is not None:
+            # Same joint projection and row order as the frozen benchmark.
+            centered = reference.astype("float64")
+            centered -= centered.mean(axis=1, keepdims=True)
+            inv = np.linalg.pinv(centered @ centered.T, rcond=1e-8)
+            coupling = [((inv @ (centered @ (signal - signal.mean()))) ** 2).tolist()
+                        for signal in estimate]
         zones = []
         for index, zone in enumerate(ZONE_ORDER):
             active = bool(np.any(reference[index]))
             score = si_sdr(estimate[index], reference[index]) if active and estimate is not None else None
             base = si_sdr(baseline[index], reference[index]) if score is not None else None
             zones.append(dict(id=zone, active=active, si_sdr_db=score,
-                              occupied=zone in metadata.get("occupied", [source["zone"] for source in metadata["sources"]]),
+                              occupied=zone in metadata.get("occupied", [source.get("zone") for source in metadata["sources"]]),
                               activity=activity[index] if activity is not None else None,
                               si_sdri_db=score - base if base is not None else None,
                               amplitude_protocol=AMPLITUDE_PROTOCOL if estimate is not None else None,
@@ -420,16 +432,18 @@ class Workbench:
         # 旧版分片未记录逐场景位置，按原生成器的集合偏移重建坐标。
         positions = []
         for source in metadata["sources"]:
-            index = ZONE_ORDER.index(source["zone"])
-            x, y, z = geometry.seats[index]
+            zone = source.get("zone")
             position = source.get("position")
-            if position is None and config["dataset_version"].startswith(("pilot", "smoke")):
+            if (position is None and zone in ZONE_ORDER
+                    and config["dataset_version"] in ("pilot_v1", "smoke_v1")):
+                x, y, z = geometry.seats[ZONE_ORDER.index(zone)]
                 position = [x, y + {"train": -.06, "val": 0, "test": .06}[split], z]
-            positions.append(dict(zone=source["zone"], position=position))
+            positions.append(dict(zone=zone, position=position,
+                                  active_intervals=source.get("activity_intervals", source.get("active_intervals"))))
         return dict(config=config, scene_id=metadata["scene_id"], language=metadata["language"],
                     snr_db=metadata.get("snr_db"), noise=metadata.get("noise_id"),
                     rir=metadata.get("rir"), overlap=metadata.get("overlap"), sir=metadata.get("sir_db"),
-                    speakers=positions, zones=zones, geometry=geometry.to_dict(),
+                    speakers=positions, zones=zones, coupling=coupling, geometry=geometry.to_dict(),
                     channels=layout.channel_ids, reference_channel=layout.channel_ids[layout.reference_channel],
                     estimate_available=estimate is not None, checkpoints=checks, audio_gain=AUDIO_GAIN,
                     output_mode=output_mode, output_processing=processing)
@@ -439,7 +453,7 @@ class Workbench:
         with cache_lock(self.runs.absolute()):
             return self._audio_result(*args, **kwargs)
 
-    def _audio_result(self, dataset, split, scene, mic, algorithm, checkpoint, kind, channel, *, output_mode="deployment", calibration_id=None):
+    def _audio_result(self, dataset, split, scene, mic, algorithm, checkpoint, kind, channel, *, encoding="pcm16", output_mode="deployment", calibration_id=None):
         config, file, row = self._scene(dataset, split, scene)
         layout = load_car_geometry().layout(mic)
         with h5py.File(file, "r") as store:
@@ -460,7 +474,12 @@ class Workbench:
             else:
                 raise FileNotFoundError("试听通道不存在")
         output = io.BytesIO()
-        sf.write(output, signal * AUDIO_GAIN, config["sample_rate"], format="WAV", subtype="PCM_16")
+        if encoding == "float32":
+            sf.write(output, signal, config["sample_rate"], format="WAV", subtype="FLOAT")
+        elif encoding == "pcm16":
+            sf.write(output, signal * AUDIO_GAIN, config["sample_rate"], format="WAV", subtype="PCM_16")
+        else:
+            raise ValueError("未知试听编码")
         return output.getvalue()
 
     def diagnostic_audio(self, identifier, run_id, name):
