@@ -9,3 +9,9 @@ Phase 1 从 7514947 开始。app.html、app.js、shell.js、app.css、models.js�
 Phase 2 从 5866aa8 开始。pages、groups、research、exp.css 完成 EXP 标签与组管理。experiment_workbench_browser.cjs 在真实 EXP-0012 验证键盘、卡片、表格、复制和配置差异，拦截写入。分析入口留给第 6 阶段。自动流水线未实现。
 
 Phase 3 从 7f844d0 开始。评测表格、指标、筛选接口和 3 份测试已更新。EXP-0011 的 512 行中 FL 128 行，复制原值一致。六项 Python、三项 Node、Chromium 通过。外观弹窗离场初测失败，改为 150ms 离场后桌面和手机动效检查通过。子代理遇到额度限制，主代理接手剩余 4–8。分析 JS 尚需补全。
+
+续行约定：主代理仅统筹、审阅和验收，实际开发、测试、提交交由一个 Sol High 子代理执行。继续使用当前有效的阶段和验收结果。新版完整需求保存在本地 `runs/wb2-1213/request-v2.txt`。
+
+从 `99f672b` 切换到独立分支 `workbench/research-2`，此前四个本地提交仍在 main，原七份工作区修改保留。
+
+Phase 6 完成 EXP 内分析工作台及其统计接口。真实 EXP-0011 四份 128 场景修订通过筛选、配对、失败案例下钻和论文图表下载。定向 Python 回归 24 项通过，Chromium 桌面与窄屏通过。SVG 保留统计图形的矢量元素，时频谱和 PDF 使用栅格。历史方案缺少可还原的输出时进入参考场景，未经核验的历史计时保留在原始导出字段。证据见本地 `runs/wb2-1213/phase6/`。接续核验 Phase 5 尚未提交的音频改动，完成 Phase 4、7 和 8。

@@ -25,7 +25,7 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = {"exp.css", "metrics-table.js", "shell.js", "index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js", "inference.js", "zones.js", "evaluation-metrics.js"}
+STATIC_FILES = {"analysis.css", "analysis.js", "exp.css", "metrics-table.js", "shell.js", "index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js", "inference.js", "zones.js", "evaluation-metrics.js"}
 WORKBENCH_REVISION = "B18"
 PAGES = {"/", "/scene", "/experiments", "/evaluations", "/training", "/models", "/datasets", "/system"}
 
@@ -439,6 +439,9 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 self._send_json(200, [dict(row, step=str(row["step"])) for row in history])
             elif route == "experiment-evaluations":
                 self._send_json(200, workbench.evaluations(params["id"]))
+            elif route == "evaluation-analysis-sources":
+                from zonepick.workbench.statistics_lab import sources
+                self._send_json(200, sources(workbench, params.get("id")))
             elif route == "evaluation-tasks":
                 self._send_json(200, workbench.evaluation_tasks(params["id"]))
             elif route == "evaluation-rows":
@@ -607,6 +610,10 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                     result["scenes"] = scene_labels(jobs, result["controls"])
                 return result
 
+            def analysis(save=False):
+                from zonepick.workbench import statistics_lab
+                return (statistics_lab.mutate if save else statistics_lab.analyze)(workbench, data)
+
             def start_batch():
                 data["workflow"] = data.get("workflow") or "regular"
                 resolved = preview(jobs, data)
@@ -633,6 +640,8 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
 
             actions = {
                 "calibration-preview": lambda: calibration_preview(jobs, data),
+                "evaluation-analysis": analysis,
+                "evaluation-analysis-state": lambda: analysis(True),
                 "evaluation-preview": evaluation_preview,
                 "evaluation-profiles": lambda: Protocols(jobs).mutate(data),
                 "evaluation-collections": lambda: (restore_collection(jobs, data["id"], data["collection"])
