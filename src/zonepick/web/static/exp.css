@@ -1,0 +1,100 @@
+.exp-workspace {
+  grid-template-columns:minmax(13.5rem,clamp(14rem,20vw,19rem)) minmax(0,1fr);
+  align-items:start;
+}
+.exp-catalog, .exp-detail, .exp-header, .exp-overview { min-inline-size:0 }
+.exp-catalog h2, .exp-group-toolbar h2, #experiment-training h2 { margin:0 }
+.exp-catalog #filters { display:grid; gap:8px; margin:12px 0 16px }
+.exp-catalog #filters > .row { align-items:end }
+.exp-catalog #filters label { display:grid; flex:1 1 7rem; gap:4px; min-width:0; font-size:.875rem }
+.exp-catalog #filters select { min-width:0; width:100% }
+.exp-catalog #filters summary { font-size:.875rem }
+.exp-catalog #experiment-list { max-height:34rem; overflow:auto; padding:3px }
+.exp-catalog .experiment-card { overflow-wrap:anywhere }
+.exp-detail { gap:16px }
+.exp-header {
+  display:grid;
+  gap:12px;
+  padding:clamp(16px,2.4vw,32px);
+  background:linear-gradient(122deg,var(--surface) 52%,var(--accent-fill));
+}
+.exp-header h2 { display:block; font-size:clamp(1.35rem,2.35vw,2rem); line-height:1.3; margin:0 }
+.exp-number { color:var(--blue); font-variant-numeric:tabular-nums; font-weight:700; overflow-wrap:anywhere }
+.exp-tags .chip { background:var(--subtle); color:var(--ink) }
+.exp-header-actions:empty { display:none }
+#experiment-tabs {
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px;
+  margin-block-start:4px;
+  padding:4px;
+  border:1px solid var(--line);
+  border-radius:var(--workbench-radius,12px);
+  background:var(--surface);
+}
+#experiment-tabs button {
+  flex:0 1 auto;
+  min-height:36px;
+  padding:4px 12px;
+  background:transparent;
+  border-color:transparent;
+}
+#experiment-tabs button[aria-selected="true"] {
+  background:var(--accent-fill);
+  color:var(--blue);
+  font-weight:700;
+}
+.exp-overview { display:grid; gap:20px }
+.exp-overview h3, #experiment-analysis h3 { margin-block-end:6px }
+.exp-overview p + p, #experiment-analysis p + p { margin-block-start:.55rem }
+#experiment-analysis > :not([hidden]) + :not([hidden]) { margin-block-start:16px }
+#experiment-analysis > div:empty { display:none }
+#experiment-files summary { overflow-wrap:anywhere }
+#experiment-files details, #experiment-training p { margin-block:8px }
+.exp-listening-options { margin-block-start:12px }
+.exp-group-toolbar { margin-block-end:12px }
+.exp-group-cards {
+  display:grid;
+  gap:16px;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));
+}
+.exp-group-card {
+  display:grid;
+  grid-template-rows:auto auto auto auto 1fr auto;
+  gap:12px;
+  min-width:0;
+  overflow-wrap:anywhere;
+}
+.exp-group-card h3 { font-size:1.15rem }
+.exp-mic { font-size:1.9rem; color:var(--blue); font-weight:700; font-variant-numeric:tabular-nums }
+.exp-mic small { font-size:.9rem }
+.exp-facts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 16px; margin:0 }
+.exp-facts dt { color:var(--muted); font-size:.8125rem }
+.exp-facts dd { margin:0; font-variant-numeric:tabular-nums }
+.exp-group-card details p { margin-block-start:8px; white-space:pre-line }
+.exp-group-card .exp-group-actions { grid-row:6 }
+.exp-group-actions { gap:4px 8px }
+.exp-group-actions a { padding:6px 4px; font-weight:650 }
+.exp-group-actions button { padding:4px 8px }
+[data-group-list] > .table-wrap { padding:4px; background:var(--surface); border:1px solid var(--line); border-radius:var(--workbench-radius,12px) }
+.exp-config-compare { margin-block-start:16px }
+.exp-config-compare > div, .exp-config-compare [data-group-diff] > div, .exp-config-compare [data-draft-diff] > div { margin-block-start:8px }
+.exp-config-compare :is(th,td) { overflow-wrap:anywhere; white-space:normal; font-variant-numeric:tabular-nums }
+.exp-config-compare :is(th,td):first-child { min-width:5rem }
+.exp-config-compare :is(th,td):not(:first-child) { width:40% }
+[data-group-status]:empty, [data-save-status]:empty { display:none }
+.exp-group-dialog form > .row { justify-content:flex-end }
+.exp-edit-fields label { display:block; margin-block:8px }
+@media (min-width:1041px) {
+  .exp-catalog { position:sticky; top:5.5rem }
+}
+@media (max-width:1040px) {
+  .exp-workspace { grid-template-columns:minmax(0,1fr) }
+  .exp-catalog #experiment-list { grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); max-height:12rem }
+  .exp-catalog #filters label { flex:0 1 15rem }
+}
+@media (max-width:600px) {
+  #experiment-tabs button { flex:1 0 auto; padding-inline:8px }
+  .exp-header { gap:8px }
+}
+[data-density="compact"] .exp-group-card, [data-density="compact"] .exp-header { gap:8px }

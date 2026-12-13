@@ -30,6 +30,9 @@ function dialog(view, contents) {
   const box=document.createElement('dialog');
   box.className='research-dialog';
   box.innerHTML=contents;
+  const heading=$('h2',box);
+  heading.id='research-dialog-title';
+  box.setAttribute('aria-labelledby',heading.id);
   view.append(box);
   box.addEventListener('close',()=>box.remove(),{once:true});
   box.showModal();
@@ -46,8 +49,9 @@ export function editResearch(view, entry, tags, done) {
     <div class="toolbar"><label>计划数据版本 <input name="dataset" value="${esc(entry?.plan?.dataset||'')}"></label>
     <label>计划模型 <select name="model_name">${options(Object.entries(algorithms).filter(([id])=>['neural_baseline_v0','spatialnet_small'].includes(id)),entry?.plan?.model_name)}</select></label>
     <label>计划 MIC <select name="mic_count">${options([8,6,4,3,2],entry?.plan?.mic_count||8)}</select></label></div>
-    ${Object.entries(fields).map(([id,name])=>`<label>${name}<textarea name="${id}" rows="2" maxlength="12000">${esc(entry?.[id]||'')}</textarea></label>`).join('')}
-    <div class="row"><button class="primary">保存</button><button type="button" data-cancel>取消</button></div><p role="status"></p></form>`);
+    <details class="exp-edit-fields" open><summary>研究设计</summary>${[...Object.entries(fields)].slice(0,6).map(([id,name])=>`<label>${name}<textarea name="${id}" rows="2" maxlength="12000">${esc(entry?.[id]||'')}</textarea></label>`).join('')}</details>
+    <details class="exp-edit-fields"><summary>分析与结论</summary>${[...Object.entries(fields)].slice(6).map(([id,name])=>`<label>${name}<textarea name="${id}" rows="2" maxlength="12000">${esc(entry?.[id]||'')}</textarea></label>`).join('')}</details>
+    <div class="row"><button type="submit" class="primary">保存</button><button type="button" data-cancel>取消</button></div><p role="status"></p></form>`);
   const form=$('form',box);
   form.onsubmit=async event=>{
     event.preventDefault();
@@ -55,10 +59,13 @@ export function editResearch(view, entry, tags, done) {
     const values=Object.fromEntries(['title','route','status',...Object.keys(fields)].map(key=>[key,data.get(key)]));
     values.tags=data.getAll('tags');
     values.plan=data.get('dataset')?{dataset:data.get('dataset'),model_name:data.get('model_name'),mic_count:Number(data.get('mic_count'))}:{};
+    const submit=$('button[type=submit]',form);
+    submit.disabled=true;
     try {
       const saved=await post('research-edit',{action:entry?'edit':'create',id:entry?.experiment_id,revision:entry?.revision,fields:values});
-      box.close();done(saved.id);
-    }catch(error){$('p[role=status]',box).textContent=error.message;}
+      box.close();
+      await done(saved.id);
+    }catch(error){$('p[role=status]',box).textContent=error.message;submit.disabled=false;}
   };
 }
 

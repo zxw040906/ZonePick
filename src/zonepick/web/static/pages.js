@@ -25,7 +25,7 @@ const archiveColumns = keys => [...new Set([
 const keysOf = rows => rows.flatMap(Object.keys);
 const empty = '当前归档没有保存该内容';
 const card = (name, label, value, detail) => `<section class="panel tint summary"><span class="tile-icon">${icon(name)}</span><div><h3>${esc(label)}</h3><strong class="value">${esc(value)}</strong><small>${esc(detail)}</small></div></section>`;
-const expCard = (entry, selected=false, path='/experiments') => `<a class="experiment-card ${selected?'selected':''}" data-nav href="${esc(uri(path,{id:entry.experiment_id}))}"><div class="row between"><strong>${esc(entry.number||entry.experiment_id)}</strong>${badge(entry.status)}</div><h3>${esc(title(entry))}</h3><small>${esc(entry.dataset_version)} · ${esc(routes[entry.route]||'公共研究')} · ${esc(entry.date)}</small></a>`;
+const expCard = (entry, selected=false, path='/experiments') => `<a class="experiment-card ${selected?'selected':''}" ${selected?'aria-current="page"':''} data-experiment-id="${esc(entry.experiment_id)}" data-nav href="${esc(uri(path,{id:entry.experiment_id}))}"><div class="row between"><strong>${esc(entry.number||entry.experiment_id)}</strong>${badge(entry.status)}</div><h3>${esc(title(entry))}</h3><small>${esc(entry.dataset_version)} · ${esc(routes[entry.route]||'公共研究')} · ${esc(entry.date)}</small></a>`;
 const memo = new Map();
 async function archive(id, refresh=false) {
   if (!id) return null;
@@ -70,7 +70,7 @@ export async function dashboard(view) {
   </section>
   <div class="grid four overview-stats">${card('db','数据集状态',`${count.toLocaleString()} 场景`,`${data.versions.length} 个生成版本 · ${data.resources.filter(r=>r.available).length} 个原始资源目录可用`)}
   ${card('layers','训练状态',sys.training?.status==='running'?'运行中':'当前空闲',sys.training?.run_id || trainingEntry?.number || '暂无历史训练')}
-  ${card('chart','最近评测',latestEvaluation?.number || '暂无',latestEvaluation?.dataset_version || '等待评测')}
+  ${card('chart','最近评测档案',latestEvaluation?.number || '暂无',latestEvaluation?.dataset_version || '暂无四区评测档案')}
   ${card('folder','实验档案',`${list.length} 条实验`,newest(list)[0]?.number || '暂无实验')}</div>
   <div class="grid dashrow overview-work">${panel('target','数据集生成进度','',datasetProgress(data))}
   ${panel('flask','最近实验','Latest Experiments',`<div class="overview-recent">${recent(list).slice(0,3).map(item=>expCard(item)).join('') || note('暂无实验')}</div>`)}</div>
@@ -94,63 +94,101 @@ export async function experiments(view, query, {evaluation=false}={}) {
   const catalog=await api('research',trash?{trash:1}:null);
   const list=[...catalog.experiments].sort(compareExperiments);
   const refresh=(id='')=>{const args=new URLSearchParams(id?{id}:{});if(trash)args.set('trash','1');
+    if(id&&id===new URLSearchParams(location.search).get('id')) {
+      const current=new URLSearchParams(location.search);
+      for(const key of ['tab','stage','checkpoint','gain'])if(current.has(key))args.set(key,current.get(key));
+    }
     history.replaceState({},'',uri(path,args));return experiments(view,args,{evaluation});};
   const filterKeys=[['route','科研路线'],['dataset_version','数据版本'],['algorithm','算法'],['mic_counts','MIC'],['status','状态']];
   const linked=list.find(entry=>entry.experiment_id===query.get('id'));
   const stored=linked ? {} : JSON.parse(sessionStorage.getItem('zonepick.experiments')||'{}');
   const split=(entry,key)=>entry[key]?.split('|').filter(Boolean)||[];
   view.innerHTML=hero(evaluation?'科研评测':'科研实验','','')+
-  `<div class="toolbar" ${evaluation?'hidden':''}><button id="research-new" class="primary">新建实验</button><button id="research-tags">管理标签</button><a data-nav href="${trash?'/experiments':'/experiments?trash=1'}">${trash?'正式科研':'回收站'}</a></div>`+
-  `<div class="panel" id="filters"><div class="row">
+  `<div class="toolbar exp-catalog-tools" ${evaluation?'hidden':''}><button id="research-new" class="primary">新建实验</button><button id="research-tags">管理标签</button><a data-nav href="${trash?'/experiments':'/experiments?trash=1'}">${trash?'正式科研':'回收站'}</a></div>`+
+  `<div class="grid experiments exp-workspace"><section class="panel exp-catalog" aria-labelledby="experiment-list-title"><h2 id="experiment-list-title">${trash?'实验回收站':'实验列表'} <small id="result-count" role="status"></small></h2>
+  <div id="filters"><div class="row">
   <label>实验编号 <input id="filter-id" placeholder="EXP-…" value="${esc(stored.id||'')}"></label><button id="filter-reset">重置筛选</button>
   </div><details ${stored.date||filterKeys.some(([key])=>stored[key])?'open':''}><summary>更多筛选</summary>
-  <div class="toolbar"><label>实验标签 <select id="filter-tags" multiple size="3">${options(Object.entries(catalog.tags))}</select></label>
+  <div class="toolbar"><label>实验标签 <select id="filter-tags" multiple size="3">${Object.entries(catalog.tags).map(([key,value])=>`<option value="${esc(key)}" ${stored.tags?.includes(key)?'selected':''}>${esc(value)}</option>`).join('')}</select></label>
   ${filterKeys.map(([key,label])=>`<label>${label}<select id="filter-${key}">${options([['','全部'],...[...new Set(list.flatMap(e=>split(e,key)))].sort().filter(v=>key!=='algorithm'||!['free_field','shoebox'].includes(v)).map(v=>[v,routes[v]||algorithms[v]||({completed:'已完成',planned:'计划中',running:'进行中',paused:'暂停',invalidated:'已失效'})[v]||v])],stored[key])}</select></label>`).join('')}
   <label>运行日期 <input id="filter-date" type="date" value="${esc(stored.date||'')}"></label></div></details></div>
-  <div class="grid experiments"><div class="panel"><h2>实验列表 <small id="result-count"></small></h2><div class="stack" id="experiment-list"></div></div><div class="stack" id="experiment-detail"></div></div>`;
+  <div class="stack" id="experiment-list"></div></section><div class="stack exp-detail" id="experiment-detail"></div></div>`;
   const el=selector=>$(selector,view);
   let selected=query.get('id') || list.at(-1)?.experiment_id;
   let requestId=0;
   let direct=Boolean(query.get('id')&&!linked&&!trash);
   async function show(id) {
     selected=id;
+    el('#experiment-list').querySelectorAll('a').forEach(card=>{
+      const active=card.dataset.experimentId===id;
+      card.classList.toggle('selected',active);
+      if(active)card.setAttribute('aria-current','page');
+      else card.removeAttribute('aria-current');
+    });
     const request=++requestId;
-    const focus=id===query.get('id')?Object.fromEntries(['stage','checkpoint','gain']
+    const focus=id===query.get('id')?Object.fromEntries(['tab','stage','checkpoint','gain']
       .filter(key=>query.has(key)).map(key=>[key,query.get(key)])):{};
-    history.replaceState({},'',uri(path,trash?{id,trash:1}:{id,...focus}));
+    const params={id,...focus,...(trash?{trash:1}:{})};
+    history.replaceState({},'',uri(path,params));
     const target=el('#experiment-detail');
     target.innerHTML=note('正在读取实验…');
     try {
       const detail=await archive(id,true);
       if(request!==requestId||!view.isConnected)return;
       const entry=detail.experiment;
-      const groups=entry.number&&!trash?(await api('research-groups',{id}).catch(()=>[])).sort((a,b)=>naturalOrder(a.name,b.name)):[];
+      let groupError;
+      const groups=entry.number&&!trash?(await api('research-groups',{id}).catch(error=>{groupError=error;return [];})).sort((a,b)=>naturalOrder(a.name,b.name)):[];
       if(request!==requestId||!view.isConnected)return;
       const groupNames=new Map(groups.map(group=>[group.id,group.name]));
       const best=compareRun(detail) || detail.runs.filter(run=>!run.invalidation).at(-1) || detail.runs.at(-1);
-      target.innerHTML=`<section class="panel"><div class="row between"><h2>${icon('flask')} ${esc(entry.number||id)} · ${esc(title(entry))}</h2>${badge(entry.status)}</div>
-      <div class="row">${[routes[entry.route]||'公共研究',...((entry.tags||[]).map(t=>catalog.tags[t]).filter(Boolean))].map(label=>`<span class="chip">${esc(label)}</span>`).join('')}</div>
-      <div class="toolbar">${!entry.number?'':trash?`<button id="research-restore">恢复实验</button>${detail.runs.length||entry.linked_runs?.length?'':'<button id="research-purge">永久删除空白计划</button>'}`:
-      `<button id="research-edit">编辑实验</button><button id="research-copy">复制计划</button><button id="research-trash">移至回收站</button>
-      <a data-nav href="${esc(uri('/training',{experiment:id}))}">配置训练</a><button id="research-link">关联已有运行</button>`}</div>
-      ${(entry.linked_runs||[]).map(run=>`<p><a data-nav href="${esc(uri('/training',{run}))}">关联训练 · ${esc(run)}</a></p>`).join('')}
-      <details><summary>档案身份与时间</summary><p>内部编号 ${esc(id)} · 创建 ${esc(entry.created_at||entry.date)} · 修改 ${esc(entry.updated_at||entry.date)}</p></details>
-      ${description(entry,['question','purpose','hypothesis','principle','design','procedure'])||`<details><summary>原始实验说明</summary>${markdown(detail.description)}</details>`}
+      const trainingRuns=detail.runs.filter(run=>run.metadata.evaluation_protocol==='neural-training-validation-v1');
+      const trainingLink=uri('/training',{experiment:id});
+      const scope=entry.visibility==='development'?'工程验收':'正式科研';
+      function listeningOptions(rows) {
+        const choices=rows.length?rows.map(group=>({label:group.name,dataset:group.config.dataset,mic:group.config.mic_count}))
+          :String(entry.mic_counts||entry.plan?.mic_count||'').split('|').filter(Boolean)
+            .map(mic=>({dataset:entry.dataset_version,mic}));
+        return choices.some(row=>row.dataset)?`<p class="muted">打开同一验证场景，查看所选组的阵列几何与四区音频。可在试听工作台选择检查点并手动执行 CPU 推理。</p>
+          <div class="row exp-listening-options">${choices.filter(row=>row.dataset).map(row=>`<a class="chip" data-nav href="${esc(uri('/scene',{dataset:row.dataset,split:'val',scene:'val-000000',mic:row.mic,algorithm:'identity',checkpoint:''}))}">${esc([row.label,`${row.mic} MIC`].filter(Boolean).join(' · '))}</a>`).join('')}</div>`:note('当前实验没有可用于试听的场景数据版本。');
+      }
+      const updateGroups=next=>{
+        if(!target.isConnected)return;
+        groupNames.clear();
+        for(const group of next)groupNames.set(group.id,group.name);
+        el('[data-exp-listening]').innerHTML=listeningOptions(next);
+      };
+      const actions=!entry.number?'':trash?`<button id="research-restore">恢复实验</button>${detail.runs.length||entry.linked_runs?.length?'':'<button id="research-purge">永久删除空白计划</button>'}`:
+        `<button id="research-edit">编辑实验</button><button id="research-copy">复制计划</button><button id="research-trash">移至回收站</button>
+        <a data-nav href="${esc(trainingLink)}">配置训练</a>`;
+      target.innerHTML=`<header class="panel exp-header"><div class="row between"><div class="row"><span class="exp-number">${esc(entry.number||id)}</span>
+        ${badge(entry.status)}<span class="muted">${scope}</span></div></div>
+        <h2>${esc(title(entry))}</h2>
+        <div class="row exp-tags">${[entry.dataset_version,routes[entry.route]||'公共研究',...((entry.tags||[]).map(t=>catalog.tags[t]).filter(Boolean))].filter(Boolean).map(label=>`<span class="chip">${esc(label)}</span>`).join('')}</div>
+        <div class="row exp-header-actions">${actions}</div><div id="experiment-tabs" role="tablist" aria-label="实验内容"></div>
+      </header>
+      <section class="panel exp-overview" id="experiment-overview">
+        ${description(entry,['question','purpose','hypothesis','principle','design','procedure'])||`<details><summary>原始实验说明</summary>${markdown(detail.description)}</details>`}
       </section>
       <div id="experiment-eval"></div>
-      ${!trash&&entry.number?'<section class="panel" id="experiment-groups"></section>':''}
-      <div id="experiment-conclusions">${panel('folder','分析与结论','',
+      ${!trash&&entry.number?'<section id="experiment-groups"></section>':''}
+      <div id="experiment-analysis"><div data-exp-analysis></div>${panel('folder','研究结论','',
         description(entry,['analysis','conclusion','next_steps','note'])||
         note(entry.number&&!trash?'可在「编辑实验」中填写分析与结论。':'暂无分析与结论。'))}</div>
       <section class="panel" id="experiment-training">
-        <h2>训练记录与训练内验证</h2>
-        ${detail.runs.filter(run=>run.metadata.evaluation_protocol==='neural-training-validation-v1').map(run=>{
+        <div class="row between"><h2>训练记录与训练内验证 <small>${trainingRuns.length} 条</small></h2>
+        ${!trash&&entry.number?'<button id="research-link">关联已有运行</button>':''}</div>
+        ${(entry.linked_runs||[]).map(run=>`<p><a data-nav href="${esc(uri('/training',{run}))}">关联训练 · ${esc(run)}</a></p>`).join('')}
+        ${trainingRuns.map(run=>{
           const stats=run['statistics.json']||{};
           return `<p><a data-nav href="${esc(uri('/training',{run:run.metadata.run_id}))}">${esc(groupNames.get(stats.group_id)||stats.group_name||'训练记录')} ·
             ${stats.start_step??0} → ${stats.end_step??run.metadata.training_steps} 步</a></p>`;
         }).join('')||note('暂无训练记录。')}
       </section>
+      <section class="panel" id="experiment-listening"><h2>场景试听</h2>
+        <div data-exp-listening>${listeningOptions(groups)}</div>
+      </section>
       <section class="panel" id="experiment-files"><h2>文件与附件</h2>
+        <details><summary>档案身份与时间</summary><p>内部编号 ${esc(id)} · 创建 ${esc(entry.created_at||entry.date)} · 修改 ${esc(entry.updated_at||entry.date)}</p></details>
         ${detail.runs.filter(run=>run.files.length||run.attachments?.length).map(run=>{
           const stats=run['statistics.json']||{};
           const label=run.metadata.evaluation_protocol==='neural-training-validation-v1'
@@ -161,29 +199,67 @@ export async function experiments(view, query, {evaluation=false}={}) {
           ].map(([name,route])=>`<a href="${esc(uri('/api/v2/'+route,{id,run:run.metadata.run_id,file:name}))}" download="${esc(archiveDownloadName(entry,run,name))}">${esc(name)}</a>`).join('')}</div></details>`;
         }).join('')||note('暂无附件。')}
       </section>`;
-      const overview=target.firstElementChild;
-      overview.id='experiment-overview';
       const sections=[['overview','研究概览'],...(el('#experiment-groups')?[['groups','实验组']]:[]),
-        ['training','训练记录'],['eval','正式评测'],['conclusions','分析与结论'],['files','文件与附件']];
-      const navigation=document.createElement('div');
-      navigation.className='segments';
-      navigation.setAttribute('role','group');
-      navigation.setAttribute('aria-label','实验内容');
-      navigation.innerHTML=sections.map(([key,label])=>`<button type="button" data-section="${key}" aria-controls="experiment-${key}">${label}</button>`).join('');
-      target.prepend(navigation);
+        ['training','训练'],['eval','正式评测'],['analysis','分析与结论'],['listening','试听'],['files','归档']];
+      const navigation=el('#experiment-tabs');
+      navigation.innerHTML=sections.map(([key,label])=>`<button type="button" role="tab" data-section="${key}" id="tab-${key}" aria-controls="experiment-${key}">${label}</button>`).join('');
+      for(const [key] of sections){
+        const panel=el(`#experiment-${key}`);
+        panel.setAttribute('role','tabpanel');
+        panel.setAttribute('aria-labelledby',`tab-${key}`);
+        panel.tabIndex=0;
+      }
+      let loadedEvaluation=false, loadedGroups=false, loadedAnalysis=false;
       function showSection(key) {
+        const activeKey=sections.some(([section])=>section===key)?key:'overview';
+        history.replaceState({},'',uri(path,{...params,tab:activeKey}));
         for(const button of navigation.querySelectorAll('button')) {
-          const active=button.dataset.section===key;
-          button.setAttribute('aria-pressed',String(active));
+          const active=button.dataset.section===activeKey;
+          button.setAttribute('aria-selected',String(active));
+          button.tabIndex=active?0:-1;
           el('#experiment-'+button.dataset.section).hidden=!active;
+        }
+        if(activeKey==='groups'&&!loadedGroups){
+          loadedGroups=true;
+          const host=el('#experiment-groups');
+          const load=async(initial)=>{
+            host.innerHTML=note('正在读取实验组…');
+            try {await experimentGroups(host,entry,initial,updateGroups);}
+            catch(error){host.innerHTML=note(error.message,true)+'<button type="button">重试</button>'; $('button',host).onclick=()=>load();}
+          };
+          load(groupError?undefined:groups);
+        }
+        if(activeKey==='analysis'&&!loadedAnalysis&&!trash&&entry.visibility!=='development'){
+          loadedAnalysis=true;
+          const host=el('[data-exp-analysis]');
+          const load=()=>{
+            host.innerHTML=note('正在读取科研分析…');
+            import('./analysis.js').then(({mountAnalysis})=>host.isConnected&&mountAnalysis(host,{experimentId:entry.experiment_id})).catch(error=>{
+              host.innerHTML=note(error.message,true)+'<button type="button">重试</button>';
+              $('button',host).onclick=load;
+            });
+          };
+          load();
+        }
+        if(activeKey==='eval'&&!loadedEvaluation){
+          loadedEvaluation=true;
+          evaluationPanel(el('#experiment-eval'),entry,{
+            initialStage:focus.stage,initialCheckpoint:focus.checkpoint,initialGain:focus.gain,
+            runs:detail.runs,preferredRun:best?.metadata.run_id,groupNames,renderRun,readOnly:trash,
+            reloadRuns:async()=> (await archive(id,true)).runs,
+          });
         }
       }
       navigation.onclick=event=>{if(event.target.dataset.section)showSection(event.target.dataset.section);};
-      showSection(evaluation||focus.checkpoint||focus.stage?'eval':'overview');
-      if(el('#experiment-groups')) {
-        const groups=el('#experiment-groups');
-        experimentGroups(groups,entry).catch(error=>{groups.innerHTML=note(error.message,true);});
-      }
+      navigation.onkeydown=event=>{
+        const current=sections.findIndex(([key])=>key===event.target.dataset.section);
+        if(current<0||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+        event.preventDefault();
+        const next=event.key==='Home'?0:event.key==='End'?sections.length-1
+          :(current+(event.key==='ArrowRight'?1:-1)+sections.length)%sections.length;
+        showSection(sections[next][0]);
+        el(`#tab-${sections[next][0]}`).focus();
+      };
       const bind=(selector,fn)=>{if(el(selector))el(selector).onclick=async()=>{try{await fn();}catch(error){alert(error.message);}};};
       bind('#research-edit',()=>editResearch(view,entry,catalog.tags,refresh));
       bind('#research-link',async()=>{
@@ -263,23 +339,19 @@ export async function experiments(view, query, {evaluation=false}={}) {
           sceneMetrics.ontoggle=load;previous.onclick=()=>{page--;load();};next.onclick=()=>{page++;load();};
         }
       };
-      evaluationPanel(el('#experiment-eval'),entry,{
-        initialStage:focus.stage,initialCheckpoint:focus.checkpoint,initialGain:focus.gain,
-        runs:detail.runs,preferredRun:best?.metadata.run_id,groupNames,renderRun,readOnly:trash,
-        reloadRuns:async()=> (await archive(id,true)).runs,
-      });
-    } catch(error){if(selected===id) target.innerHTML=note(error.message,true);}
+      showSection(focus.tab||(evaluation||focus.checkpoint||focus.stage?'eval':'overview'));
+    } catch(error){if(selected===id&&request===requestId){target.innerHTML=note(error.message,true)+'<button type="button">重试</button>'; $('button',target).onclick=()=>show(id);}}
   }
   function filter() {
     const id=el('#filter-id').value.trim().toUpperCase(), date=el('#filter-date').value;
     const values=Object.fromEntries(filterKeys.map(([key])=>[key,el(`#filter-${key}`).value]));
-    sessionStorage.setItem('zonepick.experiments',JSON.stringify({id,date,...values}));
     const tags=Array.from(el('#filter-tags').selectedOptions,option=>option.value);
+    sessionStorage.setItem('zonepick.experiments',JSON.stringify({id,date,tags,...values}));
     const matches=list.filter(e=>(e.number||e.experiment_id).includes(id)&&tags.every(tag=>e.tags?.includes(tag))&&(!date||e.date===date)&&Object.entries(values).every(([key,value])=>!value||split(e,key).includes(value)));
     el('#result-count').textContent=`${matches.length} 项`;
     el('#experiment-list').innerHTML=matches.map(entry=>expCard(entry,entry.experiment_id===selected,path)).join('')||note('没有匹配的实验');
     if(direct)return;
-    if(!matches.length) {selected=null;el('#experiment-detail').innerHTML=note('请选择匹配的实验');}
+    if(!matches.length) {selected=null;requestId++;el('#experiment-detail').innerHTML=note('请选择匹配的实验');}
     else if(!matches.some(entry=>entry.experiment_id===selected)) show(matches[0].experiment_id);
   }
   el('#research-new').onclick=()=>editResearch(view,null,catalog.tags,refresh);
