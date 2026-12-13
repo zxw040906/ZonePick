@@ -10,13 +10,33 @@
 <aside id="sidebar" data-lg-role="rail"></aside>
 <div class="workspace">
 <header id="topbar" data-lg-role="dock" aria-label="工作台工具栏">
+  <button id="rail-toggle" aria-label="切换侧栏" aria-controls="sidebar" title="切换侧栏"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="M9 4v16"/></svg></button>
   <div id="project-status" aria-label="项目状态"></div>
   <div class="appearance">
+    <button id="search" aria-label="搜索命令">搜索 <kbd>Ctrl K</kbd></button>
     <button id="tasks-button">任务中心</button>
-    <label>外观 <select id="appearance"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
-    <label class="density-control"><input type="checkbox" id="density"> 紧凑</label>
+    <button id="look" aria-label="外观设置">外观</button>
   </div>
 </header>
+<div id="network" role="status" hidden>网络已断开，当前内容可能已过期。</div>
+<dialog class="research-dialog" id="commands" aria-label="搜索命令">
+  <input type="search" id="command-input" aria-label="搜索内容" placeholder="搜索实验、模型、数据集、任务或 val-000000" autofocus>
+  <small id="index-status"></small><div id="matches"></div>
+</dialog>
+<dialog class="research-dialog" id="preferences" aria-labelledby="look-title">
+  <form method="dialog" class="stack">
+    <div class="row between"><h2 id="look-title">外观设置</h2><button>完成</button></div>
+    <label>外观 <select id="appearance"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+    <label>强调色 <select name="accent"><option value="blue">冰蓝</option><option value="teal">青绿</option><option value="indigo">靛紫</option></select></label>
+    <label>玻璃不透明度 <input name="opacity" type="range" min="60" max="100"></label>
+    <label>模糊强度 <input name="blur" type="range" min="0" max="36"></label>
+    <label>动效 <select name="motion"><option value="auto">跟随系统</option><option value="reduce">减少动效</option></select></label>
+    <label>侧栏 <select name="rail"><option value="open">展开</option><option value="closed">折叠</option><option value="auto">自动隐藏</option></select></label>
+    <label>侧栏宽度 <input name="width" type="range" min="204" max="320" step="4"></label>
+    <label>紧凑布局 <input type="checkbox" id="density"></label>
+    <button id="reset-look" type="button">恢复默认</button>
+  </form>
+</dialog>
 <main id="content" data-lg-role="focus" aria-live="polite"></main>
 </div>
 </body>

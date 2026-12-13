@@ -147,7 +147,8 @@ export async function models(view, query = new URLSearchParams()) {
   if(group||run){
     active=series.find(item=>item.weights.some(weight=>weight.aliases.some(row=>
       run?row.run_id===run:row.group_id===group)));
-    checkpoint=run?active?.weights.flatMap(weight=>weight.aliases).find(row=>row.run_id===run)?.id:'';
+    const aliases=active?.weights.flatMap(weight=>weight.aliases).filter(row=>row.run_id===run)||[];
+    checkpoint=run?(aliases.find(row=>row.id===query.get('checkpoint'))||aliases[0])?.id:'';
   }
   const filters=[
     ['experiment','实验',row=>row.experiment_number],['group','实验组',row=>row.group_name],

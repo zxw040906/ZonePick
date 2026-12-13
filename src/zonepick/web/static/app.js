@@ -1,3 +1,4 @@
+import {bindShell,indexProject,shortcuts,taskLink} from './shell.js';
 import { $, api, badge, compareExperiments, esc, experimentLabel, icon, naturalOrder, note, preferredDataset, uri } from './ui.js';
 import { dashboard, datasets, experiments, system, training } from './pages.js';
 import { models } from './models.js';
@@ -27,19 +28,14 @@ function navigation(path) {
       ${link('/')}
       <div class="nav-group"><span class="nav-label">科研工作流</span>${['/experiments','/training','/models','/evaluations','/scene'].map(link).join('')}</div>
       <div class="nav-group"><span class="nav-label">资源与环境</span>${['/datasets','/system'].map(link).join('')}</div>
+      <div class="nav-group recent"><span class="nav-label">最近实验</span><div id="recent-links"></div></div>
     </nav>`;
-}
-function bindAppearance() {
-  $('#tasks-button').onclick=taskCenter;
-  const appearance=$('#appearance'), density=$('#density');
-  appearance.value=localStorage.getItem('zonepick.theme')||'system';
-  density.checked=localStorage.getItem('zonepick.density')==='compact';
-  appearance.onchange=()=>{localStorage.setItem('zonepick.theme',appearance.value);applyAppearance();};
-  density.onchange=()=>{localStorage.setItem('zonepick.density',density.checked?'compact':'comfortable');applyAppearance();};
+  shortcuts();
 }
 async function topbar() {
   const results = await Promise.allSettled([api('system'),api('datasets'),api('research')]);
   const [system, data, archive] = results.map(r=>r.value);
+  indexProject(archive?.experiments,data?.versions);
   const dataset = data ? preferredDataset(data.versions) : null;
   const train = system?.training;
   const recent = [...(archive?.experiments||[])].sort((a,b)=>(b.date||'').localeCompare(a.date||''))[0];
@@ -89,14 +85,8 @@ function taskCenter() {
   refresh();
 }
 
-function applyAppearance(){
-  const theme=localStorage.getItem('zonepick.theme')||'system';
-  document.documentElement.dataset.theme=theme==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):theme;
-  document.documentElement.dataset.density=localStorage.getItem('zonepick.density')||'comfortable';
-}
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyAppearance);
-applyAppearance();
-bindAppearance();
+bindShell(pages);
+$("#tasks-button").onclick=taskCenter;
 async function navigate() {
   const current = ++generation;
   dispose?.();
@@ -104,7 +94,7 @@ async function navigate() {
   const path = location.pathname;
   navigation(path);
   const view = document.createElement('div');
-  view.innerHTML = note('正在读取项目数据…');
+  view.innerHTML = '<div class="skeleton" role="status">正在读取项目数据…</div>';
   content.replaceChildren(view);
   document.title = `${pages[path]?.[1] || '科研工作台'} · ZonePick`;
   try {
@@ -133,5 +123,5 @@ document.addEventListener('play', event => {
   });
 }, true);
 topbar();
-setInterval(topbar, 15000);
+setInterval(()=>{if(!document.hidden)topbar()}, 15000);
 navigate();
