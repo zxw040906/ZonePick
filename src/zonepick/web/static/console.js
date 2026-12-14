@@ -564,20 +564,49 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   return ()=>{disposed=true;request?.abort();clearTimeout(timer);clearTimeout(planTimer);};
 }
 
+function storageSize(value) {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const symbols = ['B', 'K', 'M', 'G', 'T'];
+  let index = 0;
+  while (value >= 1024 && index < symbols.length - 1) {
+    value /= 1024;
+    index++;
+  }
+  return value.toLocaleString('zh-CN', {maximumFractionDigits:2}) + ' ' + symbols[index];
+}
+
 export function storageConsole(container) {
-  container.innerHTML=panel('db','存储管理','',`<button id="inventory-run">读取实际占用与候选</button>
-    <div id="inventory-results"></div><div class="toolbar"><label>缓存保留天数 <input type="number" id="cache-days" value="7" min="0" max="365"></label>
-    <label>缓存上限（GiB）<input type="number" id="cache-gib" value="5" min="0"></label><button id="cache-preview">预览缓存清理</button></div>
-    <div id="cache-results"></div><p id="storage-message" role="status"></p>`);
+  container.innerHTML=panel('db','存储管理','',`<div class="row">
+    <button id="inventory-run">读取存储占用</button><span class="muted">按 1024 换算 · 1 G = 1024 M</span></div>
+    <div id="inventory-results"></div>
+    <h3>试听与评测缓存</h3>
+    <p id="cache-policy">按文件最后修改时间清理到期缓存。剩余缓存超出上限时，从最旧的文件开始清理。任一条件设为 0 将清空可清理缓存。</p>
+    <div class="toolbar">
+      <label>保留天数<input type="number" id="cache-days" required value="7" min="0" max="365" step="1" aria-describedby="cache-policy"></label>
+      <label>容量上限（G）<input type="number" id="cache-gib" required value="5" min="0" max="1000" step="any" aria-describedby="cache-policy"></label>
+      <button id="cache-preview">预览缓存清理</button>
+    </div>
+    <p id="storage-message" role="status"></p><div id="cache-results"></div>`);
   const el=selector=>$(selector,container);
   const msg=value=>{el('#storage-message').textContent=value;};
+  const bytes=storageSize;
+  const fields=[el('#cache-days'),el('#cache-gib')];
+  const results=el('#cache-results');
+  const resetPreview=()=>{results.replaceChildren();msg('');};
+  for(const field of fields) field.oninput=resetPreview;
+  async function runAction(action){
+    const controls=container.querySelectorAll('button,input');
+    controls.forEach(control=>control.disabled=true);
+    try{await action();}
+    catch(error){msg(error.message);}
+    finally{controls.forEach(control=>control.disabled=false);}
+  }
   async function inventory(){
     const data=await api('storage');
-    const bytes=v=>`${Number(v).toLocaleString()} B`;
     el('#inventory-results').innerHTML=table(Object.entries(data.areas).map(([area,bytes])=>({area,bytes})),[['area','类别'],['bytes','分配占用',bytes]])+
-      table(data.runs,[['run_id','运行'],['state','状态',v=>labels[v]],['dataset','数据集'],['model','模型'],['date','日期'],['bytes','占用',bytes],['saved','归档']])+
-      `<details><summary>全部可重建试听缓存 · ${data.cache.candidates.length} 个文件 · ${bytes(data.cache.bytes)}</summary>
-      ${table(data.cache.candidates,[['name','文件'],['reason','用途与引用'],['bytes','预计释放',bytes]])}</details>
+      `<details><summary>运行明细 · ${data.runs.length} 项</summary>`+table(data.runs,[['run_id','运行'],['state','状态',v=>labels[v]],['dataset','数据集'],['model','模型'],['date','日期'],['bytes','占用',bytes],['saved','归档']])+
+      `</details><details><summary>全部可清理缓存 · ${data.cache.candidates.length} 个文件 · ${bytes(data.cache.bytes)}</summary>
+      ${table(data.cache.candidates,[['name','文件'],['bytes','预计释放',bytes]])}</details>
       <details><summary>历史检查点与引用</summary>${table(data.checkpoints,[['id','检查点'],['bytes','大小',bytes],['protected','受保护',x=>x?'是':'否'],['references','引用方',x=>x.join('、')||'无'],['reclaimable_bytes','预计释放',bytes]])}
        ${data.checkpoints.filter(x=>x.eligible).map(x=>`<label><input class="check-clean" type="checkbox" value="${esc(x.id)}"> ${esc(x.id)} · ${bytes(x.bytes)}</label>`).join('')}
        <button id="checkpoint-clean">清理勾选的无引用权重…</button></details>
@@ -586,23 +615,52 @@ export function storageConsole(container) {
       const ids=new Set([...container.querySelectorAll('.check-clean:checked')].map(x=>x.value));
       const expected=data.checkpoints.filter(x=>ids.has(x.id));
       if(!expected.length||!confirm(`永久删除已选 ${expected.length} 个权重？这些权重需要重新训练才能生成。`))return;
-      try{await post('storage-checkpoints',{expected});msg('已清理所选权重');await inventory();}
-      catch(error){msg(error.message);}
+      await runAction(async()=>{await post('storage-checkpoints',{expected});msg('已清理所选权重');await inventory();});
     };
   }
-  el('#inventory-run').onclick=()=>inventory().catch(error=>msg(error.message));
-  el('#cache-preview').onclick=async()=>{
-    try{
-      const settings={days:Number(el('#cache-days').value),gib:Number(el('#cache-gib').value)};
+  el('#inventory-run').onclick=()=>runAction(async()=>{
+    resetPreview();
+    msg('正在读取存储占用…');
+    await inventory();
+    msg('');
+  });
+  el('#cache-preview').onclick=()=>{
+    resetPreview();
+    if(!fields.every(field=>field.reportValidity()))return;
+    const settings={days:fields[0].valueAsNumber,gib:fields[1].valueAsNumber};
+    return runAction(async()=>{
+      msg('正在核对缓存…');
       const preview=await post('storage-cache',settings);
-      el('#cache-results').innerHTML=table(preview.candidates,[['name','缓存'],['reason','来源'],['bytes','预计释放 B']])+
-        (preview.candidates.length?`<button id="cache-clean">确认清理 ${preview.bytes.toLocaleString()} B</button>`:'');
-      const button=el('#cache-clean');
-      if(button)button.onclick=async()=>{
-        if(!confirm('清理预览中的试听缓存？'))return;
-        try{const outcome=await post('storage-cache',{...settings,expected:preview.candidates});msg(`已清理 ${outcome.removed} 文件`);el('#cache-results').textContent='';}
-        catch(error){msg(error.message);}
+      const count=preview.candidates.length;
+      if(!count){msg('按当前条件没有需要清理的缓存。');return;}
+      const summary=`${count} 个文件，预计释放 ${bytes(preview.bytes)}`;
+      msg(summary);
+      results.innerHTML=`<button id="cache-clean">清理预览中的缓存…</button>
+        <details><summary>查看候选文件与原因</summary></details>`;
+      const details=$('details',results);
+      details.ontoggle=()=>{
+        if(details.open && !details.querySelector('table')){
+          details.insertAdjacentHTML('beforeend',table(preview.candidates,
+            [['name','缓存文件'],['reason','清理原因'],['bytes','预计释放',bytes]]));
+        }
       };
-    }catch(error){msg(error.message);}
+      el('#cache-clean').onclick=()=>{
+        if(!confirm(`确认清理试听与评测缓存？
+${summary}。再次使用时需要重新计算。`))return;
+        return runAction(async()=>{
+          results.replaceChildren();
+          msg('正在清理缓存…');
+          let status;
+          try{
+            const outcome=await post('storage-cache',{...settings,expected:preview.digest});
+            status=`已清理 ${outcome.removed} 个文件，释放 ${bytes(outcome.bytes)}。`;
+          }catch(error){status=error.message;}
+          el('#inventory-results').replaceChildren();
+          msg(status+' 正在刷新占用…');
+          try{await inventory();msg(status);}
+          catch(error){msg(status+' 刷新失败，请重新读取存储占用。');}
+        });
+      };
+    });
   };
 }

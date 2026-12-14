@@ -3,6 +3,7 @@ import argparse
 from dataclasses import asdict
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -493,3 +494,27 @@ def test_dual_reservation_is_atomic_and_rejects_foreign_gpu_processes(tmp_path, 
         with pytest.raises(gpu_queue.Waiting, match="显存不足"):
             with gpu_queue.reserve(tmp_path, plan(1), 2, runs[1]):
                 pytest.fail("reservation exceeded free memory")
+
+
+def test_storage_cache_policy_and_busy_guard(tmp_path):
+    from zonepick.workbench.jobs import lock
+
+    wb = fixture_workbench(tmp_path)
+    wb.cache.mkdir(parents=True)
+    paths = [wb.cache / (letter * 64 + ".npy") for letter in "abc"]
+    for age, path in zip((9, 5, 1), paths):
+        path.write_bytes(b"data")
+        stamp = time.time() - age * 86400
+        os.utime(path, (stamp, stamp))
+    limit = paths[-1].stat().st_blocks * 512 / 2**30
+    preview = wb.results.cleanup(days=7, gib=limit)
+    assert [item["reason"] for item in preview["candidates"]] == ["达到保留天数", "超过容量上限"]
+    with pytest.raises(ValueError, match="重新预览"):
+        wb.results.cleanup(days=8, gib=limit, expected=preview["digest"])
+    with lock(wb.jobs.root / ".evaluation-cache.lock", shared=True):
+        with pytest.raises(ValueError, match="正在使用缓存"):
+            wb.results.cleanup(days=7, gib=limit, expected=preview["digest"])
+    assert all(p.exists() for p in paths)
+    assert wb.results.cleanup(days=7, gib=limit, expected=preview["digest"])["removed"] == 2
+    assert paths[-1].exists()
+    assert not wb.results.cleanup()["candidates"]

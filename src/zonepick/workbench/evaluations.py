@@ -190,8 +190,12 @@ def perform(jobs, plan, run, *, workers=2, progress=None):
         cache = jobs.root / "web-v2-preview"
         args = jobs.project, dataset, info["config"], identity, checkpoint
         callbacks = {"progress": progress.event} if progress else {}
-        measured = score(*args, wanted, existing, cache, workers=workers, force=plan["force"],
-                         **callbacks) if wanted else {}
+        def score_cached(*args, **kwargs):
+            with lock(jobs.root / ".evaluation-cache.lock", shared=True):
+                return score(*args, **kwargs)
+
+        measured = score_cached(*args, wanted, existing, cache, workers=workers, force=plan["force"],
+                                **callbacks) if wanted else {}
         if progress:
             progress.phase("summarizing")
         drift = []
@@ -208,7 +212,7 @@ def perform(jobs, plan, run, *, workers=2, progress=None):
                     versions.update(_metric_versions(union))
                     if progress:
                         progress.add_work({name: union}, {name})
-                    rows = score(*args, {name: union}, existing, cache, workers=workers, force=True,
+                    rows = score_cached(*args, {name: union}, existing, cache, workers=workers, force=True,
                                  **callbacks)[name]
                     if progress:
                         progress.phase("summarizing")

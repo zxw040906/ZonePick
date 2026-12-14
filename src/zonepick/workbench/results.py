@@ -9,10 +9,10 @@ import stat
 import tempfile
 import time
 
-from zonepick.datasets.generate import dump
+from zonepick.datasets.generate import digest, dump
 from zonepick.experiments import CATEGORIES, export_run, read_archive, seal_run
 from zonepick.training.publication import COMPLETION
-from zonepick.workbench.jobs import local_child, lock, read
+from zonepick.workbench.jobs import LockBusy, local_child, lock, read
 
 CACHE_FILE = re.compile(r"[0-9a-f]{64}\.npy")
 OPTIONAL = {"best", "latest", "figures", "audio", "log", "full_metrics"}
@@ -433,27 +433,45 @@ class Results:
         candidates = [(path, info) for path, info in files(cache)
                       if path.parent == cache and CACHE_FILE.fullmatch(path.name) and info.st_nlink == 1]
         total = sum(info.st_blocks * 512 for _, info in candidates)
+        cutoff = time.time() - days * 86400
         expired = []
         for path, info in sorted(candidates, key=lambda pair: (pair[1].st_mtime_ns, pair[0].name)):
-            if time.time() - info.st_mtime >= days * 86400 or total > gib * 2**30:
+            overdue = days == 0 or info.st_mtime <= cutoff
+            if overdue or gib == 0 or total > gib * 2**30:
                 released = info.st_blocks * 512
                 expired.append(dict(name=path.name, bytes=released, stamp=str(info.st_mtime_ns), inode=str(info.st_ino),
-                                    reason="Scene Explorer 可重建数组缓存"))
+                                    changed=str(info.st_ctime_ns), reason="达到保留天数" if overdue else "超过容量上限"))
                 total -= released
         return expired
 
     def cleanup(self, days=7, gib=5, expected=None):
-        with cache_lock(self.jobs.root):
+        if expected is None:
             candidates = self.cache_candidates(days, gib)
-            preview = dict(candidates=candidates, bytes=sum(item["bytes"] for item in candidates))
-            if expected is None:
-                return preview
-            if expected != candidates:
-                raise ValueError("缓存状态已变化，请重新预览")
-            # 只清除刚刚核验的单链接缓存文件。
-            for item in candidates:
-                local_child(self.wb.cache, item["name"]).unlink()
-            return dict(removed=len(candidates), bytes=preview["bytes"])
+            return dict(candidates=candidates, bytes=sum(item["bytes"] for item in candidates),
+                        digest=digest([days, gib, candidates]))
+        try:
+            scene_lock = lock(self.wb.runs / ".preview-cache.lock", blocking=False)
+            with scene_lock, lock(self.jobs.root / ".evaluation-cache.lock", blocking=False):
+                preview = self.cleanup(days, gib)
+                candidates = preview["candidates"]
+                if expected != preview["digest"] and expected != candidates:
+                    raise ValueError("缓存状态已变化，请重新预览")
+                removed = released = 0
+                for item in candidates:
+                    try:
+                        path = local_child(self.wb.cache, item["name"])
+                        info = path.lstat()
+                        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                                or str(info.st_ino) != item["inode"] or str(info.st_ctime_ns) != item["changed"]):
+                            raise ValueError("文件已变化")
+                        path.unlink()
+                    except (OSError, ValueError) as error:
+                        raise ValueError(f"清理中断，已移除 {removed} 个文件，请重新预览") from error
+                    removed += 1
+                    released += item["bytes"]
+                return dict(removed=removed, bytes=released)
+        except LockBusy as error:
+            raise ValueError("试听或评测正在使用缓存，请稍后重新预览") from error
 
     def set_run_invalidation(self, run_id, invalidated, reason=""):
         if type(invalidated) is not bool or not isinstance(reason, str):
@@ -553,7 +571,7 @@ class Results:
         labels = {"原始数据": root / "data/raw", "Smoke V2": self.wb.scenes / "smoke_v2",
                   "Pilot V2": self.wb.scenes / "pilot_v2", "Small V2": self.wb.scenes / "small_v2",
                   "RIR 缓存": root / "data/rir", "模型检查点": root / "checkpoints",
-                  "正式实验": self.wb.archive, "可重建试听缓存": self.wb.cache}
+                  "正式实验": self.wb.archive, "试听与评测缓存": self.wb.cache}
         jobs = self.jobs.list()
         runs = []
         for job in jobs:
@@ -569,7 +587,7 @@ class Results:
                 for item in read_archive(self.wb.archive, entry["experiment_id"])["runs"]:
                     published[item["metadata"]["run_id"]] = entry["experiment_id"]
         for directory in sorted(self.jobs.root.iterdir()) if self.jobs.root.is_dir() else []:
-            if not directory.is_dir() or directory.is_symlink() or directory.name in managed_ids:
+            if directory == self.wb.cache or not directory.is_dir() or directory.is_symlink() or directory.name in managed_ids:
                 continue
             meta = directory / "publication/metadata.json"
             progress = directory / "progress.json"

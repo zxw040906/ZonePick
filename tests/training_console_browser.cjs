@@ -60,6 +60,36 @@ async function stop(service) {
     const url=`http://127.0.0.1:${service.port}`;
     const waitText=async(selector,text)=>page.waitForFunction(
       ([selector,text])=>document.querySelector(selector)?.textContent.includes(text),[selector,text]);
+    if(process.env.ZONEPICK_BROWSER_STORAGE_ONLY==='1'){
+      const cache=path.join(scratch,'runs','web-v2-preview');
+      fs.mkdirSync(cache,{recursive:true});
+      const target=path.join(cache,'a'.repeat(64)+'.npy');
+      fs.writeFileSync(target,Buffer.alloc(1024*1024));
+      await page.goto(url+'/system');
+      await page.locator('#inventory-run').click();
+      await waitText('#inventory-results','1 M');
+      await page.locator('#cache-preview').click();
+      await waitText('#storage-message','没有需要清理');
+      await page.locator('#cache-days').fill('0');
+      await page.locator('#cache-preview').click();
+      await page.locator('#cache-clean').waitFor();
+      await page.locator('#cache-gib').fill('0.5');
+      assert.equal(await page.locator('#cache-clean').count(),0);
+      await page.locator('#cache-preview').click();
+      await page.locator('#cache-clean').waitFor();
+      fs.appendFileSync(target,'change');
+      await page.locator('#cache-clean').click();
+      await waitText('#storage-message','重新预览');
+      assert(fs.existsSync(target));
+      await page.locator('#cache-preview').click();
+      await page.locator('#cache-clean').click();
+      await waitText('#storage-message','已清理 1 个文件');
+      await waitText('#inventory-results','全部可清理缓存 · 0 个文件');
+      assert(!fs.existsSync(target));
+      assert.deepEqual(errors,[]);
+      console.log('PASS storage');
+      return;
+    }
     await page.goto(url+'/training');
     await page.locator('select[name=model_name]').selectOption('spatialnet_small');
     await page.locator('select[name=dataset]').selectOption('pilot_v2');
