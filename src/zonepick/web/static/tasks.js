@@ -1,7 +1,7 @@
 import {$,api,badge,esc,experimentLabel,note,num,options,post,table,uri} from './ui.js';
 import {taskLink} from './shell.js';
 
-export const taskKinds={train:'模型训练',evaluate:'CPU 评测','evaluation-batch':'CPU 对照评测',scene:'场景试听',
+export const taskKinds={train:'模型训练',evaluate:'CPU 评测','evaluation-batch':'CPU 对照评测',scene:'场景试听','scene-lab':'探索性场景 CPU 任务',
   'calibration-fit':'增益拟合',save:'实验归档',attachments:'保存附件'};
 const activeStates=new Set(['running','queued','paused']);
 export const activeTask=row=>activeStates.has(row.status);

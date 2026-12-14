@@ -45,6 +45,7 @@ export function shortcuts(){
   if(box)box.innerHTML=catalog.slice(0,3).map(e=>`<a data-nav href="${esc(uri('/experiments',{id:e.experiment_id}))}" title="${esc(e.title)}">${icon('flask')}<span>${esc(e.number)}</span></a>`).join('');
 }
 export function taskLink(row){
+  if(row.kind==='scene-lab')return uri('/scene-lab',row.local_run?{run:row.local_run}:{});
   if(row.kind==='train'&&row.run_id)return uri('/training',{run:row.run_id});
   if(row.experiment_id)return uri(row.kind?.startsWith('evaluat')?'/evaluations':'/experiments',{id:row.experiment_id,stage:row.source_run||''});
   return row.run_id?uri('/training',{run:row.run_id}):'';

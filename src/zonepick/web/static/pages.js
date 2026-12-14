@@ -236,6 +236,7 @@ export async function experiments(view, query, {evaluation=false}={}) {
       </section>
       <section class="panel" id="experiment-listening"><h2>场景试听</h2>
         <div data-exp-listening>${listeningOptions(groups)}</div>
+        <a class="chip" data-nav href="${esc(uri('/scene-lab',{experiment:id}))}">关联场景实验室</a>
       </section>
       <section class="panel" id="experiment-files"><h2>文件与附件</h2>
         <details><summary>档案身份与时间</summary><p>内部编号 ${esc(id)} · 创建 ${esc(entry.created_at||entry.date)} · 修改 ${esc(entry.updated_at||entry.date)}</p></details>

@@ -25,9 +25,9 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = {"analysis.css", "analysis.js", "studio.css", "studio.js", "exp.css", "metrics-table.js", "shell.js", "tasks.js", "operations.css", "index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js", "inference.js", "zones.js", "evaluation-metrics.js"}
+STATIC_FILES = {"scene-lab.js", "scene-lab.css", "presentation.js", "presentation.css", "analysis.css", "analysis.js", "studio.css", "studio.js", "exp.css", "metrics-table.js", "shell.js", "tasks.js", "operations.css", "index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js", "inference.js", "zones.js", "evaluation-metrics.js"}
 WORKBENCH_REVISION = "B18"
-PAGES = {"/", "/scene", "/experiments", "/evaluations", "/training", "/models", "/datasets", "/system"}
+PAGES = {"/scene-lab", "/presentation", "/", "/scene", "/experiments", "/evaluations", "/training", "/models", "/datasets", "/system"}
 
 
 def list_scenarios():
@@ -366,6 +366,19 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 self._audio(workbench.audio(*scene_args(), params["kind"], params["channel"],
                                                  **{key: params[key] for key in ("output_mode", "calibration_id", "encoding")
                                                     if key in params}))
+            elif route in ("scene-lab-catalog","scene-lab-records","scene-lab-result","scene-lab-audio"):
+                from zonepick.workbench.scene_lab import SceneLab
+
+                lab = SceneLab(workbench)
+                if route == "scene-lab-catalog":
+                    self._send_json(200, lab.catalog(params.get("q","")))
+                elif route == "scene-lab-records":
+                    self._send_json(200, lab.records())
+                elif route == "scene-lab-result":
+                    self._send_json(200, lab.result(params["id"]))
+                else:
+                    self._audio(lab.audio(params["id"], params["event"], params["kind"],
+                                          params["channel"], params.get("model")))
             elif route == "diagnostic-audio":
                 self._audio(workbench.diagnostic_audio(params["id"], params["run"], params["name"]))
             elif route == "research":
@@ -674,7 +687,21 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
 
             from zonepick.workbench.calibrations import preview as calibration_preview
 
+            def explore(action):
+                from zonepick.workbench.scene_lab import SceneLab
+
+                lab = SceneLab(workbench)
+                if action == "save":
+                    return lab.save(data)
+                plan = lab.resolve(data)
+                if action == "preview":
+                    return plan
+                return start(workbench, "scene-lab", {"plan":plan, "roots":{key:str(Path(value).resolve()) for key,value in lab.roots.items()}})
+
             actions = {
+                "scene-lab-preview": lambda: explore("preview"),
+                "scene-lab-save": lambda: explore("save"),
+                "scene-lab-run": lambda: explore("run"),
                 "calibration-preview": lambda: calibration_preview(jobs, data),
                 "evaluation-analysis": analysis,
                 "evaluation-analysis-state": lambda: analysis(True),
@@ -721,7 +748,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
         def do_POST(self):
             path = urlsplit(self.path).path
             if (path in ("/api/v2/experiment-evaluate", "/api/v2/model-pin", "/api/v2/evaluation-edit", "/api/v2/inference-variants")
-                    or path.startswith(("/api/v2/training-", "/api/v2/storage-", "/api/v2/research-", "/api/v2/evaluation-", "/api/v2/calibration-"))):
+                    or path.startswith(("/api/v2/training-", "/api/v2/storage-", "/api/v2/research-", "/api/v2/evaluation-", "/api/v2/calibration-", "/api/v2/scene-lab-"))):
                 try:
                     self._local_action(path.rsplit("/", 1)[-1])
                 except (BrokenPipeError, ConnectionResetError):

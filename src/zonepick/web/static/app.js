@@ -4,11 +4,15 @@ import { $, api, esc, icon, note, preferredDataset } from './ui.js';
 import { dashboard, datasets, experiments, system, training } from './pages.js';
 import { models } from './models.js';
 import { scene } from './scene.js';
+import { presentation } from './presentation.js';
+import { sceneLab } from './scene-lab.js';
 import { bindPlayback } from './studio.js';
 
 const pages = {
   '/':['home','项目总览','Dashboard',dashboard],
   '/scene':['wave','场景试听','Scene Explorer',scene],
+  '/presentation':['chart','成果演示','Presentation',presentation],
+  '/scene-lab':['target','场景实验室','Scene Lab',sceneLab],
   '/experiments':['flask','科研实验','Experiments',experiments],
   '/evaluations':['chart','科研评测','', (view,query)=>experiments(view,query,{evaluation:true})],
   '/training':['layers','模型训练','Training',training],
@@ -28,7 +32,7 @@ function navigation(path) {
     <span class="brand-mark">${icon('wave')}</span><span class="brand-text"><b>ZonePick</b><small>车载区域拾音科研平台</small></span></a>
     <nav aria-label="工作台导航">
       ${link('/')}
-      <div class="nav-group"><span class="nav-label">科研工作流</span>${['/experiments','/training','/models','/evaluations','/scene'].map(link).join('')}</div>
+      <div class="nav-group"><span class="nav-label">科研工作流</span>${['/experiments','/training','/models','/evaluations','/scene','/scene-lab'].map(link).join('')}</div>
       <div class="nav-group"><span class="nav-label">资源与环境</span>${['/datasets','/system'].map(link).join('')}</div>
       <div class="nav-group recent"><span class="nav-label">最近实验</span><div id="recent-links"></div></div>
     </nav>`;

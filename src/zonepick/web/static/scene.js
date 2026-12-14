@@ -4,10 +4,10 @@ import {mountModelPicker} from './models.js';
 import {mountStudio, trackControl, transport, mountAnalysis} from './studio.js';
 import {post, waitAction, $, api, esc, hero, note, num, options, panel, preferredDataset, table, uri} from './ui.js';
 
-const algorithms = [['identity','Identity'], ['das','DAS'], ['mvdr','MVDR'], ['neural_baseline_v0','CNN · neural_baseline_v0'], ['spatialnet_small','SpatialNet-small']];
-const counts = [2,3,4,6,8];
+export const algorithms = [['identity','Identity'], ['das','DAS'], ['mvdr','MVDR'], ['neural_baseline_v0','CNN · neural_baseline_v0'], ['spatialnet_small','SpatialNet-small']];
+export const counts = [2,3,4,6,8];
 const isNeural = id => ['neural_baseline_v0','spatialnet_small'].includes(id);
-const splits = [['train','训练集'],['val','验证集'],['test','测试集']];
+export const splits = [['train','训练集'],['val','验证集'],['test','测试集']];
 const zones = Object.keys(names);
 const fields = ['dataset','split','scene','mic','algorithm','checkpoint','output_mode'];
 const read = (store, key, fallback) => { try { return JSON.parse(store.getItem(key)) ?? fallback; } catch { return fallback; } };
@@ -87,7 +87,7 @@ function cabinMarkup(detail, items, {showAll, zoom, zone, points, selected, chan
   </svg>`;
 }
 
-function attachCabin(root, detail, state, selectChannel, selectZone) {
+export function attachCabin(root, detail, state, selectChannel, selectZone) {
   const items = geometryItems(detail);
   const picture = $('#cabin-picture',root), inspector = $('#mic-info',root);
   const list = $('#cabin-object',root), measure = $('#cabin-measure-result',root);
@@ -112,9 +112,9 @@ function attachCabin(root, detail, state, selectChannel, selectZone) {
   function draw() {
     const focused = document.activeElement?.dataset;
     picture.innerHTML = cabinMarkup(detail, items, state);
-    list.innerHTML = options([['','选取对象'],...visible().map(item=>[item.id,`${item.name} · ${printPosition(item.position)}`])],state.selected);
+    if (list) list.innerHTML = options([['','选取对象'],...visible().map(item=>[item.id,`${item.name} · ${printPosition(item.position)}`])],state.selected);
     const [a,b] = state.points.map(id=>items.find(item=>item.id===id));
-    measure.textContent = a && b ? `${a.name} → ${b.name} · 平面 ${num(Math.hypot(a.position[0]-b.position[0],a.position[1]-b.position[1]),3)} m · 三维 ${num(Math.hypot(...a.position.map((p,i)=>p-b.position[i])),3)} m` :
+    if (measure) measure.textContent = a && b ? `${a.name} → ${b.name} · 平面 ${num(Math.hypot(a.position[0]-b.position[0],a.position[1]-b.position[1]),3)} m · 三维 ${num(Math.hypot(...a.position.map((p,i)=>p-b.position[i])),3)} m` :
       a ? `起点 ${a.name} · 请选择终点` : state.measure ? '请选择两个有坐标的对象' : '';
     describe(state.time || 0);
     if (focused?.geometryItem || focused?.zone) picture.querySelector(focused.geometryItem? `[data-geometry-item="${CSS.escape(focused.geometryItem)}"]`:`[data-zone="${CSS.escape(focused.zone)}"]`)?.focus();
@@ -141,10 +141,11 @@ function attachCabin(root, detail, state, selectChannel, selectZone) {
   picture.onkeydown = event=>{ if (['Enter',' '].includes(event.key) && event.target.matches('[role="button"]')) {
     event.preventDefault(); onActivation(event);
   } };
-  list.onchange = () => pickItem(list.value);
-  $('#all-mics',root).onchange = event=>{ state.showAll=event.target.checked; draw(); };
-  $('#cabin-zoom',root).onchange = event=>{ state.zoom=Number(event.target.value); draw(); };
-  $('#cabin-measure',root).onclick = event=>{
+  if (list) list.onchange = () => pickItem(list.value);
+  const all = $('#all-mics',root), zoom = $('#cabin-zoom',root), ruler = $('#cabin-measure',root);
+  if (all) all.onchange = event=>{ state.showAll=event.target.checked; draw(); };
+  if (zoom) zoom.onchange = event=>{ state.zoom=Number(event.target.value); draw(); };
+  if (ruler) ruler.onclick = event=>{
     state.measure=!state.measure; state.points=[];
     event.currentTarget.setAttribute('aria-pressed',String(state.measure)); draw();
   };
@@ -154,6 +155,7 @@ function attachCabin(root, detail, state, selectChannel, selectZone) {
 
 export async function scene(view, query) {
   const [{versions:available},library] = await Promise.all([api('datasets'),api('models')]);
+  if (!view.isConnected) return;
   view.innerHTML = hero('场景试听','Scene Explorer','在同一场景查看真实几何、四区波形与成对输出。');
   if (!available.length) { view.innerHTML += note('当前没有可读取的场景数据集。'); return; }
   const stored = read(sessionStorage,'zonepick.scene',{});
@@ -187,6 +189,8 @@ export async function scene(view, query) {
     <label>算法 / 模型 <select id="algorithm">${options(algorithms,state.algorithm)}</select></label>
     <label id="checkpoint-label" hidden>检查点 <select id="checkpoint"></select></label>
     <label id="output-label" hidden>试听对象 <select id="output-mode">${options(outputChoices(state.checkpoint),state.output_mode)}</select></label>
+  <a class="chip" data-nav href="/scene-lab">场景实验室</a>
+  <a class="chip" data-nav id="scene-present" href="/presentation">成果演示</a>
   </div><div id="scene-content"></div>`;
   const el = selector=>$(selector,view);
   const results = el('#scene-content');
@@ -201,7 +205,9 @@ export async function scene(view, query) {
   }
   function route() {
     const baseline = Object.fromEntries(['mic','algorithm','checkpoint','output_mode'].filter(key=>secondary[key]).map(key=>[`baseline_${key}`,secondary[key]]));
-    history.replaceState({},'',uri('/scene',{...state,...baseline,zone:position.zone,...(sourceExperiment?{experiment:sourceExperiment}:{})}));
+    const selection = {...state,...baseline,zone:position.zone,...(sourceExperiment?{experiment:sourceExperiment}:{})};
+    history.replaceState({},'',uri('/scene',selection));
+    el('#scene-present').href=uri('/presentation',selection);
   }
   function disposeStudio(remember) {
     cleanupAnalysis?.(); cleanupAnalysis = undefined;

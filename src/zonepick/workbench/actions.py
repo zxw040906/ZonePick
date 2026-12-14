@@ -52,7 +52,8 @@ def _finished_summary(path, stamp):
     payload = read(path)
     result = payload.get("result")
     return dict(status=payload["status"], error=payload.get("error"),
-                experiment_id=result.get("experiment_id") if isinstance(result, dict) else None)
+                experiment_id=result.get("experiment_id") if isinstance(result, dict) else None,
+                local_run=result.get("id") if isinstance(result, dict) and str(result.get("id","")).startswith("L-") else None)
 
 
 def recent(workbench, limit=20):
@@ -83,6 +84,9 @@ def recent(workbench, limit=20):
                       experiment_id=arguments[0] if kind == "attachments" else
                       arguments.get("id") if kind == "evaluation-batch" else None,
                       scope=" · ".join(map(str, arguments[:6])) if kind == "scene" else None)
+        if kind == "scene-lab":
+            spec = arguments["plan"]["spec"]
+            record.update(scope=spec["name"], experiment_id=spec["experiment"] or None, local_run=result.get("local_run"))
         if result["status"] == "running":
             record["progress"] = {key: result[key] for key in ("done", "total", "run_id", "scene") if key in result}
         if kind == "save":
@@ -160,6 +164,11 @@ def run(path):
             value = fit(wb.jobs, args, path)
         elif kind == "save":
             value = wb.results.save(args["id"], **{k: v for k, v in args.items() if k != "id"})
+        elif kind == "scene-lab":
+            from zonepick.workbench.scene_lab import SceneLab
+
+            value = SceneLab(wb, args["roots"]).execute(args["plan"], lambda done,total:
+                dump(path / "progress.json", dict(done=done, total=total)))
         else:
             value = wb.scene(*args, render=True)
         dump(path / "result.json", {"status": "completed", "result": value})
