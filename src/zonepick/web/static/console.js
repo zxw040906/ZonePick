@@ -376,9 +376,9 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   }
   const queueStatus=el('#gpu-queue-status');
   const concurrency=el('#gpu-concurrency');
-  async function refreshQueue() {
-    const queue=await api('training-queue');
-    if(disposed)return;
+  async function refreshQueue(signal) {
+    const queue=await api('training-queue',null,{signal});
+    if(disposed||signal?.aborted)return;
     concurrency.value=String(queue.concurrency);
     concurrency.options[1].disabled=!queue.dual_available;
     const active=runs.filter(job=>job.kind==='train'&&job.status==='running'&&job.physical_gpu);
@@ -401,30 +401,50 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   el('#queue-dispatch').onclick=()=>queueAction('dispatch');
   el('#gpu-queue').ontoggle=()=>{if(el('#gpu-queue').open)refreshQueue().catch(error=>message('#gpu-queue-message',error.message));};
 
-  let detailKey;
+  let detailKey,request,refreshError,lastOptions;
   async function refresh() {
+    request?.abort();
+    const controller=new AbortController();
+    request=controller;
+    const timeout=setTimeout(()=>controller.abort(new DOMException('读取运行状态超时，请重试。','TimeoutError')),8000);
+    try {
+      await renderRuns(controller.signal);
+      controller.signal.throwIfAborted();
+      if(refreshError && el('#job-message').textContent===refreshError)message('#job-message','');
+      refreshError=undefined;
+    } catch(error) {
+      if(!controller.signal.aborted||controller.signal.reason?.name==='TimeoutError')throw error;
+    } finally {
+      clearTimeout(timeout);
+      if(request===controller)request=undefined;
+    }
+  }
+  async function renderRuns(signal) {
     const scope=el('#job-scope')?.value;
-    runs=(await api('training-runs')).filter(job=>(job.kind!=='evaluate'||!job.experiment_id)&&
-      (scope!=='context'||(job.experiment_id===owner&&(!groupId||job.group_id===groupId))));
-    if(disposed)return;
-    if(el('#gpu-queue').open)await refreshQueue();
-    if(!runs.some(j=>j.run_id===selected))selected=runs[0]?.run_id;
-    const job=runs.find(j=>j.run_id===selected);
+    const result=await api('training-runs',{view:'console',selected:selected||'',
+      ...(scope==='context'?{experiment:owner,...(groupId?{group:groupId}:{})}:{})},{signal});
+    if(disposed||signal.aborted)return;
+    runs=Array.isArray(result)?result.filter(job=>(job.kind!=='evaluate'||!job.experiment_id)&&
+      (scope!=='context'||(job.experiment_id===owner&&(!groupId||job.group_id===groupId)))):result.runs;
+    if(el('#gpu-queue').open)await refreshQueue(signal);
+    if(disposed||signal.aborted)return;
+    const job=Array.isArray(result)?runs.find(row=>row.run_id===selected)||runs[0]:result.selected;
+    selected=job?.run_id;
     const select=el('#job-select');
     const ordered=[...runs].sort((a,b)=>compareExperiments(experiments.get(a.experiment_id)||{},experiments.get(b.experiment_id)||{})||
       naturalOrder(b.date||b.run_id,a.date||a.run_id));
-    select.innerHTML=groupedOptions(ordered.map(j=>{
+    const markup=groupedOptions(ordered.map(j=>{
       const entry=experiments.get(j.experiment_id);
       const date=j.date?.slice(0,10)||j.run_id.slice(0,10);
       return [entry?experimentLabel(entry):'本地运行',j.run_id,[groupLabels.get(j.group_id),
         j.kind==='train'?'训练':'验证评测',j.invalidation?'已失效':labels[j.status],date].filter(Boolean).join(' · ')];
     }),selected);
+    if(lastOptions!==markup){select.innerHTML=markup;lastOptions=markup;}
     if(!job){detailKey=undefined;el('#job-detail').innerHTML=note(scope==='context'?'当前范围暂无工作台运行。':'暂无工作台运行。');
       el('#job-result').replaceChildren();message('#job-log','');return;}
     const r=job.result || {};
-    const key=`${selected}/${job.status}/${Boolean(r.run)}/${job.progress?.updated??''}/${job.waiting_reason??''}`;
+    const key=`${selected}/${job.status}/${Boolean(r.run)}/${job.progress?.updated??''}/${job.waiting_reason??''}/${job.archive_failure??''}`;
     if(detailKey!==key) {
-      detailKey=key;
       el('#job-detail').innerHTML=`<p>${esc(job.invalidation?'已失效':job.archive_failure?'训练完成，归档失败':labels[job.status])} · ${job.kind==='train'?'训练':'验证评测'} · ${esc(job.run_id)}</p>
         ${job.progress?.target_step>0?`<progress aria-label="训练进度" value="${job.progress.step}" max="${job.progress.target_step}"></progress>`:''}
         ${job.waiting_reason?note(job.waiting_reason):''}
@@ -467,7 +487,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
         }
       });
       if(job.kind==='evaluate'&&r.run&&job.status!=='discarded') {
-        const rows=await api('evaluation-summary',{id:selected});
+        const rows=await api('evaluation-summary',{id:selected},{signal});
         el('#job-result').innerHTML=table(rows,[['algorithm','算法'],['si_sdr_db','SI-SDR (dB)',num],['si_sdri_db','SI-SDRi (dB)',num],['empty_power','空区功率',v=>num(v,6)],['rtf','RTF',num]]);
       } else if(job.kind==='train'&&(r.run||r.latest_checkpoint_id)&&job.status!=='discarded') {
         const runId=selected;
@@ -496,13 +516,17 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
         previous.onclick=()=>loadHistory(-100);
         next.onclick=()=>loadHistory(100);
       } else el('#job-result').textContent='';
+      detailKey=key;
     }
     if(el('#job-logs').open) {
-      const log=await api('training-log',{id:selected});
-      message('#job-log',log.text);
+      const log=await api('training-log',{id:selected},{signal});
+      if(!disposed&&!signal.aborted)message('#job-log',log.text);
     }
   }
-  const safeRefresh=()=>refresh().catch(error=>message('#job-message',error.message));
+  const safeRefresh=()=>refresh().catch(error=>{
+    refreshError=error.message;
+    message('#job-message',refreshError);
+  });
   if(el('#job-scope'))el('#job-scope').onchange=safeRefresh;
   el('#job-select').onchange=event=>{selected=event.target.value;safeRefresh();};
   el('#job-refresh').onclick=safeRefresh;
@@ -528,8 +552,16 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   el('#train-loading').hidden=true;
   form.hidden=false;
   await Promise.all([plan(),safeRefresh()]);
-  timer=setInterval(safeRefresh,2500);
-  return ()=>{disposed=true;clearInterval(timer);clearTimeout(planTimer);};
+  async function poll() {
+    if(disposed||!container.isConnected)return;
+    if(!document.hidden&&!request)await safeRefresh();
+    schedule();
+  }
+  function schedule() {
+    if(!disposed)timer=setTimeout(poll,runs.some(job=>job.status==='running'||job.status==='queued')?2500:10000);
+  }
+  schedule();
+  return ()=>{disposed=true;request?.abort();clearTimeout(timer);clearTimeout(planTimer);};
 }
 
 export function storageConsole(container) {

@@ -221,4 +221,23 @@ Web 与 CLI 从 `configs/local/gpu.json` 读取本机放行列表，格式为 `{
 
 ### 回归测试
 
-在 `zxw` 环境使用 `PYTHONPATH=src:data/cache/pytest-runtime python -m pytest -q`，让回环地址直连。浏览器测试使用隔离工作区及可用中文字体。CLI 预训练初始化使用 `--warm-start` 和 `--source-sha256`。SpatialNet 的 `--l1-weight` 默认值为 0.1。历次验收结论和证据位置见 [审计记录](AUDIT.md)。
+在 `zxw` 环境从仓库根目录运行 Python 和 Node 回归。Pytest 的临时目录可用 `--basetemp` 指向一次性的空目录。
+
+```bash
+CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
+  PYTHONPATH=src:data/cache/pytest-runtime python -m pytest -q
+node --test tests/test_*.cjs
+```
+
+Playwright 需要本机可解析的 Node 模块、兼容的 Chromium 和中文字体。用独立端口启动 `python main.py --port 18768 --no-tensorboard`，然后在另一终端运行只读烟测。
+
+```bash
+export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
+export ZONEPICK_URL=http://127.0.0.1:18768
+node tests/workbench_shell.cjs
+node tests/workbench_metrics.cjs
+node tests/experiment_workbench_browser.cjs
+```
+
+训练与流程浏览器脚本自行建立隔离 CPU 工作区。场景实验室脚本复用已有素材和生成版本，探索输出写入临时目录。CLI 预训练初始化使用 `--warm-start` 和 `--source-sha256`。SpatialNet 的 `--l1-weight` 默认值为 0.1。历次验收见 [审计记录](AUDIT.md)。

@@ -487,7 +487,19 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 from zonepick.workbench.series import training_series
                 self._send_json(200, training_series(workbench.jobs))
             elif route == "training-runs":
-                self._send_json(200, workbench.jobs.list())
+                rows = workbench.jobs.list()
+                if params.get("view") == "console":
+                    rows = [row for row in rows if
+                            (row["kind"] != "evaluate" or not row.get("experiment_id")) and
+                            ("experiment" not in params or row.get("experiment_id") == params["experiment"]) and
+                            ("group" not in params or row.get("group_id") == params["group"])]
+                    selected = next((row for row in rows if row["run_id"] == params.get("selected")),
+                                    rows[0] if rows else None)
+                    keys = ("run_id", "kind", "status", "date", "experiment_id", "group_id", "physical_gpu")
+                    rows = {"selected": selected, "runs": [
+                        {key: row[key] for key in keys if key in row} |
+                        {"invalidation": bool(row.get("invalidation"))} for row in rows]}
+                self._send_json(200, rows)
             elif route == "training-run":
                 self._send_json(200, workbench.jobs.get(params["id"]))
             elif route == "training-log":
@@ -534,7 +546,11 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             elif route == "datasets":
                 self._send_json(200, workbench.datasets(details=params.get("details") == "1"))
             elif route == "system":
-                self._send_json(200, workbench.system())
+                view = params.get("view")
+                if view == "training":
+                    self._send_json(200, {"training": workbench.training_status()})
+                else:
+                    self._send_json(200, workbench.system(checkpoints=view != "summary"))
             elif route == "experiment":
                 self._send_json(200, workbench.experiment(params["id"]))
             elif route == "scene-metrics":

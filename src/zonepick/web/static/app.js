@@ -22,6 +22,7 @@ const pages = {
 };
 let dispose;
 let generation = 0;
+let archive,data,systemStatus,taskPollRunning=false,projectRefreshAt=0;
 const content = $('#content');
 function navigation(path) {
   const link = href => {
@@ -39,23 +40,42 @@ function navigation(path) {
   shortcuts();
 }
 async function topbar() {
-  const results = await Promise.allSettled([api('system'),api('datasets'),api('research'),api('tasks',{compact:1})]);
-  const [system, data, archive,tasks] = results.map(r=>r.value);
-  indexProject(archive?.experiments,data?.versions);
-  const dataset = data ? preferredDataset(data.versions) : null;
-  const train = system?.training;
-  const recent = [...(archive?.experiments||[])].sort((a,b)=>(b.date||'').localeCompare(a.date||''))[0];
-  $('#project-status').innerHTML = [
-    ['db',dataset?.id || '暂无数据集'],
-    ['flask',recent?.number || '暂无实验'],
-    ['layers',train?.status==='running' ? `训练 ${train.step}/${train.target_step}` : system ? '训练空闲' : '训练状态不可用'],
-    ['cpu',`主机 GPU ${system?.gpu.length ?? '—'} 张`]
-  ].map(([name,value])=>`<span class="chip">${icon(name)}${esc(value)}</span>`).join('');
-  const count=taskRows(tasks).filter(activeTask).length;
-  const badge=$('[data-active-task-count]');
-  badge.hidden=!count;
-  badge.textContent=count;
-  $('#tasks-button').title=count?`${count} 项项目任务运行中、排队或暂停`:'任务中心';
+  if(taskPollRunning||document.hidden||document.body.dataset.presenting)return;
+  taskPollRunning=true;
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),8000);
+  const request=(route,params)=>api(route,params,{signal:controller.signal});
+  try {
+    const refreshProject=Date.now()>=projectRefreshAt;
+    const [tasks,nextSystem,nextData,nextArchive]=await Promise.allSettled([
+      request('tasks',{compact:1}),...(refreshProject?[request('system',{view:'summary'}),request('datasets'),request('research')]:[])
+    ]);
+    if(refreshProject){
+      systemStatus=nextSystem.value ?? systemStatus;
+      data=nextData.value ?? data;
+      archive=nextArchive.value ?? archive;
+      if(nextData.value||nextArchive.value)indexProject(archive?.experiments,data?.versions);
+      if(nextSystem.value&&nextData.value&&nextArchive.value)projectRefreshAt=Date.now()+60000;
+    }
+    const dataset=data?preferredDataset(data.versions):null;
+    const rows=taskRows(tasks.value);
+    const train=rows.find(row=>row.kind==='train' && row.status==='running');
+    const progress=train?.progress;
+    const recent=[...(archive?.experiments||[])].sort((a,b)=>(b.date||'').localeCompare(a.date||''))[0];
+    $('#project-status').innerHTML=[
+      ['db',dataset?.id||'暂无数据集'],
+      ['flask',recent?.number||'暂无实验'],
+      ['layers',progress?.target_step?`训练 ${progress.step}/${progress.target_step}`:train?'训练运行中':tasks.value?'训练空闲':'训练状态不可用'],
+      ['cpu',`主机 GPU ${systemStatus?.gpu.length ?? '—'} 张`]
+    ].map(([name,value])=>`<span class="chip">${icon(name)}${esc(value)}</span>`).join('');
+    const count=rows.filter(activeTask).length;
+    const badge=$('[data-active-task-count]');
+    badge.hidden=!count;
+    badge.textContent=count;
+    const description=count?`任务中心，${count} 项项目任务运行中、排队或暂停`:'任务中心';
+    $('#tasks-button').title=description;
+    $('#tasks-button').setAttribute('aria-label',description);
+  } finally {clearTimeout(timeout);taskPollRunning=false;}
 }
 
 bindShell(pages);
@@ -93,5 +113,7 @@ document.addEventListener('click', event => {
 window.addEventListener('popstate', navigate);
 bindPlayback();
 topbar();
-setInterval(()=>{if(!document.hidden)topbar()}, 15000);
+setInterval(topbar,15000);
+document.addEventListener('visibilitychange',topbar);
+window.addEventListener('online',topbar);
 navigate();

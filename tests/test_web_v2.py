@@ -62,3 +62,31 @@ def test_public_files_cannot_escape_workbench_root(tmp_path):
         with pytest.raises(FileNotFoundError):
             child(root, name)
     assert child(root, "ordinary.json") == root / "ordinary.json"
+
+
+def test_training_console_keeps_selected_run_and_scopes_history(tmp_path):
+    owner = "R-owner"
+    baseline = dict(run_id="train-8", kind="train", status="running", experiment_id=owner,
+                    group_id="G-baseline", config={"mic_count": 8})
+    peer = dict(baseline, run_id="train-6", status="archived", group_id="G-peer", config={"mic_count": 6})
+    evaluated = dict(baseline, run_id="eval-8", kind="evaluate")
+
+    class Preview:
+        class jobs:
+            @staticmethod
+            def list():
+                return [baseline, peer, evaluated]
+
+    with server(build_handler(tmp_path, workbench=Preview())) as (url, client):
+        route = url + "/api/v2/training-runs"
+        with client.open(route) as response:
+            assert json.load(response) == [baseline, peer, evaluated]
+        with client.open(route + "?view=console&selected=train-6") as response:
+            result = json.load(response)
+        assert result["selected"] == peer
+        assert [row["run_id"] for row in result["runs"]] == ["train-8", "train-6"]
+        assert all("config" not in row for row in result["runs"])
+        with client.open(route + "?view=console&selected=train-6&experiment=R-owner&group=G-baseline") as response:
+            scoped = json.load(response)
+        assert scoped["selected"] == baseline
+        assert [row["run_id"] for row in scoped["runs"]] == ["train-8"]

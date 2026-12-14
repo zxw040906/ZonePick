@@ -92,8 +92,12 @@ export async function dashboard(view) {
   ${panel('flask','最近实验','Latest Experiments',`<div class="overview-recent">${recent(list).slice(0,3).map(item=>expCard(item)).join('') || note('暂无实验')}</div>`)}</div>
   <div class="grid dashbottom">${panel('chart','性能对比','Performance Comparison',mainRun?`<div class="row between"><small>${esc(comparison.number||comparison.experiment_id)} · ${esc(comparison.dataset_version)} · ${esc(comparison.evaluation_protocol)}</small><select id="dash-metric" aria-label="性能指标"><option value="si_sdr_db">SI-SDR</option><option value="si_sdri_db">SI-SDRi</option></select></div><div id="dash-chart"></div>`:note('暂无可比的多布局实验'))}
   ${panel('layers','模型验证','Model Validation',history.length?chart(history,{x:'step',y:'loss',group:'split',label:'步数',unit:lossLabel,numeric:true}):note('暂无验证历史'))}</div>`;
+  let refreshingOperations=false;
   async function refreshOperations() {
-    const [taskResult,resourceResult]=await Promise.allSettled([api('tasks',{compact:1}),api('system')]);
+    if(refreshingOperations||document.hidden||!view.isConnected)return;
+    refreshingOperations=true;
+    const [taskResult,resourceResult]=await Promise.allSettled([api('tasks',{compact:1}),api('system',{view:'summary'})]);
+    refreshingOperations=false;
     if(!view.isConnected)return;
     const resources=resourceResult.value;
     const tasks=taskRows(taskResult.value);
@@ -535,16 +539,20 @@ export async function training(view, query) {
     ${panel('layers','TensorBoard 与试听','Monitoring',`<p>当前历史训练未保存逐阶段试听音频。</p><p><a data-nav href="${esc(uri('/scene',{dataset:meta.dataset_version,split:'val',mic:meta.mic_counts[0],algorithm:meta.model?.name||'neural_baseline_v0',checkpoint:meta.checkpoint?.id||''}))}">在验证集试听本地检查点 →</a></p><details><summary>启动 TensorBoard 与 SSH 转发</summary><pre>tensorboard --logdir runs --host 127.0.0.1 --port 6006
 在 VS Code Remote-SSH 的“端口”标签转发 6006，再访问本地 http://127.0.0.1:6006</pre></details>`)}</div>`;
   }
+  let refreshingTraining=false;
   async function refresh() {
+    if(refreshingTraining||document.hidden||!view.isConnected)return;
+    refreshingTraining=true;
     const block=$('#live-training',view);
     try {
-      const {training: active}=await api('system');
+      const {training: active}=await api('system',{view:'training'});
       block.innerHTML=panel('target','训练进度','Training Progress',active?`<p>${esc(active.run_id)} · 步数 ${active.step} / ${active.target_step}</p><progress max="${active.target_step}" value="${active.step}"></progress><p>${esc(active.model)} · ${esc(active.dataset)} · GPU ${esc(active.gpu_uuid || active.device)} · ${esc(active.precision)}</p>
       <small>Epoch ${active.epoch} · ${num(active.speed)} step/s · 预计剩余 ${num(active.eta,1)} 秒</small>
       <p>训练损失 ${num(active.loss,5)} · 验证损失 ${num(active.validation_loss,5)} · 验证 SI-SDR ${num(active.val_si_sdr_db)} dB · SI-SDRi ${num(active.val_si_sdri_db)} dB · 空区功率 ${num(active.val_empty_power,6)}</p>
       <p>LR ${num(active.lr,6)} · 梯度范数 ${num(active.gradient_norm)} · 峰值显存 ${units(active.device_memory_peak_bytes)} · ${num(active.step_seconds,3)} s/step</p>
       <small>最佳检查点 ${esc(active.best_checkpoint)}</small>`:note('当前未检测到 ZonePick 活动训练。下方为历史运行。'));
     }catch(error){block.innerHTML=note(error.message,true);}
+    finally{refreshingTraining=false;}
   }
   select.onchange=render;await Promise.all([filterArchives(),refreshSeries()]);$('#training-refresh',view).onclick=refresh;
   await refresh();
@@ -589,7 +597,7 @@ export async function datasets(view,query=new URLSearchParams()) {
   if(requested)view.querySelector(`#dataset-${CSS.escape(requested)}`)?.scrollIntoView({block:'start'});
 }
 export async function system(view) {
-  const state=await api('system');
+  const state=await api('system',{view:'summary'});
   const software=[{name:'Python',version:state.python},...Object.entries(state.packages).map(([name,version])=>({name,version}))];
   view.innerHTML=hero('运行环境','System','查看主机资源、软件依赖与工作区版本。')+
   `<div class="grid four">${card('cpu','处理器',state.cpu,'服务器 CPU')}${card('layers','内存',units(state.memory.MemTotal),`可用 ${units(state.memory.MemAvailable)}`)}${card('db','磁盘',units(state.disk.total),`可用 ${units(state.disk.free)}`)}${card('folder','Git',state.git,`${state.branch || '游离 HEAD'} · 本地跟踪 ${state.upstream || '无'}`)}</div>

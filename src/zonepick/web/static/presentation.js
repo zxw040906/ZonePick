@@ -55,15 +55,16 @@ export async function presentation(view, query) {
   view.innerHTML = `<div class="presentation" aria-label="成果演示">
     <header class="presentation-header" data-lg-role="dock">
       <div><a data-nav href="/scene">返回场景试听</a><h1>成果演示</h1></div>
-      <div class="presentation-nav">
-        <button data-prev aria-label="上一场景">←</button>
+      <div class="presentation-nav" role="group" aria-label="场景导航">
+        <button data-prev aria-label="上一场景" aria-controls="presentation-slide">←</button>
         <label>切换场景 <select data-order></select></label>
-        <button data-next aria-label="下一场景">→</button>
+        <button data-next aria-label="下一场景" aria-controls="presentation-slide">→</button>
       </div>
       <div class="row"><label>已保存方案 <select data-deck>${options([['','当前方案'],...saved.map(item=>[item.id,item.name])],current?.id)}</select></label>
       <button data-edit>编排</button><button class="primary" data-fullscreen>进入全屏</button></div>
+      <p data-fullscreen-status role="status"></p>
     </header>
-    <div data-slide></div>
+    <div id="presentation-slide" data-slide></div>
     <dialog class="research-dialog presentation-edit" aria-labelledby="presentation-edit-title">
       <div class="row between"><h2 id="presentation-edit-title">编排演示方案</h2><button data-done>完成</button></div>
       <label>方案名称 <input data-name maxlength="80" required></label>
@@ -82,16 +83,21 @@ export async function presentation(view, query) {
     const found=decks().find(item=>item.id===event.target.value);
     if (found) { deck=structuredClone(found); move(0); }
   };
+  const fullscreenStatus=el('[data-fullscreen-status]');
   function fullscreenState() { el('[data-fullscreen]').textContent=document.fullscreenElement===wrap?'退出全屏':'进入全屏'; }
   document.addEventListener('fullscreenchange',fullscreenState);
   el('[data-fullscreen]').onclick=async()=>{
+    fullscreenStatus.textContent='';
     try { await (document.fullscreenElement===wrap ? document.exitFullscreen() : wrap.requestFullscreen()); }
-    catch { el('[data-fullscreen]').textContent='全屏不可用'; }
+    catch { fullscreenStatus.textContent='当前无法切换全屏，可继续使用演示页。'; }
   };
   function arrow(event) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented || dialog.open ||
         event.target.closest('button,a,input,select,textarea,[role="button"]')) return;
-    if (event.key==='ArrowLeft' || event.key==='ArrowRight') move(index+(event.key==='ArrowLeft'?-1:1));
+    if (event.key==='ArrowLeft' || event.key==='ArrowRight') {
+      const next=index+(event.key==='ArrowLeft'?-1:1);
+      if(next>=0 && next<deck.slides.length){event.preventDefault();move(next);}
+    }
   }
   document.addEventListener('keydown',arrow);
 
@@ -177,13 +183,15 @@ export async function presentation(view, query) {
     el('[data-prev]').disabled=index===0;
     el('[data-next]').disabled=index===deck.slides.length-1;
     el('[data-order]').innerHTML=options(deck.slides.map((row,i)=>[i,`${i+1}. ${row.scene} · ${row.mic} MIC`]),index);
-    slide.innerHTML=note('正在读取场景…');
+    slide.innerHTML='<p class="notice" role="status">正在读取场景…</p>';
     const selection = {dataset:item.dataset,split:item.split,scene:item.scene,mic:item.mic};
     const modelParams = model=>({algorithm:model.algorithm,checkpoint:model.checkpoint||'',output_mode:model.output_mode||'deployment'});
     let detail, results;
     try {
-      [detail,results]=await Promise.all([api('scene',{...selection,algorithm:'identity'}),
-        Promise.allSettled(item.models.map(model=>api('scene',{...selection,...modelParams(model)})))]);
+      const sceneData=api('scene',{...selection,algorithm:'identity'});
+      [detail,results]=await Promise.all([sceneData,Promise.allSettled(item.models.map(model=>
+        model.algorithm==='identity' && !model.checkpoint && !model.output_mode
+          ? sceneData : api('scene',{...selection,...modelParams(model)})))]);
     } catch (error) {
       if (request===generation && !dead) { slide.innerHTML=note(error.message,true)+'<button data-retry>重试</button>'; $('[data-retry]',slide).onclick=render; }
       return;

@@ -3,17 +3,20 @@ body[data-presenting] #sidebar,body[data-presenting] #topbar{display:none}
 body[data-presenting] #content{padding:0;max-width:none}
 .presentation{min-height:100svh;max-width:none;padding:clamp(1rem,2.2vw,2rem);display:grid;gap:.8rem;align-content:start;color:var(--ink);background:radial-gradient(ellipse at 18% 0%,var(--accent-fill),transparent 45%),var(--bg)}
 .presentation:fullscreen{overflow:auto}
-.presentation-header,.presentation-nav,.presentation-title{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.7rem 1rem}
+.presentation-header,.presentation-title{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.7rem 1rem}
 .presentation-header{border:1px solid var(--rim);border-radius:1.05rem;padding:.55rem .9rem;box-shadow:inset 0 1px var(--rim),var(--shadow);background:var(--surface)}
 @supports(backdrop-filter:blur(1px)){
-  .presentation-header{background:linear-gradient(120deg,var(--sheen),transparent 65%),color-mix(in srgb,var(--surface) 65%,transparent);backdrop-filter:blur(var(--blur,22px)) saturate(145%)}
+  .presentation-header{background:linear-gradient(120deg,var(--sheen),transparent 65%),color-mix(in srgb,var(--surface) var(--tint,82%),transparent);backdrop-filter:blur(var(--blur,22px)) saturate(145%)}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){.presentation-header{background:var(--surface);backdrop-filter:none}}
 .presentation-header h1{font-size:clamp(1.3rem,2.3vw,2rem);line-height:1.3}
 .presentation-header a{font-size:.8rem}
-.presentation-nav{justify-content:flex-start;gap:.4rem}
+.presentation-nav{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.4rem;min-width:0;max-width:100%}
+.presentation-nav label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:.4rem}
+.presentation-nav button{min-width:var(--control)}
 .presentation label,.presentation select{min-width:0;max-width:100%}
-.presentation-header label,.presentation-nav label{font-size:.85rem}
+.presentation-header label{font-size:.85rem}
+.presentation-header [data-fullscreen-status]:empty{display:none}
 .presentation-title{margin:0 0 .65rem}
 .presentation-title h2{font-size:clamp(1.35rem,2.7vw,1.85rem);margin:0;line-height:1.3}
 .presentation-title p,.presentation-cabin small,.presentation-cabin p{color:var(--muted)}
@@ -30,7 +33,6 @@ body[data-presenting] #content{padding:0;max-width:none}
 .presentation-play .studio-cards{margin-top:.45rem;gap:.55rem}
 .presentation-play .studio-zone-card{gap:.25rem;padding:.55rem}
 .presentation-play .studio-zone-card h3{margin-bottom:0}
-.presentation-play .studio-card-heading{line-height:1.2}
 .presentation-metrics{margin-top:1rem}
 .presentation-metrics div+div,.presentation-metrics p+p{margin-top:.6rem}
 .presentation-metrics h4{margin:.55rem 0}
@@ -41,4 +43,11 @@ body[data-presenting] #content{padding:0;max-width:none}
 .presentation-checks label{white-space:nowrap}
 .presentation-edit [name=models]{width:100%}
 @media(max-width:780px){.presentation-grid{grid-template-columns:1fr}.presentation-cabin .studio-cabin{max-height:20rem}}
-@media(max-width:560px){.presentation-play .studio-transport{grid-template-columns:minmax(0,1fr)}.presentation-header>div{max-width:100%}}
+@media(max-width:560px){
+  .presentation-play .studio-transport{grid-template-columns:minmax(0,1fr)}
+  .presentation-header>div{max-width:100%}
+  .presentation-nav{width:100%;align-items:end}
+  .presentation-nav label{grid-template-columns:minmax(0,1fr);gap:.2rem}
+  .presentation-nav :is(button,select){min-height:44px}
+  .presentation-nav button{min-width:44px}
+}

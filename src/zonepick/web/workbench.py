@@ -59,7 +59,7 @@ class Workbench:
         self.jobs = Jobs(project, managed_runs or runs, scenes=self.scenes, archive=self.archive)
         self.results = Results(self)
 
-    def system(self):
+    def training_status(self):
         from zonepick.training.progress import process_started
 
         current = []
@@ -74,8 +74,13 @@ class Workbench:
                                     if key not in {"pid", "process_started"}})
             except (OSError, KeyError, ValueError):
                 continue
-        return dict(status(self.project), training=max(current, key=lambda item: item["updated"], default=None),
-                    checkpoints=self.checkpoints())
+        return max(current, key=lambda item: item["updated"], default=None)
+
+    def system(self, *, checkpoints=True):
+        payload = dict(status(self.project), training=self.training_status())
+        if checkpoints:
+            payload["checkpoints"] = self.checkpoints()
+        return payload
 
     def datasets(self, *, details=False):
         items = []

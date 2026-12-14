@@ -32,6 +32,7 @@ conda run --no-capture-output -n zxw python main.py
 | 模型库 | 查找检查点、实际步数、保存角色和固定增益配置 |
 | 科研评测 | 保存场景范围，运行单检查点或批量对照，查看四区指标与逐场景结果 |
 | 场景试听 | 查看实际车厢坐标，以四区卡片试听混合、参考和 CPU 输出，分析同一场景的 A/B 波形与频谱 |
+| 场景实验室、成果演示 | 用隔离场景尝试算法，通过场景试听入口编排全屏汇报 |
 | 项目总览、数据集管理、运行环境 | 查看主线实验、MIC 组进展、主机资源、场景分布和正式实验引用 |
 
 完整操作见 [工作台指南](docs/B18-GUIDE.md) 和 [8／6 MIC 对照步骤](docs/DEVELOPMENT.md#86-mic-四区基线操作)。
@@ -54,7 +55,8 @@ conda run -n zxw env NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
 | 内容 | 入口 |
 | --- | --- |
 | 项目约束与研究计划 | [AGENTS.md](AGENTS.md)、[项目章程](docs/PROJECT_CHARTER.md)、[PRD](docs/PRD.md) |
-| 架构、环境与评测协议 | [技术架构](docs/ARCHITECTURE.md)、[开发环境](docs/ENVIRONMENT.md)、[评测协议](docs/EVALUATION.md) |
+| 架构、环境与评测协议 | [技术架构](docs/ARCHITECTURE.md)、[开发与回归命令](docs/ENVIRONMENT.md#回归测试)、[评测协议](docs/EVALUATION.md) |
+| 工作台界面 | [设计规范](docs/WORKBENCH-DESIGN.md) |
 | 正式实验 | [实验档案](experiments/README.md)、[实验索引](experiments/INDEX.csv) |
 | 开发记录 | [审计记录](docs/AUDIT.md) |
 

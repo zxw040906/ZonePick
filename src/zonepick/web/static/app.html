@@ -27,7 +27,7 @@
 <div id="network" role="status" hidden>网络已断开，当前内容可能已过期。</div>
 <dialog class="research-dialog" id="commands" aria-label="搜索命令">
   <input type="search" id="command-input" aria-label="搜索内容" placeholder="搜索实验、模型、数据集、任务或 val-000000" autofocus>
-  <small id="index-status"></small><div id="matches"></div>
+  <small id="index-status" role="status"></small><div id="matches"></div>
 </dialog>
 <dialog class="research-dialog" id="preferences" aria-labelledby="look-title">
   <form method="dialog" class="stack">
@@ -39,6 +39,7 @@
     <label>动效 <select name="motion"><option value="auto">跟随系统</option><option value="reduce">减少动效</option></select></label>
     <label>侧栏 <select name="rail"><option value="open">展开</option><option value="closed">折叠</option><option value="auto">自动隐藏</option></select></label>
     <label>侧栏宽度 <input name="width" type="range" min="204" max="320" step="4"></label>
+    <div class="appearance-preview" aria-hidden="true"><div class="appearance-preview-rail"></div></div>
     <label>紧凑布局 <input type="checkbox" id="density"></label>
     <button id="reset-look" type="button">恢复默认</button>
   </form>

@@ -227,14 +227,14 @@ def _serve(root, config, datasets, runs, sources, build_handler):
         thread.start()
         from zonepick.experiments import read_archive
         data = app.datasets()
-        system = app.system()
+        training = app.training_status()
         print(f"ZonePick 科研工作台 · Python {sys.version.split()[0]} ({sys.executable})", flush=True)
         _report("已启动", address, dict(commit=commit, pid=os.getpid(), port=server.server_port,
                                       cwd=os.getcwd(), config_sources=sources))
         print(f"资源目录可用：{sum(item['available'] for item in data['resources'])} · 生成版本：{len(data['versions'])}"
               f" · 本地索引：{'已就绪' if (root / 'data/index/inventory.json').is_file() else '未找到'}", flush=True)
         print(f"实验档案：{len(read_archive(app.archive)) if (app.archive / 'INDEX.csv').is_file() else 0} · "
-              f"训练：{system['training']['run_id'] if system['training'] else '未检测到活动任务'}", flush=True)
+              f"训练：{training['run_id'] if training else '未检测到活动任务'}", flush=True)
         process, tb_state = _tensorboard(root, config["tensorboard"])
         print(f"TensorBoard：{tb_state}", flush=True)
         if config["open_browser"] and (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")) and not os.getenv("SSH_CONNECTION"):

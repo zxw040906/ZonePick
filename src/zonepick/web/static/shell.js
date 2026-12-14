@@ -14,6 +14,8 @@ function paint(){
   root.style.setProperty('--blur',prefs.blur+'px');
   root.style.setProperty('--rail',prefs.width+'px');
   $('#rail-toggle').setAttribute('aria-expanded',String(prefs.rail==='open'));
+}
+function saveShell(){
   localStorage.setItem('zonepick.shell',JSON.stringify(prefs));
 }
 function settings(){
@@ -26,11 +28,14 @@ function settings(){
     else if(target.id==='density')localStorage.setItem('zonepick.density',target.checked?'compact':'comfortable');
     else if(Object.hasOwn(defaults,target.name))prefs[target.name]=target.value;
     paint();
+    if(target.type!=='range')saveShell();
   };
+  dialog.onchange=({target})=>{if(target.type==='range')saveShell();};
+  dialog.onclose=saveShell;
   $('#reset-look').onclick=()=>{
     prefs={...defaults};
     for(const key of ['theme','density'])localStorage.removeItem('zonepick.'+key);
-    paint();settings();
+    paint();saveShell();settings();
   };
   if(!dialog.open)dialog.showModal();
 }
@@ -53,12 +58,13 @@ export function taskLink(row){
 }
 export function bindShell(pages){
   paint();system.addEventListener('change',paint);
-  $('#rail-toggle').onclick=()=>{prefs.rail=prefs.rail==='open'?'closed':'open';paint()};
+  $('#rail-toggle').onclick=()=>{prefs.rail=prefs.rail==='open'?'closed':'open';paint();saveShell();};
   $('#look').onclick=settings;
   const dialog=$('#commands'), input=$('#command-input'), results=$('#matches');
   async function open(){
     if(dialog.open)return;
     input.value='';dialog.showModal();input.focus();
+    $('#index-status').textContent='';
     const entries=Object.entries(pages).map(([url,[,title]])=>[title,url]);
     entries.push(['任务中心','#tasks-button'],['外观设置','#look']);
     entries.push(...catalog.map(e=>[experimentLabel(e),uri('/experiments',{id:e.experiment_id})]));
