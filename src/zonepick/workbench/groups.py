@@ -90,3 +90,44 @@ class Groups:
                        for job in self.jobs.list()):
                 raise ValueError("只能续训同一实验组的检查点")
         return row
+
+
+def results_for(workbench, owner):
+    from zonepick.experiments.evaluations import EvaluationArchive
+    from zonepick.workbench.evaluations import available_snapshots
+
+    jobs = workbench.jobs
+    groups = {group["id"]: dict(training=None, checkpoints=[], evaluation=None) for group in Groups(jobs).list(owner)}
+    for job in jobs.list():
+        group = groups.get(job.get("group_id"))
+        if group is not None and job.get("experiment_id") == owner and job["kind"] == "train" and not job.get("invalidation"):
+            if group["training"] is None:
+                group["training"] = dict(id=job["run_id"], status=job["status"])
+    try:
+        archive = EvaluationArchive(jobs.archive, owner)
+    except FileNotFoundError:
+        return groups
+    by_weight = {}
+    for check in sorted(available_snapshots(jobs, owner), key=lambda row: (row["step"], row["stage"]), reverse=True):
+        group = groups.get(check["group_id"])
+        if group is None:
+            continue
+        by_weight[(check["stage"], check["sha256"])] = check
+        if check["exists"] and check["role"] in ("best", "latest") and len(group["checkpoints"]) < 2:
+            group["checkpoints"].append({key: check[key] for key in ("stage", "checkpoint", "role", "step")})
+    states = workbench.evaluation_metadata(owner)
+    seen = sorted(archive.all_latest(), key=lambda row: row["run_id"], reverse=True)
+    for record in seen:
+        if states.get(record["evaluation_id"], {}).get("state", "active") != "active":
+            continue
+        identity = record["identity"]
+        check = by_weight.get((identity["stage"], identity["weight_sha256"]))
+        group = groups.get(check["group_id"]) if check else None
+        if group is None or group["evaluation"] is not None:
+            continue
+        model = identity["model"].get("name", "neural_baseline_v0")
+        scores = next((row for row in archive.describe(record)["summary"] if row["algorithm"] == model), {})
+        group["evaluation"] = dict(id=record["evaluation_id"], revision=record["revision"], stage=check["stage"],
+            checkpoint=check["checkpoint"], scenes=len(identity["scene_ids"]), split=identity["split"],
+            si_sdri_db=scores.get("si_sdri_db"))
+    return groups

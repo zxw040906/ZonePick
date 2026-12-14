@@ -142,7 +142,7 @@ export async function experiments(view, query, {evaluation=false}={}) {
   const refresh=(id='')=>{const args=new URLSearchParams(id?{id}:{});if(trash)args.set('trash','1');
     if(id&&id===new URLSearchParams(location.search).get('id')) {
       const current=new URLSearchParams(location.search);
-      for(const key of ['tab','stage','checkpoint','gain'])if(current.has(key))args.set(key,current.get(key));
+      for(const key of ['tab','stage','checkpoint','gain','workflow'])if(current.has(key))args.set(key,current.get(key));
     }
     history.replaceState({},'',uri(path,args));return experiments(view,args,{evaluation});};
   const filterKeys=[['route','科研路线'],['dataset_version','数据版本'],['algorithm','算法'],['mic_counts','MIC'],['status','状态']];
@@ -172,7 +172,7 @@ export async function experiments(view, query, {evaluation=false}={}) {
       else card.removeAttribute('aria-current');
     });
     const request=++requestId;
-    const focus=id===query.get('id')?Object.fromEntries(['tab','stage','checkpoint','gain']
+    const focus=id===query.get('id')?Object.fromEntries(['tab','stage','checkpoint','gain','workflow']
       .filter(key=>query.has(key)).map(key=>[key,query.get(key)])):{};
     const params={id,...focus,...(trash?{trash:1}:{})};
     history.replaceState({},'',uri(path,params));
@@ -205,7 +205,8 @@ export async function experiments(view, query, {evaluation=false}={}) {
       };
       const actions=!entry.number?'':trash?`<button id="research-restore">恢复实验</button>${detail.runs.length||entry.linked_runs?.length?'':'<button id="research-purge">永久删除空白计划</button>'}`:
         `<button id="research-edit">编辑实验</button><button id="research-copy">复制计划</button><button id="research-trash">移至回收站</button>
-        <a data-nav href="${esc(trainingLink)}">配置训练</a>`;
+        ${groups.some(group=>!group.archived)||groupError?'<button type="button" data-select-exp-group>选择实验组训练</button>':
+        `<a data-nav href="${esc(trainingLink)}">配置训练（未选组）</a>`}`;
       target.innerHTML=`<header class="panel exp-header"><div class="row between"><div class="row"><span class="exp-number">${esc(entry.number||id)}</span>
         ${badge(entry.status)}<span class="muted">${scope}</span></div></div>
         <h2>${esc(title(entry))}</h2>
@@ -221,10 +222,7 @@ export async function experiments(view, query, {evaluation=false}={}) {
         description(entry,['analysis','conclusion','next_steps','note'])||
         note(entry.number&&!trash?'可在「编辑实验」中填写分析与结论。':'暂无分析与结论。'))}</div>
       <section class="panel" id="experiment-training">
-        ${!trash&&entry.number?`<section class="exp-workflow" aria-labelledby="workflow-heading"><h2 id="workflow-heading">训练到归档</h2>
-          <ol class="workflow-steps">${[['groups','实验组',groupError?'读取失败':`${groups.filter(group=>!group.archived).length} 组已配置`],
-            ['eval','正式评测','选择检查点与范围'],['analysis','分析与结论',entry.analysis||entry.conclusion?'已记录分析或结论':'查阅已保存结果'],
-            ['files','归档',`${detail.runs.length} 条历史运行`]].map(([key,label,status])=>`<li><button type="button" data-exp-workflow="${key}">${label}</button><small>${status}</small></li>`).join('')}</ol></section>`:''}
+        ${!trash&&entry.number&&entry.visibility==='research'?'<section class="exp-workflow" data-exp-workflow></section>':''}
         <div class="row between"><h2>训练记录与训练内验证 <small>${trainingRuns.length} 条</small></h2>
         ${!trash&&entry.number?'<button id="research-link">关联已有运行</button>':''}</div>
         ${(entry.linked_runs||[]).map(run=>`<p><a data-nav href="${esc(uri('/training',{run}))}">关联训练 · ${esc(run)}</a></p>`).join('')}
@@ -240,6 +238,7 @@ export async function experiments(view, query, {evaluation=false}={}) {
       </section>
       <section class="panel" id="experiment-files"><h2>文件与附件</h2>
         <details><summary>档案身份与时间</summary><p>内部编号 ${esc(id)} · 创建 ${esc(entry.created_at||entry.date)} · 修改 ${esc(entry.updated_at||entry.date)}</p></details>
+        <div data-workflow-reports></div>
         ${detail.runs.filter(run=>run.files.length||run.attachments?.length).map(run=>{
           const stats=run['statistics.json']||{};
           const label=run.metadata.evaluation_protocol==='neural-training-validation-v1'
@@ -260,7 +259,7 @@ export async function experiments(view, query, {evaluation=false}={}) {
         panel.setAttribute('aria-labelledby',`tab-${key}`);
         panel.tabIndex=0;
       }
-      let loadedEvaluation=false, loadedGroups=false, loadedAnalysis=false;
+      let loadedEvaluation=false, loadedGroups=false, loadedAnalysis=false, loadedWorkflow=false;
       function showSection(key) {
         const activeKey=sections.some(([section])=>section===key)?key:'overview';
         history.replaceState({},'',uri(path,{...params,tab:activeKey}));
@@ -292,6 +291,20 @@ export async function experiments(view, query, {evaluation=false}={}) {
           };
           load();
         }
+        if(activeKey==='training'&&!loadedWorkflow&&el('[data-exp-workflow]')){
+          loadedWorkflow=true;
+          const host=el('[data-exp-workflow]');
+          host.innerHTML=note('正在读取科研流程…');
+          import('./workflows.js').then(({mountWorkflows})=>{
+            if(host.isConnected)mountWorkflows(host,entry,focus.workflow);
+          }).catch(error=>{host.innerHTML=note(error.message,true);});
+        }
+        if(activeKey==='files'&&entry.number){
+          const host=el('[data-workflow-reports]');
+          api('research-workflow-reports',{id}).then(rows=>{
+            if(host.isConnected)host.innerHTML=rows.map(row=>`<p><a href="${esc(uri('/api/v2/research-workflows',{id,report:row.id}))}" download="${esc(row.id)}.json">科研流程报告 · ${esc(row.date)} · ${esc(row.id)}</a></p>`).join('');
+          }).catch(error=>{if(host.isConnected)host.innerHTML=note(error.message,true);});
+        }
         if(activeKey==='eval'&&!loadedEvaluation){
           loadedEvaluation=true;
           evaluationPanel(el('#experiment-eval'),entry,{
@@ -302,10 +315,6 @@ export async function experiments(view, query, {evaluation=false}={}) {
         }
       }
       navigation.onclick=event=>{if(event.target.dataset.section)showSection(event.target.dataset.section);};
-      el('#experiment-training').addEventListener('click',event=>{
-        const key=event.target.closest('[data-exp-workflow]')?.dataset.expWorkflow;
-        if(key){showSection(key);el(`#tab-${key}`).focus();}
-      });
       navigation.onkeydown=event=>{
         const current=sections.findIndex(([key])=>key===event.target.dataset.section);
         if(current<0||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
@@ -316,6 +325,7 @@ export async function experiments(view, query, {evaluation=false}={}) {
         el(`#tab-${sections[next][0]}`).focus();
       };
       const bind=(selector,fn)=>{if(el(selector))el(selector).onclick=async()=>{try{await fn();}catch(error){alert(error.message);}};};
+      bind('[data-select-exp-group]',()=>{showSection('groups');el('#tab-groups').focus({preventScroll:true});});
       bind('#research-edit',()=>editResearch(view,entry,catalog.tags,refresh));
       bind('#research-link',async()=>{
         const jobs=(await api('training-runs')).filter(r=>r.kind==='train'&&['pending','archived'].includes(r.status));
@@ -395,6 +405,11 @@ export async function experiments(view, query, {evaluation=false}={}) {
         }
       };
       showSection(focus.tab||(evaluation||focus.checkpoint||focus.stage?'eval':'overview'));
+      if(focus.tab==='groups'&&window.innerWidth<=1040)requestAnimationFrame(()=>{
+        const header=el('.exp-header');
+        const bar=$('#topbar');
+        if(header?.isConnected&&bar)window.scrollTo({top:window.scrollY+header.getBoundingClientRect().top-bar.offsetHeight-12,behavior:'instant'});
+      });
     } catch(error){if(selected===id&&request===requestId){target.innerHTML=note(error.message,true)+'<button type="button">重试</button>'; $('button',target).onclick=()=>show(id);}}
   }
   function filter() {
@@ -418,6 +433,8 @@ export async function experiments(view, query, {evaluation=false}={}) {
 }
 export async function training(view, query) {
   const list=await archiveList();
+  const owner=query.get('experiment'), group=query.get('group');
+  const initialScope=owner&&!query.has('run')&&!query.has('retry')?'context':'all';
   const entries=[...list].sort(compareExperiments).filter(e=>e.evaluation_protocol.startsWith('neural-training') ||
     e.evaluation_protocol==='spatialnet-cpu-contract-v1');
   let detail, archiveRequest=0;
@@ -425,11 +442,15 @@ export async function training(view, query) {
   `<div id="training-console"></div><div id="training-series"></div><div id="live-training" class="grid"></div><div class="panel toolbar"><label>历史训练实验 <select id="training-experiment"></select></label><label>历史运行 <select id="training-run"></select></label><button id="training-refresh">刷新状态</button></div><div id="training-content"></div>`;
   const seriesPanel=$('#training-series',view);
   seriesPanel.innerHTML=panel('layers','连续训练系列','',`<div class="toolbar">
+    ${owner?`<label>历史范围 <select id="training-history-scope">${options([['context',group?'当前实验组':'当前 EXP'],['all','全部历史']],initialScope)}</select></label>`:''}
     <label>训练用途 <select id="series-scope">${options([['research','科研训练'],['development','开发测试']],'research')}</select></label>
     <label>训练系列 <select id="series-select"></select></label>
     <button id="series-refresh">刷新系列</button>
     </div><div id="series-detail"></div>`);
   const seriesScope=$('#series-scope',seriesPanel), seriesSelect=$('#series-select',seriesPanel);
+  const historyScope=$('#training-history-scope',seriesPanel);
+  const withinContext=()=>historyScope?.value==='context';
+  const inContext=(experiment,groupId)=>!withinContext()||(experiment===owner&&(!group||group===groupId));
   const seriesDetail=$('#series-detail',seriesPanel);
   let seriesList=[];
   function renderSeries() {
@@ -452,7 +473,8 @@ export async function training(view, query) {
     if(stage)$('[data-series-eval]',seriesDetail).innerHTML=`<a data-nav href="${esc(uri('/evaluations',{id:stage.experiment_id,stage:stage.run_id}))}">查看正式评测</a>`;
   }
   function filterSeries() {
-    const filtered=seriesList.filter(item=>item.visibility===seriesScope.value);
+    const filtered=seriesList.filter(item=>item.visibility===seriesScope.value&&
+      item.stages.some(stage=>inContext(stage.experiment_id,stage.group_id)));
     const named=filtered.map(item=>{
       const last=item.stages.at(-1);
       const source=list.find(entry=>entry.experiment_id===last.experiment_id);
@@ -468,6 +490,7 @@ export async function training(view, query) {
     catch(error){seriesDetail.innerHTML=note(error.message,true);}
   }
   seriesScope.onchange=()=>{filterSeries();filterArchives();};
+  if(historyScope)historyScope.onchange=()=>{filterSeries();filterArchives();};
   seriesSelect.onchange=renderSeries;
   $('#series-refresh',seriesPanel).onclick=refreshSeries;
   const select=$('#training-run',view), archiveSelect=$('#training-experiment',view);
@@ -476,7 +499,8 @@ export async function training(view, query) {
     try {
       const next=await archive(id,true);
       if (request!==archiveRequest) return;
-      detail=next;
+      if(!next){detail=null;select.replaceChildren();render();return;}
+      detail={...next,runs:next.runs.filter(run=>inContext(id,run['statistics.json']?.group_id))};
       const selected=detail?.runs.findLast(r=>r.history?.length && r.metadata.checkpoint) || detail?.runs.at(-1);
       select.innerHTML=options(detail.runs.map(run=>{
         const meta=run.metadata, stats=run['statistics.json']||{};
@@ -490,7 +514,7 @@ export async function training(view, query) {
     }
   }
   function filterArchives() {
-    const visible=entries.filter(item=>research(item)===(seriesScope.value==='research'));
+    const visible=entries.filter(item=>research(item)===(seriesScope.value==='research')&&(!withinContext()||item.experiment_id===owner));
     archiveSelect.innerHTML=options(visible.map(item=>[item.experiment_id,experimentLabel(item)]),archiveSelect.value);
     return loadArchive();
   }

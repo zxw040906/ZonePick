@@ -1,6 +1,7 @@
 import { bindTrainingCalibration } from './calibration.js';
 import { trainingComponents } from './training-components.js';
 import { algorithms } from './research.js';
+import { displayMetric } from './evaluation-metrics.js';
 import { $, api, esc, naturalOrder, note, options, post, table, uri } from './ui.js';
 import { mountModelPicker } from './models.js';
 
@@ -49,22 +50,31 @@ const groupState=group=>group.archived?'已归档':group.locked?'配置已锁定
 const lossSummary=config=>config.loss?config.loss.filter(term=>term.weight>0).map(term=>`${term.weight} × ${term.id}`).join(' + ')
   :config.model_name==='spatialnet_small'?`模型默认 · L1 ${config.l1_weight}`:'模型默认';
 const groupFacts=[['dataset','数据集'],['model_name','模型'],['steps','新增步数'],['seed','随机种子'],['lr','学习率'],['warm_start','初始化']];
-function groupCard(group,id) {
+function groupResults(result,id) {
+  if(!result)return '';
+  const run=result.training, evaluation=result.evaluation;
+  return `<div class="stack exp-group-results">
+    ${run?`<a data-nav href="${esc(uri('/training',{run:run.id}))}">训练 · ${esc(({archived:'已归档',pending:'待归档',running:'运行中',queued:'排队',paused:'暂停',failed:'失败',cancelled:'已取消',publication_failed:'发布失败'})[run.status]||run.status)}</a>`:'<small>暂无本地训练记录</small>'}
+    ${result.checkpoints.map(check=>`<a data-nav href="${esc(uri('/models',{run:check.stage,checkpoint:check.checkpoint}))}">${check.step} 步 · ${check.role==='latest'?'最新检查点':'验证最优'}</a>`).join('')}
+    ${evaluation?`<a data-nav href="${esc(uri('/evaluations',{id,stage:evaluation.stage,checkpoint:evaluation.checkpoint}))}">正式评测 · ${evaluation.scenes} 场景 · 修订 ${evaluation.revision} · ${displayMetric('si_sdri_db',evaluation.si_sdri_db)} SI-SDRi</a>`:'<small>暂无正式评测</small>'}</div>`;
+}
+function groupCard(group,id,result) {
   const {config}=group;
   return `<article class="panel exp-group-card"><div class="row between"><span class="chip">${esc(roles[group.role])}</span><small>${groupState(group)}</small></div>
     <div><h3>${esc(group.name)}</h3><span class="exp-mic">${esc(config.mic_count)} <small>MIC</small></span></div>
     <dl class="exp-facts">${groupFacts.map(([key,label])=>`<div><dt>${label}</dt><dd>${esc(configValue(key,config[key]))}</dd></div>`).join('')}</dl>
     <p class="muted">${esc(lossSummary(config))} · ${config.training_calibration?'训练内固定增益':'原始输出训练'}</p>
     ${group.note?`<details><summary>研究变量与控制条件</summary><p>${esc(group.note)}</p></details>`:''}
+    ${groupResults(result,id)}
     ${groupActions(group,id)}</article>`;
 }
 
-function groupTable(groups,id) {
+function groupTable(groups,id,results) {
   return `<div class="table-wrap" tabindex="0" role="region" aria-label="实验组表格"><table><thead><tr>
-    ${['实验组','角色','状态','MIC',...groupFacts.map(([,label])=>label),'操作'].map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
+    ${['实验组','角色','状态','MIC',...groupFacts.map(([,label])=>label),'训练与评测','操作'].map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
     <tbody>${groups.map(group=>`<tr><th scope="row">${esc(group.name)}</th><td>${esc(roles[group.role])}</td>
       <td>${groupState(group)}</td><td>${esc(group.config.mic_count)}</td>${groupFacts.map(([key])=>`<td>${esc(configValue(key,group.config[key]))}</td>`).join('')}
-      <td>${groupActions(group,id)}</td></tr>`).join('')}</tbody></table></div>`;
+      <td>${groupResults(results[group.id],id)}</td><td>${groupActions(group,id)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 export async function experimentGroups(container, entry, initialGroups, onChange=()=>{}) {
@@ -73,6 +83,7 @@ export async function experimentGroups(container, entry, initialGroups, onChange
   if(!container.isConnected)return;
   groups.sort((a,b)=>Number(a.archived)-Number(b.archived)||Number(b.role==='baseline')-Number(a.role==='baseline')||naturalOrder(a.name,b.name));
   const choices=groups.map(group=>[group.id,group.name]);
+  let results={};
   container.innerHTML=`<div class="row between exp-group-toolbar"><h2>实验组 <small>${groups.length} 组</small></h2><div class="row">
     ${groups.length?`<div class="segments" role="group" aria-label="实验组视图"><button type="button" data-group-view="cards">卡片</button>
       <button type="button" data-group-view="table">表格</button></div>`:''}
@@ -87,10 +98,18 @@ export async function experimentGroups(container, entry, initialGroups, onChange
   function showGroups(mode) {
     container.dataset.view=mode;
     container.querySelectorAll('[data-group-view]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.groupView===mode)));
-    el('[data-group-list]').innerHTML=groups.length?mode==='table'?groupTable(groups,id)
-      :`<div class="exp-group-cards">${groups.map(group=>groupCard(group,id)).join('')}</div>`:note('尚未保存实验组。可使用训练模板新建。');
+    el('[data-group-list]').innerHTML=groups.length?mode==='table'?groupTable(groups,id,results)
+      :`<div class="exp-group-cards">${groups.map(group=>groupCard(group,id,results[group.id])).join('')}</div>`:note('尚未保存实验组。可使用训练模板新建。');
   }
   showGroups(container.dataset.view||'cards');
+  const list=el('[data-group-list]');
+  if(groups.length)api('research-group-results',{id}).then(value=>{
+    if(!list.isConnected)return;
+    results=value;
+    if(!list.contains(document.activeElement))showGroups(container.dataset.view||'cards');
+  }).catch(error=>{
+    if(list.isConnected)el('[data-group-status]').textContent=`组内训练与评测状态读取失败 · ${error.message}`;
+  });
   const base=el('[data-group-base]'), peer=el('[data-group-peer]');
   if(base&&peer) {
     const update=()=>{

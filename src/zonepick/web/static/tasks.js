@@ -2,7 +2,7 @@ import {$,api,badge,esc,experimentLabel,note,num,options,post,table,uri} from '.
 import {taskLink} from './shell.js';
 
 export const taskKinds={train:'模型训练',evaluate:'CPU 评测','evaluation-batch':'CPU 对照评测',scene:'场景试听','scene-lab':'探索性场景 CPU 任务',
-  'calibration-fit':'增益拟合',save:'实验归档',attachments:'保存附件'};
+  'calibration-fit':'增益拟合',save:'实验归档',attachments:'保存附件','research-workflow':'科研流程'};
 const activeStates=new Set(['running','queued','paused']);
 export const activeTask=row=>activeStates.has(row.status);
 const failed=row=>Boolean(row.failure||row.archive_failure||row.publication_failure||['failed','publication_failed','archive_failed'].includes(row.status));
@@ -62,7 +62,7 @@ export function openTaskCenter() {
       &&uri('/training',{retry:row.run_id,experiment:row.experiment_id||'',group:row.group_id||''});
     const details=taskLink(row), warning=row.failure||row.publication_failure||row.archive_failure;
     const saved=row.result?.latest_checkpoint_id||row.progress?.latest_checkpoint;
-    const queue=row.status==='queued'?['pause','cancel']:row.status==='paused'?['start','cancel']:[];
+    const queue=row.kind!=='train'?[]:row.status==='queued'?['pause','cancel']:row.status==='paused'?['start','cancel']:[];
     return `<article class="panel task-record" data-task-key="${esc(row.key)}">
       <div class="row between"><strong>${esc(taskKinds[row.kind]||row.kind)}</strong>${badge(row.invalidation?'invalidated':row.status)}</div>
       ${facts.length?`<p>${esc(facts.join(' · '))}</p>`:''}<small>${esc(row.key)}</small>
@@ -93,7 +93,7 @@ export function openTaskCenter() {
     if(!logRow)return;
     const current=logRow, output=$('pre',logView);
     try {
-      const {text}=await api('task-log',{id:current.key,action:current.id?1:0});
+      const {text}=await api('task-log',{id:current.key,action:current.id?1:0,workflow:current.workflow_id?1:0});
       if(logRow!==current||!dialog.open)return;
       const pinned=output.scrollTop+output.clientHeight+16>=output.scrollHeight;
       if(output.textContent!==text)output.textContent=text||'任务尚未产生终端输出。';

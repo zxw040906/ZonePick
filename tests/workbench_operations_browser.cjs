@@ -25,8 +25,10 @@ async function main() {
     const history=jobs.find(row=>row.kind==='train'&&row.status==='archived');
     assert.ok(history);
     assert.ok(jobs.every(row=>!row.resolved&&!row.progress?.scene_ids));
+    let pendingModels;
     await page.route('**/api/v2/**',async route=>{
       const request=route.request(), target=new URL(request.url()).pathname;
+      if(pendingModels&&target==='/api/v2/models'&&new URL(request.frame().url()).pathname==='/training')await pendingModels;
       if(request.method()==='GET'||target==='/api/v2/training-plan')return route.continue();
       throw Error(`Unexpected write ${target}`);
     });
@@ -56,11 +58,26 @@ async function main() {
     await capture('overview-1440');
 
     const group=groups.find(row=>row.config.mic_count===6);
-    await page.goto(`${base}/training?${new URLSearchParams({experiment:exp.experiment_id,group:group.id})}`);
+    await page.getByRole('link',{name:'打开实验组',exact:true}).click();
+    const header=page.locator('.exp-header');
+    await header.waitFor();
+    assert.ok(await header.evaluate(node=>node.getBoundingClientRect().top>=document.querySelector('#topbar').getBoundingClientRect().bottom));
+    await header.getByRole('button',{name:'选择实验组训练'}).click();
+    let releaseModels;
+    pendingModels=new Promise(resolve=>{releaseModels=resolve;});
+    await page.locator('.exp-group-card').filter({hasText:group.name}).getByRole('link',{name:'配置训练',exact:true}).click();
+    await page.locator('#train-loading').waitFor();
+    assert.ok(await page.locator('#train-config').isHidden());
+    releaseModels();pendingModels=null;
     await page.locator('#train-checks').getByText('已核对',{exact:true}).first().waitFor();
     assert.match(await page.locator('#train-checks').innerText(),/划分清单 SHA-256 [a-f0-9]{64}/);
     assert.equal(await page.locator('#train-advanced').getAttribute('open'),null);
     assert.ok(JSON.parse(await page.locator('#train-effective').textContent()).parameters===1587768);
+    assert.match(await page.locator('#train-config > .notice').innerText(),/EXP-0012.*六麦基线.*6 MIC/);
+    assert.equal(await page.locator('[name=steps]').inputValue(),String(group.config.steps));
+    assert.equal(await page.locator('[name=lr]').inputValue(),String(group.config.lr));
+    assert.equal(await page.locator('#job-scope').inputValue(),'context');
+    assert.equal(await page.locator('#training-history-scope').inputValue(),'context');
     await page.locator('#train-check-heading').scrollIntoViewIfNeeded();
     await capture('training-6mic-1440');
 
@@ -81,6 +98,14 @@ async function main() {
     await page.locator('#overview-tasks [data-open-tasks]').waitFor();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
     await capture('overview-dark-390');
+    await page.getByRole('link',{name:'打开实验组',exact:true}).click();
+    await header.waitFor();
+    await page.waitForFunction(()=>document.querySelector('.exp-header')?.getBoundingClientRect().top>=document.querySelector('#topbar').getBoundingClientRect().bottom);
+    assert.match(await header.innerText(),/EXP-0012[\s\S]*计划中[\s\S]*6麦四区拾音基线/);
+    await capture('exp0012-groups-dark-390');
+    await page.goto(`${base}/experiments?id=${exp.experiment_id}&tab=groups`);
+    await header.waitFor();
+    await page.waitForFunction(()=>document.querySelector('.exp-header')?.getBoundingClientRect().top>=document.querySelector('#topbar').getBoundingClientRect().bottom);
     assert.deepEqual(errors,[]);
     console.log('PASS EXP-0012 真配置、原生六麦预检查、任务历史与日志、数据分布及引用');
   } finally {await browser.close();}

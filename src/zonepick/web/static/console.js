@@ -45,8 +45,10 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   }
   const identityLabel = id => catalog.experiments.find(item=>item.experiment_id===id)?.number || id;
   const nameOptions = Object.keys(settings.models).map(name=>[name, name==='spatialnet_small'?'SpatialNet-small':'四区 CNN']);
-  container.innerHTML = panel('layers','配置训练','',`
-    <form id="train-config">
+  const groupId=query.get('group')||'';
+  const contextHistory=Boolean(owner&&!selectedRun&&!query.has('retry'));
+  container.innerHTML = panel('layers',groupId?'实验组训练':'独立训练配置','',`
+    <p id="train-loading" role="status">正在读取训练配置…</p><form id="train-config" hidden>
       <div class="toolbar"><label>快速预设 <select id="train-preset">${options(Object.keys(settings.presets),'Pilot')}</select></label>
       <label>自定义预设名称 <input id="preset-name" maxlength="48"></label><button type="button" id="preset-save">保存预设</button></div>
       <fieldset class="training-origin">
@@ -79,7 +81,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       <div class="row"><button type="button" id="copy-train">复制等效命令</button><button class="primary" id="start-train">开始训练</button></div>
       <details><summary>等效命令</summary><pre id="train-command"></pre></details>
       <p id="train-message" role="status"></p>
-    </form>`)+panel('folder','本地运行','',`<div class="toolbar"><label>运行 <select id="job-select"></select></label>
+    </form>`)+panel('folder','本地运行','',`<div class="toolbar">${owner?`<label>运行范围 <select id="job-scope">${options([['context',groupId?'当前实验组':'当前 EXP'],['all','全部运行']],contextHistory?'context':'all')}</select></label>`:''}<label>运行 <select id="job-select"></select></label>
       <button id="job-refresh">刷新</button></div>
       <details id="gpu-queue"><summary>GPU 训练队列</summary>
         <div class="toolbar"><label>同卡并行任务数 <select id="gpu-concurrency">
@@ -96,7 +98,6 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   const experiments=new Map(catalog.experiments.map(row=>[row.experiment_id,row]));
   const groupLabels=new Map([...library.filter(row=>row.group_name).map(row=>[row.group_id,row.group_name]),
     ...groups.map(row=>[row.id,row.name])]);
-  const groupId = query.get('group') || '';
   const group = groups.find(item=>item.id===groupId);
   const selectionKey=`zonepick.training.source.${owner || ''}.${groupId}`;
   const el = selector => $(selector, container);
@@ -133,14 +134,21 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   }
   if(group) {
     const banner = document.createElement('p');
-    banner.textContent = `实验组 · ${group.name}`;
+    banner.className='notice';
+    banner.textContent = [identityLabel(owner),group.name,`${group.config.mic_count} MIC`].filter(Boolean).join(' · ');
     form.prepend(banner);
+    field('experiment_id').disabled=true;
     const controls=document.createElement('div');
     controls.className='row';
     controls.innerHTML=`<button type="button" id="group-restore">恢复实验组配置</button>
       ${group.locked?'':'<button type="button" id="group-save-config">保存到实验组</button>'}
       <button type="button" id="group-copy-config">复制为新组</button>`;
     banner.after(controls);
+  } else if(owner) {
+    const banner=document.createElement('p');
+    banner.className='notice';
+    banner.textContent=`${identityLabel(owner)} · 独立训练 · 无实验组`;
+    form.prepend(banner);
   }
   let runs = [], selected = selectedRun || retryId, timer, planTimer, disposed = false, ready = false, planSerial = 0;
   const message = (selector, value) => {el(selector).textContent=value;};
@@ -395,7 +403,9 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
 
   let detailKey;
   async function refresh() {
-    runs=(await api('training-runs')).filter(job=>job.kind!=='evaluate'||!job.experiment_id);
+    const scope=el('#job-scope')?.value;
+    runs=(await api('training-runs')).filter(job=>(job.kind!=='evaluate'||!job.experiment_id)&&
+      (scope!=='context'||(job.experiment_id===owner&&(!groupId||job.group_id===groupId))));
     if(disposed)return;
     if(el('#gpu-queue').open)await refreshQueue();
     if(!runs.some(j=>j.run_id===selected))selected=runs[0]?.run_id;
@@ -409,7 +419,8 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       return [entry?experimentLabel(entry):'本地运行',j.run_id,[groupLabels.get(j.group_id),
         j.kind==='train'?'训练':'验证评测',j.invalidation?'已失效':labels[j.status],date].filter(Boolean).join(' · ')];
     }),selected);
-    if(!job){el('#job-detail').innerHTML=note('暂无工作台运行。');return;}
+    if(!job){detailKey=undefined;el('#job-detail').innerHTML=note(scope==='context'?'当前范围暂无工作台运行。':'暂无工作台运行。');
+      el('#job-result').replaceChildren();message('#job-log','');return;}
     const r=job.result || {};
     const key=`${selected}/${job.status}/${Boolean(r.run)}/${job.progress?.updated??''}/${job.waiting_reason??''}`;
     if(detailKey!==key) {
@@ -492,6 +503,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
     }
   }
   const safeRefresh=()=>refresh().catch(error=>message('#job-message',error.message));
+  if(el('#job-scope'))el('#job-scope').onchange=safeRefresh;
   el('#job-select').onchange=event=>{selected=event.target.value;safeRefresh();};
   el('#job-refresh').onclick=safeRefresh;
   el('#job-logs').ontoggle=safeRefresh;
@@ -513,6 +525,8 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
   if(retryId)message('#train-message',retry?'已载入上次训练配置。核对预检查后可提交新的运行。':'此运行没有可载入的重试配置。');
   const linkedGain=initial&&profiles.find(row=>row.id===query.get('gain')&&row.profile.binding.weight_sha256===initial.sha256);
   if(linkedGain)calibration.apply(linkedGain.profile);
+  el('#train-loading').hidden=true;
+  form.hidden=false;
   await Promise.all([plan(),safeRefresh()]);
   timer=setInterval(safeRefresh,2500);
   return ()=>{disposed=true;clearInterval(timer);clearTimeout(planTimer);};

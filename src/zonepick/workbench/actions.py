@@ -80,6 +80,8 @@ def recent(workbench, limit=20):
             continue
         arguments = request["arguments"]
         kind = request["kind"]
+        if kind == "research-workflow":
+            continue  # The persisted workflow records have their own task status.
         record = dict(id=path.name, kind=kind, status=result["status"], failure=result.get("error"), date=created,
                       experiment_id=arguments[0] if kind == "attachments" else
                       arguments.get("id") if kind == "evaluation-batch" else None,
@@ -169,6 +171,10 @@ def run(path):
 
             value = SceneLab(wb, args["roots"]).execute(args["plan"], lambda done,total:
                 dump(path / "progress.json", dict(done=done, total=total)))
+        elif kind == "research-workflow":
+            from zonepick.workbench.workflows import Workflows
+
+            value = Workflows(wb).drive(args["id"], args["token"])
         else:
             value = wb.scene(*args, render=True)
         dump(path / "result.json", {"status": "completed", "result": value})

@@ -165,7 +165,7 @@ async function stop(service) {
     await page.getByRole('link',{name:'回收站',exact:true}).click();
     await waitText('#experiment-detail','B15 已更新');
     await page.locator('#research-restore').click();
-    await page.getByRole('link',{name:'配置训练',exact:true}).click();
+    await page.getByRole('link',{name:'配置训练（未选组）',exact:true}).click();
     await page.waitForFunction(owner=>document.querySelector('select[name=experiment_id]')?.value===owner,owner);
     assert.equal(await page.locator('select[name=device]').inputValue(),'cpu');
     await page.goto(url+'/system');

@@ -25,7 +25,7 @@ RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
 SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 WAV_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+\.wav$")
 AUDIO_NAMES = ("mixture.wav", "reference_mic.wav", "enhanced.wav", "target.wav", "interference.wav")
-STATIC_FILES = {"scene-lab.js", "scene-lab.css", "presentation.js", "presentation.css", "analysis.css", "analysis.js", "studio.css", "studio.js", "exp.css", "metrics-table.js", "shell.js", "tasks.js", "operations.css", "index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js", "inference.js", "zones.js", "evaluation-metrics.js"}
+STATIC_FILES = {"workflows.js", "scene-lab.js", "scene-lab.css", "presentation.js", "presentation.css", "analysis.css", "analysis.js", "studio.css", "studio.js", "exp.css", "metrics-table.js", "shell.js", "tasks.js", "operations.css", "index.html", "app.html", "app.css", "app.js", "scene.js", "ui.js", "pages.js", "console.js", "evaluations.js", "research.js", "training-charts.js", "time-series.js", "models.js", "groups.js", "training-components.js", "calibration.js", "inference.js", "zones.js", "evaluation-metrics.js"}
 WORKBENCH_REVISION = "B18"
 PAGES = {"/scene-lab", "/presentation", "/", "/scene", "/experiments", "/evaluations", "/training", "/models", "/datasets", "/system"}
 
@@ -402,6 +402,21 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 from zonepick.workbench.groups import Groups
 
                 self._send_json(200, Groups(workbench.jobs).list(params["id"]))
+            elif route == "research-workflows":
+                from zonepick.workbench.workflows import Workflows
+
+                flows = Workflows(workbench)
+                self._send_json(200, flows.report(params["id"], params["report"]) if params.get("report")
+                                else flows.get(params["id"], params["workflow"]) if params.get("workflow")
+                                else flows.list(params["id"]))
+            elif route == "research-workflow-reports":
+                from zonepick.workbench.workflows import Workflows
+
+                self._send_json(200, Workflows(workbench).reports(params["id"]))
+            elif route == "research-group-results":
+                from zonepick.workbench.groups import results_for
+
+                self._send_json(200, results_for(workbench, params["id"]))
             elif route == "models":
                 self._send_json(200, workbench.models(include_invalidated=params.get("invalidated") == "1"))
             elif route == "research-impact":
@@ -420,6 +435,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             elif route == "tasks":
                 from zonepick.workbench.actions import recent
                 from zonepick.workbench.groups import Groups
+                from zonepick.workbench.workflows import Workflows
 
                 records = workbench.jobs.list()
                 history = params.get("history") == "1"
@@ -449,12 +465,17 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
 
                 rows = [task(row) for index, row in enumerate(records)
                         if history or index < 30 or row["status"] in active]
-                self._send_json(200, {"jobs": rows, "actions": recent(workbench, limit=None if history else 20)})
+                flows = [item for item in Workflows(workbench).tasks() if history or item["status"] in active]
+                self._send_json(200, {"jobs": rows, "actions": recent(workbench, limit=None if history else 20)+flows})
             elif route == "task-log":
                 from zonepick.workbench.actions import log
+                from zonepick.workbench.workflows import Workflows
 
-                self._send_json(200, log(workbench, params["id"]) if params.get("action") == "1"
-                                else workbench.jobs.log(params["id"]))
+                if params.get("workflow") == "1":
+                    self._send_json(200, Workflows(workbench).log(params["id"]))
+                else:
+                    self._send_json(200, log(workbench, params["id"]) if params.get("action") == "1"
+                                    else workbench.jobs.log(params["id"]))
             elif route == "action-status":
                 from zonepick.workbench.actions import status
                 self._send_json(200, status(workbench, params["id"]))
@@ -647,6 +668,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
             background = data.pop("background", False)
             attachment_args = lambda: [data["id"], data["options"], data.get("scene", "val-000000")]
             from zonepick.workbench.groups import Groups
+            from zonepick.workbench.workflows import Workflows
 
             from zonepick.workbench.evaluation_profiles import Collections, Protocols, classical_preview, preview, restore_collection, scene_labels
 
@@ -718,6 +740,7 @@ def build_handler(output_root, datasets=None, *, workbench=None, identity=None, 
                 "research-model-comparison": lambda: workbench.model_comparison(data),
                 "model-pin": lambda: workbench.results.pin_model(data),
                 "research-groups": lambda: Groups(jobs).mutate(data),
+                "research-workflows": lambda: Workflows(workbench).mutate(data),
                 "research-edit": lambda: jobs.research().mutate(data),
                 "research-evaluate": start_classical,
                 "training-plan": lambda: jobs.preview(data),

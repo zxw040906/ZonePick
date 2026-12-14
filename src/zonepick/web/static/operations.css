@@ -39,4 +39,9 @@
 .workflow-steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap:12px; list-style:none; padding:0; margin:12px 0 }
 .workflow-steps li { display:grid; gap:4px; padding:10px; border-radius:var(--workbench-radius); background:var(--subtle) }
 .workflow-steps small { display:block }
+.exp-workflow { display:grid; gap:12px; margin-block-end:20px; padding-block-end:16px; border-block-end:1px solid var(--line) }
+.exp-workflow h2, .exp-workflow h3 { margin:0 }
+[data-flow-content] { display:grid; gap:8px; overflow-wrap:anywhere }
+[data-flow-content] [aria-current="step"] { background:var(--accent-fill) }
+.workflow-dialog label { display:block }
 .model-facts { margin-block:12px; overflow-wrap:anywhere }

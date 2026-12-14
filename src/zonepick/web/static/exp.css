@@ -59,8 +59,8 @@
   grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));
 }
 .exp-group-card {
-  display:grid;
-  grid-template-rows:auto auto auto auto 1fr auto;
+  display:flex;
+  flex-direction:column;
   gap:12px;
   min-width:0;
   overflow-wrap:anywhere;
@@ -72,7 +72,8 @@
 .exp-facts dt { color:var(--muted); font-size:.8125rem }
 .exp-facts dd { margin:0; font-variant-numeric:tabular-nums }
 .exp-group-card details p { margin-block-start:8px; white-space:pre-line }
-.exp-group-card .exp-group-actions { grid-row:6 }
+.exp-group-card .exp-group-actions { margin-block-start:auto }
+.exp-group-results { gap:4px; font-size:.875rem }
 .exp-group-actions { gap:4px 8px }
 .exp-group-actions a { padding:6px 4px; font-weight:650 }
 .exp-group-actions button { padding:4px 8px }

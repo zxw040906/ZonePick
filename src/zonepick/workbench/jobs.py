@@ -541,8 +541,18 @@ class Jobs:
 
         return Research(self)
 
-    def start(self, payload, *, enqueue=False):
+    def _submitted(self, key, kind):
+        if not key:
+            return None
+        matches = [row for row in self.list() if row.get("submission_key") == key]
+        if len(matches) > 1 or (matches and matches[0]["kind"] != kind):
+            raise ValueError("子任务关联重复，请核对既有运行")
+        return next(iter(matches), None)
+
+    def start(self, payload, *, enqueue=False, submission_key=None, expected_group_config=None, expected_dataset=None):
         with lock(self.root / ".jobs.lock"):
+            if existing := self._submitted(submission_key, "train"):
+                return existing
             fields = dict(payload)
             identifier = fields.pop("experiment_id", None)
             group_id = fields.pop("group_id", None)
@@ -553,6 +563,10 @@ class Jobs:
                     raise ValueError("所属科研实验不可用")
                 plan["experiment_id"] = identifier
             config = plan["config"]
+            if expected_dataset is not None:
+                if self.dataset_binding(config["dataset"]) != expected_dataset:
+                    raise ValueError("训练数据划分或参考协议已变化")
+                plan["expected_dataset"] = expected_dataset
             if any(job["kind"] == "train" and job["status"] in ("running", "queued", "paused")
                    and job.get("group_id") == group_id and job["config"] == config
                    for job in self.list()):
@@ -563,8 +577,14 @@ class Jobs:
                 groups = Groups(self)
                 records = groups.records()
                 row = groups.validate_start(records, group_id, identifier, config)
+                if expected_group_config is not None:
+                    if expected_group_config != asdict(TrainingConfig.parse(row["config"])):
+                        raise ValueError("实验组已修改，请核对或保存新流程")
+                    plan["expected_group_config"] = expected_group_config
                 plan["group_id"] = group_id
                 plan["group_name"] = row["name"]
+            if submission_key:
+                plan["submission_key"] = submission_key
             gpu = plan["physical_gpu"]
             if gpu and enqueue:
                 directory, job = self._new_job("train", plan)
@@ -601,7 +621,11 @@ class Jobs:
                 groups = Groups(self)
                 records = groups.records()
                 row = groups.validate_start(records, group, experiment, config)
+                if job.get("expected_group_config") is not None and job["expected_group_config"] != asdict(TrainingConfig.parse(row["config"])):
+                    raise ValueError("排队期间实验组配置已变化")
             plan = self.resolve(config)
+            if job.get("expected_dataset") is not None and self.dataset_binding(config["dataset"]) != job["expected_dataset"]:
+                raise ValueError("排队期间训练数据划分或参考协议已变化")
             if plan["physical_gpu"]["uuid"] != job["physical_gpu"]["uuid"]:
                 raise ValueError("训练计划的物理设备映射已变化")
             job.update(resolved=plan["resolved"], status="running", started_at=time.time(),
@@ -618,6 +642,10 @@ class Jobs:
                     raise
             else:
                 self._launch(directory, job, fds)
+
+    def dataset_binding(self, name):
+        _, info = self.dataset(name)
+        return {key: info["config"].get(key) for key in ("split_hash", "evaluation_protocol")}
 
     def evaluate(self, run_id, limit, perceptual=False):
         if type(limit) is not int or not 1 <= limit <= 1000 or type(perceptual) is not bool:
@@ -654,7 +682,7 @@ class Jobs:
                 config=dict(dataset=dataset, model_name="identity", mic_count=mic),
                 resolved=dict(dataset=str(directory), limit=limit)))
 
-    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None, *, calibrated=False, output_mode=None, calibration_id=None, expected_evaluation_id=None):
+    def evaluate_experiment(self, experiment, stage, role, split, start, limit, metrics, force=False, expected_sha256=None, expected_checkpoint=None, *, calibrated=False, output_mode=None, calibration_id=None, expected_evaluation_id=None, submission_key=None):
         from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
         from zonepick.workbench.evaluations import build_plan
 
@@ -670,6 +698,10 @@ class Jobs:
             raise ValueError("实际方案与已核验的评测计划不一致")
         with lock(self.root / ".jobs.lock"):
             self.ensure_checkpoint_active(plan["checkpoint_id"])
+            if submitted := self._submitted(submission_key, "evaluate"):
+                if submitted.get("evaluation_id") != identifier:
+                    raise ValueError("已提交评测与当前核验身份不一致")
+                return submitted
             existing = next((job for job in self.list() if job.get("evaluation_id") == identifier
                              and job["status"] == "running"), None)
             if existing:
@@ -678,6 +710,8 @@ class Jobs:
                 config=dict(dataset=identity["dataset"], model_name=identity["model"].get("name", "neural_baseline_v0"),
                             mic_count=identity["mic_count"]), resolved=dict(limit=len(identity["scene_ids"])),
                 source_run=stage, experiment_id=experiment, evaluation_id=identifier, evaluation=plan)
+            if submission_key:
+                submission["submission_key"] = submission_key
             if not force:
                 archive = EvaluationArchive(self.archive, experiment)
                 prior = archive.latest(identifier)
