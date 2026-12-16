@@ -18,7 +18,7 @@ def test_formal_mapping_and_development_filter():
     expected = [1, 4, 8, 9, 11, 12, 14, 16, 17]
     assert list(published)[:len(expected)] == [f"EXP-{i:04d}" for i in expected]
     numbers = [row["number"] for row in published.values()]
-    assert numbers == [f"EXP-{i:04d}" for i in range(1, 12)]
+    assert numbers == [f"EXP-{i:04d}" for i in range(1, 13)]
     assert all(row["question"] for row in published.values())
     assert all(row["analysis"] and row["conclusion"] for row in published.values())
     assert all(read_archive(jobs.archive, key)["experiment"]["visibility"] == "research" for key in published)
@@ -124,3 +124,74 @@ def test_saved_audio_provenance_is_separate_from_note(tmp_path):
     assert "用户原文" in detail["description"] and "试听场景" not in detail["description"]
     attachment = json.loads(wb.attachment(saved["experiment_id"], run, "audio.json").read_text())
     assert attachment["scene_id"] == "val-000000" and attachment["gain"] == .25
+
+
+def test_public_six_mic_archive_from_clean_checkout(tmp_path):
+    from zonepick.workbench.jobs import Jobs
+
+    jobs = Jobs(ROOT, tmp_path)
+    catalog = jobs.research()
+    entries = catalog.entries()
+    assert [r["number"] for r in entries] == [f"EXP-{i:04d}" for i in range(1, 13)]
+    assert catalog.get("EXP-0012")["number"] == "EXP-0006"  # 历史内部 ID 不是展示编号
+    six = entries[-1]
+    assert six["experiment_id"] == "R-dd11524c6b91492d906f639832f44c2c"
+    assert six["title"] == "6 麦四区拾音基线" and six["status"] != "completed"
+    archive = read_archive(jobs.archive, six["experiment_id"])
+    assert archive["experiment"]["status"] == "completed"  # 运行状态与研究状态分开
+    stages = [row for row in archive["runs"] if row.get("statistics.json", {}).get("training_series_stage") == 1]
+    assert {(r["metadata"]["model"]["mic_count"], r["statistics.json"]["end_step"])
+            for r in stages} >= {(6, 1000), (8, 1000)}
+    assert not catalog.store.exists()
+
+
+@pytest.mark.parametrize("extra", [{}, {"deleted_at": "2026-12-10"}, {"purged_at": "2026-12-10"}])
+def test_local_numbers_are_reserved_when_catalog_grows(tmp_path, extra):
+    from zonepick.workbench.jobs import Jobs
+
+    catalog = Jobs(ROOT, tmp_path).research()
+    records = {"R-local": dict(number="EXP-0012", title="自定义计划", status="planned",
+                               revision=2, tags=[], route="", **extra)}
+    catalog.store.write_text(json.dumps(dict(records=records, revisions={}, tags={})))
+    key = "R-dd11524c6b91492d906f639832f44c2c"
+    assert catalog.get(key)["number"] == "EXP-0013"
+    assert catalog.get(key)["tags"] == []
+    assert catalog.mutate(dict(action="create", fields={"title": "下一项"}))["number"] == "EXP-0014"
+    saved = json.loads(catalog.store.read_text())["records"]
+    assert saved["R-local"] == records["R-local"] and saved[key]["number"] == "EXP-0013"
+    assert len({r["number"] for r in saved.values()}) == len(saved)
+    edited = catalog.mutate(dict(action="edit", id=key, revision=1, fields={"title": "本地修订"}))
+    assert catalog.get(key)["title"] == "本地修订" and edited["number"] == "EXP-0013"
+
+
+def test_fallback_counts_only_unmapped_research_rows(tmp_path):
+    from zonepick.workbench.jobs import Jobs
+
+    jobs = Jobs(ROOT, tmp_path / "runs", archive=tmp_path)
+    (tmp_path / "INDEX.csv").write_bytes((ROOT / "experiments/INDEX.csv").read_bytes())
+    seed = json.loads((ROOT / "experiments/catalog.json").read_text())
+    del seed["records"]["EXP-0004"], seed["records"]["EXP-0017"]
+    (tmp_path / "catalog.json").write_text(json.dumps(seed))
+    catalog = jobs.research()
+    assert catalog.get("EXP-0004")["number"] == "EXP-0013"
+    assert catalog.get("EXP-0017")["number"] == "EXP-0014"
+
+
+def test_only_generated_placeholder_receives_published_description(tmp_path):
+    from zonepick.workbench.jobs import Jobs
+
+    catalog = Jobs(ROOT, tmp_path).research()
+    key = "R-dd11524c6b91492d906f639832f44c2c"
+    placeholder = dict(number="EXP-0023", title="research", status="completed", revision=0, tags=[], route="")
+    catalog.store.write_text(json.dumps(dict(records={key: placeholder}, revisions={})))
+    assert catalog.get(key)["number"] == "EXP-0012"
+    assert catalog.get(key)["title"] == "6 麦四区拾音基线"
+    occupied = {"number": "EXP-0012", "revision": 2, "purged_at": "2026-12-11"}
+    catalog.store.write_text(json.dumps(dict(records={key: placeholder, "R-other": occupied}, revisions={})))
+    assert catalog.get(key)["number"] == "EXP-0023"
+    assert catalog.get(key)["title"] == "6 麦四区拾音基线"
+    for change in (dict(note="本机记录"), dict(revision=2), dict(title="不改我的标题")):
+        record = placeholder | change
+        catalog.store.write_text(json.dumps(dict(records={key: record}, revisions={})))
+        assert catalog.get(key)["title"] == record["title"]
+        assert catalog.get(key)["number"] == "EXP-0023"

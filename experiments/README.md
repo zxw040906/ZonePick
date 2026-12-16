@@ -59,5 +59,15 @@ python -m zonepick experiment invalidate EXP-0001 runs/<run-id>/invalidation.md
 | EXP-0014 | EXP-0007 | Small V2 数据集质量验证 |
 | EXP-0016 | EXP-0008 | SpatialNet 区域拾音可行性验证 |
 | EXP-0017 | EXP-0009 | SpatialNet 基线模型训练与收敛分析 |
+| R-a93ac905fe9041d5829cfe8ab60feb43 | EXP-0010 | [SpatialNet 输出幅度与极性约束研究](neural/R-a93ac905fe9041d5829cfe8ab60feb43_research/README.md) |
+| R-4ba6f8e2348e40c9baa5822345f8dd6f | EXP-0011 | [SpatialNet 尺度校准与波形重建损失联合优化研究](neural/R-4ba6f8e2348e40c9baa5822345f8dd6f_research/README.md) |
+| R-dd11524c6b91492d906f639832f44c2c | EXP-0012 | [6 麦四区拾音基线](neural/R-dd11524c6b91492d906f639832f44c2c_research/repetitions/) |
 
 开发验证见 [开发验证说明](../docs/DEVELOPMENT.md)。应用可用同一目录版本重复启动，编号映射只读。用户编辑和回收记录存于本地运行区。
+
+### 在工作台复核一次研究
+
+1. 在「科研实验」按中文名、展示编号或 R- 开头的内部编号筛选。旧内部编号 EXP-0012 是双麦评测；新目录展示的 EXP-0012 才是六麦基线。归档链接始终按内部 ID 定位。本地已有编辑和保留编号优先；仅当旧版生成的 research 占位项未编辑、规范号空闲时更正其展示号。
+2. 在「归档」按麦数、阶段和实际步数展开运行，确认学习率、批大小、种子和训练内验证索引数，下载配置和记录。在「复现标识」核查完整运行与实验组 ID、代码提交、划分、验证最优及阶段末权重摘要；归档摘要不代表本机权重已存在。模型、原始语料和本机运行区不会随 Git 同步。
+3. 「核对正式评测记录」只读取当前采用的各评测修订，不启动训练或推理。核对阶段、检查点 ID 和权重摘要，再看参考、通道、场景范围与计时。相同数量的场景不一定配对，完整可比性以「分析与结论」的协议和共同场景核验为准。缺失、失败、未核对和缓存后处理计时均不能当作有效算法成绩。
+4. 六麦对照首批证据：[6 麦阶段统计](neural/R-dd11524c6b91492d906f639832f44c2c_research/repetitions/2026-12-14_130354_SpatialNet-small_6MIC_small_v2_1000steps_f7ad0690/statistics.json)、[8 麦阶段统计](neural/R-dd11524c6b91492d906f639832f44c2c_research/repetitions/2026-12-14_130418_SpatialNet-small_8MIC_small_v2_1000steps_9e28c15d/statistics.json)。两组各完成 1,000 步，见[研究设计](../docs/PRD.md#exp-0012-预定方案6-麦四区拾音基线)。索引的 completed 描述已归档运行，目录的「进行中」指研究尚未结项。首批记录不能证明长训完成或两组性能等效。

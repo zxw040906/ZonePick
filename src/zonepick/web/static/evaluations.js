@@ -429,6 +429,9 @@ export function evaluationPanel(container, entry, {
     let page=1, serial=0;
     const load=async()=>{
       const request=++serial;
+      prev.disabled=next.disabled=true;
+      target.setAttribute('aria-busy','true');
+      target.innerHTML=note('正在读取逐场景指标…');
       try {
         const view=await api('evaluation-rows',{id:experiment,evaluation:record.evaluation_id,
           revision:revision.value,algorithm:algorithm.value,page,
@@ -436,22 +439,40 @@ export function evaluationPanel(container, entry, {
         if(request!==serial||!target.isConnected)return;
         const fields=[...columns,...optional,...timingMetrics];
         const values=view.rows.map(row=>({...row,...Object.fromEntries(fields.map(([key])=>[key,
+          key==='rtf'&&row[key]!=null ? summaryMetric({...row,timing_status:view.timing_status||'legacy_unverified'},key,5) :
           row[key]!=null ? displayMetric(key,row[key]) :
             key==='rtf' ? (row.failure?'计算失败':timingLabels[view.timing_status==='measured'?'unmeasured':view.timing_status]) :
             states[row[key+'_status']] || (row.failure?'计算失败':Object.hasOwn(row,key)?'—':'未评测')]))}));
         const headings=[['scene_id','场景'],['zone','区域'],['snr_db','混合 SNR (dB)',num],...fields,
           ...['FL','FR','RL','RR'].map(zone=>['coupling_'+zone,`${zone} 串扰投影能量`,value=>displayMetric('coupling',value)]),
           ['failure','推理失败']];
-        target.innerHTML=`<p>第 ${page} 页 · ${view.total} 行 · ${esc(view.timing.device)} · ${esc(view.timing.processor)}
+        target.innerHTML=`<p>第 ${page} / ${Math.max(1,Math.ceil(view.total/30))} 页 · ${view.total} 行 · ${esc(view.timing.device)} · ${esc(view.timing.processor)}
           · ${esc(view.timing.workers)} worker · ${esc(view.timing.run_id)}</p>`+table(values,headings);
         rowInspector(target,view.rows,headings);
         prev.disabled=page<=1;
         next.disabled=page*30>=view.total;
-      } catch(error) {if(target.isConnected)target.innerHTML=note(error.message,true);}
+      } catch(error) {
+        if(request!==serial||!target.isConnected)return;
+        target.innerHTML=note(error.message,true)+'<button type="button">重试本页</button>';
+        $('button',target).onclick=load;
+      } finally {
+        if(request===serial)target.removeAttribute('aria-busy');
+      }
     };
     target.parentElement.ontoggle=()=>{if(target.parentElement.open)load();};
     revision.onchange=algorithm.onchange=()=>{page=1;load();};
     for(const input of container.querySelectorAll('[data-row-filter]'))input.onchange=revision.onchange;
+    el('[data-show-leakage]').onclick=()=>{
+      el('[data-row-filter][name=sort]').value='empty_power';
+      el('[data-row-filter][name=order]').value='desc';
+      page=1;
+      load();
+    };
+    el('[data-reset-rows]').onclick=()=>{
+      for(const input of container.querySelectorAll('[data-row-filter]'))input.value=input.name==='order'?'asc':'';
+      page=1;
+      load();
+    };
     prev.onclick=()=>{page--;load();};
     next.onclick=()=>{page++;load();};
   }
@@ -583,7 +604,8 @@ export function evaluationPanel(container, entry, {
       <label>座区<select data-row-filter name="zone">${options([['','全部'],'FL','FR','RL','RR'],'')}</select></label>
       <label>排序指标<select data-row-filter name="sort">${options([['','归档顺序'],...columns,...optional,...timingMetrics],'')}</select></label>
       <label>排序方向<select data-row-filter name="order"><option value="asc">升序</option><option value="desc">降序</option></select></label>
-      <button data-eval-prev>上一页</button><button data-eval-next>下一页</button></div>
+      <button type="button" data-show-leakage>空区功率从高到低</button><button type="button" data-reset-rows>重置明细筛选</button>
+      <button data-eval-prev disabled>上一页</button><button data-eval-next disabled>下一页</button></div>
       <div data-eval-rows></div></details>`;
     const metric=el('[data-history-metric]'), algorithm=el('[data-history-algorithm]');
     const plot=()=>{

@@ -34,7 +34,7 @@ const paths = {
  folder:'M3 6h7l2 2h9v11H3z', target:'M20 11a8 8 0 1 1-7-7m4 0 2 2 3 0-5 5-3 0-2 2'
 };
 export const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name] || paths.chart}"/></svg>`;
-export const badge = status => `<span class="badge ${({completed:'good',archived:'good',failed:'bad',archive_failed:'bad',publication_failed:'bad',running:'warn',invalidated:'bad'})[status] || ''}">${esc(({completed:'已完成',archived:'已归档',failed:'失败',archive_failed:'归档失败',publication_failed:'发布失败',running:'运行中',planned:'计划中',paused:'暂停',queued:'等待资源',cancelled:'已取消',invalidated:'已失效',pending:'待归档',reused:'已复用',discarded:'已丢弃'})[status] || status)}</span>`;
+export const badge = (status,label) => `<span class="badge ${({completed:'good',archived:'good',failed:'bad',archive_failed:'bad',publication_failed:'bad',running:'warn',invalidated:'bad'})[status] || ''}">${esc(label||({completed:'已完成',archived:'已归档',failed:'失败',archive_failed:'归档失败',publication_failed:'发布失败',running:'运行中',planned:'计划中',paused:'暂停',queued:'等待资源',cancelled:'已取消',invalidated:'已失效',pending:'待归档',reused:'已复用',discarded:'已丢弃'})[status] || status)}</span>`;
 export function archiveDownloadName(entry, run, name) {
   if (!entry.number) return name;
   const experiment=entry.number.replace('-','');
@@ -88,7 +88,12 @@ export function chart(rows, {x='mic_count', y='si_sdr_db', group='algorithm', la
   const tickSize = spread ? 10**Math.floor(Math.log10(spread)) : 1;
   const ymin = spread ? Math.floor(smallest/tickSize)*tickSize : smallest;
   const ymax = spread ? Math.ceil(largest/tickSize)*tickSize : largest;
-  const digits = spread ? Math.min(5,Math.max(1,1-Math.floor(Math.log10(spread)))) : 2;
+  // A shared exponent avoids rounding the entire power / LR axis to zero.
+  const magnitude=Math.max(Math.abs(smallest),Math.abs(largest));
+  const exponent=magnitude>0&&magnitude<0.001?Math.floor(Math.log10(magnitude)):0;
+  const scale=10**exponent||1;
+  const axisUnit=exponent?`${unit} (×10^${exponent})`:unit;
+  const digits = spread ? Math.min(5,Math.max(1,1-Math.floor(Math.log10(spread/scale)))) : 2;
   const xp = value => xmin === xmax ? (left+right)/2 : left + (value-xmin)/(xmax-xmin)*(right-left);
   const yp = value => ymin === ymax ? (top+bottom)/2 : bottom - (value-ymin)/(ymax-ymin)*(bottom-top);
   const range=xmax-xmin;
@@ -100,9 +105,9 @@ export function chart(rows, {x='mic_count', y='si_sdr_db', group='algorithm', la
     : [...new Set(xs)].sort((a,b)=>a-b);
   const tickText=value=>Math.abs(value)>=1000?`${Number((value/1000).toFixed(2))}k`:Number(value.toFixed(4));
   const yticks = ymin === ymax ? [ymin] : Array.from({length:5},(_,i)=> ymin+(ymax-ymin)*i/4);
-  return `<svg class="chart" viewBox="0 0 590 217" role="img" aria-label="${esc(unit)}">${yticks.map(y=>`<line x1="${left}" x2="${right}" y1="${yp(y)}" y2="${yp(y)}"/><text x="45" y="${yp(y)+4}" text-anchor="end">${num(y,digits)}</text>`).join('')}
+  return `<svg class="chart" viewBox="0 0 590 217" role="img" aria-label="${esc(unit)}">${yticks.map(y=>`<line x1="${left}" x2="${right}" y1="${yp(y)}" y2="${yp(y)}"/><text x="45" y="${yp(y)+4}" text-anchor="end">${num(y/scale,digits)}</text>`).join('')}
   ${xticks.filter((_,i)=>xticks.length<=9 || i % Math.ceil(xticks.length/8) === 0).map(x=>`<line x1="${xp(x)}" x2="${xp(x)}" y1="${top}" y2="${bottom}"/><text x="${xp(x)}" y="195" text-anchor="middle">${numeric?tickText(x):x}</text>`).join('')}
-  <text x="10" y="12">${esc(unit)}</text><text x="310" y="213" text-anchor="middle">${esc(label)}</text>
+  <text x="10" y="12">${esc(axisUnit)}</text><text x="310" y="213" text-anchor="middle">${esc(label)}</text>
   ${names.map((name,i)=>{
     const values=points.filter(p=>(p[group] || unit)===name).sort((a,b)=>a[x]-b[x]), color=colors[i%colors.length];
     const spans=[];
@@ -118,7 +123,7 @@ export function chart(rows, {x='mic_count', y='si_sdr_db', group='algorithm', la
     return shown.map(span=>`<polyline fill="none" stroke="${color}" stroke-width="2"
       ${diagnostic?'stroke-dasharray="5 3"':''}
       points="${span.map(p=>`${xp(p[x]).toFixed(2)},${yp(p[y]).toFixed(2)}`).join(' ')}"/>${
-      (diagnostic || !numeric || span.length===1 ? span : []).map(p=>`<circle cx="${xp(p[x])}" cy="${yp(p[y])}" r="2.5" fill="var(--surface, white)" stroke="${color}" stroke-width="2"><title>${esc(name)} · ${esc(p[x])} · ${num(p[y])}</title></circle>`).join('')
+      (diagnostic || !numeric || span.length===1 ? span : []).map(p=>`<circle cx="${xp(p[x])}" cy="${yp(p[y])}" r="2.5" fill="var(--surface, white)" stroke="${color}" stroke-width="2"><title>${esc(name)} · ${esc(p[x])} · ${Number(p[y]).toString()}</title></circle>`).join('')
     }`).join('');
   }).join('')}</svg><div class="chart-legend">${names.map((name,i)=>`<span class="${name==='val'||name==='真实验证'?'validation':''}" style="--series-color:${colors[i%colors.length]}">${esc(name)}</span>`).join('')}</div>`;
 }

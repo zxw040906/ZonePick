@@ -36,6 +36,15 @@ export function displayMetric(key, value, digits = 4) {
   return num(value,digits);
 }
 
+// Compact readouts have no decimal selector. Preserve true zero and meaningful tiny powers.
+export function monitorPower(value) {
+  if ((typeof value!=='number' && typeof value!=='string') || !String(value).trim()) return '—';
+  const power=Number(value);
+  if (!Number.isFinite(power)) return '—';
+  if (power===0) return '0';
+  return Math.abs(power)<0.001 ? power.toExponential(2) : num(power,6);
+}
+
 export function summaryMetric(row,key,digits) {
   if(key==='rtf'&&row.timing_status&&row.timing_status!=='measured')return timingLabels[row.timing_status]||timingLabels.unmeasured;
   if (row[key]!=null) return displayMetric(key,row[key],digits);

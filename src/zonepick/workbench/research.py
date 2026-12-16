@@ -21,16 +21,43 @@ class Research:
     def state(self):
         seed = read(self.seed) if self.seed.is_file() else {"records": {}, "tags": {}}
         state = read(self.store) if self.store.is_file() else {"records": {}, "revisions": {}}
-        return dict(state, records=seed["records"] | state["records"], tags=state.get("tags", seed["tags"]))
+        # 本地编辑和保留号优先；新发布的目录项不能抢占本地计划、回收和已清空项的编号。
+        local = state["records"]
+        records = seed["records"] | local
+        occupied = {record["number"] for record in local.values()}
+        highest = max((int(row["number"][4:]) for row in records.values()), default=0)
+        tags = state.get("tags", seed["tags"])
+        for key, record in seed["records"].items():
+            previous = local.get(key)
+            if previous is not None:
+                # 旧版编辑别的实验时，也会把缺目录的自动占位行写入本地。
+                # 仅替换未经编辑的原样占位；展示号已被其他项占用时保留原号。
+                if not (previous.get("revision") == 0 and previous.get("title") == "research"
+                        and previous.get("status") == "completed" and not previous.get("tags")
+                        and not previous.get("route")
+                        and set(previous) == {"number", "title", "route", "tags", "status", "revision"}):
+                    continue
+            number = record["number"]
+            if number in occupied:
+                if previous is not None:
+                    number = previous["number"]
+                else:
+                    highest += 1
+                    number = f"EXP-{highest:04d}"
+            occupied.add(number)
+            # 已由用户移除的标签不回填；避免新种子引用未知标签导致无法编辑。
+            records[key] = dict(record, number=number, tags=[tag for tag in record.get("tags", []) if tag in tags])
+        return dict(state, records=records, tags=tags)
 
     def entries(self, *, trash=False):
         state = self.state()
         archived = read_archive(self.jobs.archive) if (self.jobs.archive / "INDEX.csv").exists() else []
         rows = {row["experiment_id"]: row for row in archived if row["visibility"] == "research"}
         reserved = max((int(record["number"][4:]) for record in state["records"].values()), default=0)
-        for position, (key, row) in enumerate(rows.items(), start=reserved + 1):
+        for key, row in rows.items():
             if key not in state["records"]:
-                state["records"][key] = dict(number=f"EXP-{position:04d}", title=row["name"],
+                reserved += 1
+                state["records"][key] = dict(number=f"EXP-{reserved:04d}", title=row["name"],
                                              status=row["status"], tags=[], route="", revision=0)
         result = []
         for key, record in state["records"].items():

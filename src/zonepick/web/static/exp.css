@@ -99,3 +99,22 @@
   .exp-header { gap:8px }
 }
 [data-density="compact"] .exp-group-card, [data-density="compact"] .exp-header { gap:8px }
+
+/* 归档：实际阶段先于技术身份，长 ID 保留全文。 */
+#experiment-files { overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+#experiment-files .evidence-run { margin:0; padding-block:6px; border-block-end:1px solid var(--line) }
+#experiment-files .evidence-run summary { padding:8px 0; cursor:pointer; font-weight:600 }
+#experiment-files .evidence-run small { display:block; margin-block-start:4px; font-weight:400; color:var(--muted) }
+.evidence-facts { display:grid; grid-template-columns:minmax(0,auto) minmax(0,1fr); gap:6px 16px; margin:12px 0 }
+.evidence-facts dt { color:var(--muted) }
+.evidence-facts dd { margin:0; user-select:all }
+.evidence-links { display:flex; flex-wrap:wrap; gap:4px 16px }
+.evidence-links a { padding-block:8px; min-inline-size:0 }
+.evidence-eval { margin-block-start:16px }
+@media (max-width:600px) {
+  .evidence-run > .evidence-facts { grid-template-columns:6em minmax(0,1fr); gap:8px }
+  .evidence-ids .evidence-facts { grid-template-columns:minmax(0,1fr); gap:2px }
+  .evidence-ids dd { margin-block-end:8px }
+  .evidence-links { flex-direction:column }
+  .evidence-links a { padding-block:12px }
+}

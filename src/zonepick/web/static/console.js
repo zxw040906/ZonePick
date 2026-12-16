@@ -1,3 +1,4 @@
+import { monitorPower, summaryMetric, displayMetric } from './evaluation-metrics.js';
 import { bindTrainingCalibration } from './calibration.js';
 import { trainingComponents } from './training-components.js';
 import { mountModelPicker } from './models.js';
@@ -12,7 +13,7 @@ const numeric = [
   ['keep_recent','保留最近 N 个检查点'], ['keep_every','每隔 N 步长期保留']
 ];
 const booleans = [['amp','AMP（SpatialNet 优先 BF16）'], ['validate_initial','训练前验证']];
-const common = new Set(['batch_size','steps','lr','seed','time_budget']);
+const common = new Set(['batch_size','steps','epochs','lr','seed','time_budget']);
 const numericFields = advanced => numeric.filter(([key])=>common.has(key)!==advanced).map(([key,label,step])=>
   `<label>${label} <input type="number" name="${key}" step="${step||1}"></label>`).join('');
 const defaults = {batch_size:2, steps:12, lr:0.001, workers:0, seed:42, l1_weight:0.1, keep_recent:0, device:'cpu'};
@@ -21,20 +22,25 @@ const attachments = {best:'最佳权重',latest:'最新检查点',figures:'科�
 
 function progress(job) {
   const p = job.progress || {}, r = job.result || {};
+  const end=p.target_step??(job.planned_steps!=null?(job.initial_step||0)+job.planned_steps:'—');
+  const readout=items=>`<dl class="training-readout">${items.map(([metric,value])=>
+    `<div><dt>${esc(metric)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
+  const primary=[
+    ['累计步数',`${p.step??r.end_step??'—'} / ${end}`], ['训练损失',p.loss], ['验证损失',p.validation_loss],
+    ['验证 SI-SDR (dB)',num(p.val_si_sdr_db)], ['验证 SI-SDRi (dB)',num(p.val_si_sdri_db)], ['验证空区功率',monitorPower(p.val_empty_power)]
+  ];
   const values = [
-    ['步数', `${p.step ?? r.end_step ?? '—'} / ${p.target_step ?? ((job.initial_step || 0) + (job.planned_steps || 0))}`],
-    ['Epoch',p.epoch], ['Train Loss',p.loss], ['Val Loss',p.validation_loss],
-    ['Train SI-SDR (dB)',p.si_sdr_db], ['Val SI-SDR (dB)',p.val_si_sdr_db], ['Val SI-SDRi (dB)',p.val_si_sdri_db],
-    ['FL / FR / RL / RR 有符号投影系数（线性）',['FL','FR','RL','RR'].map(k=>num(p['val_gain_'+k],3)).join(' / ')],
-    ['空区功率',num(p.val_empty_power,6)], ['学习率',num(p.lr,6)], ['梯度范数',p.gradient_norm],
+    ['Epoch',p.epoch], ['训练 SI-SDR (dB)',num(p.si_sdr_db)],
+    ...['FL','FR','RL','RR'].map(k=>[`${k} 有符号投影系数`,num(p['val_gain_'+k],3)]),
+    ['学习率',displayMetric('lr',p.lr,6)], ['梯度范数',p.gradient_norm],
     ['峰值显存',units(p.device_memory_peak_bytes)], ['已耗时 (秒)',num(p.elapsed,1)],
     ['吞吐 (step/s)',num(p.speed)], ['预计剩余 (秒)',job.status==='running'?num(p.eta):null],
     ['单步秒数',num(p.step_seconds,3)], ['设备',p.gpu_uuid || p.device], ['精度',p.precision],
     ['最佳检查点',r.best_checkpoint_id || p.best_checkpoint], ['最新检查点',r.latest_checkpoint_id || p.latest_checkpoint],
     ['实际新增步数',r.train_steps], ['停止原因',r.stop_reason]
   ];
-  return table(values.filter(([,v])=>v!=null && v!=='—').map(([metric,value])=>({metric,value})),
-               [['metric','指标'],['value','实测 / 进度']]);
+  return readout(primary)+`<details data-job-diagnostics><summary>训练诊断与耗时</summary>
+    ${readout(values.filter(([,v])=>v!=null && v!=='—'))}</details>`;
 }
 
 export async function trainingConsole(container, onSaved, owner = "", selectedRun = "", query = new URLSearchParams()) {
@@ -217,7 +223,11 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       const p=await post('training-plan',{...payload(),experiment_id:field('experiment_id').value,
         ...(groupId?{group_id:groupId}:{})});
       if(disposed || serial!==planSerial)return;
-      message('#train-plan',`${p.train_scenes} 个训练场景 · 数据 ${units(p.dataset_bytes)} · 每 Epoch ${p.steps_per_epoch} 步 · 最多新增 ${p.planned_steps} 步、${p.samples} 样本 · 时间预算 ${p.budget_seconds??'未设'} 秒`);
+      message('#train-plan',`${p.train_scenes} 个训练场景 · 数据 ${units(p.dataset_bytes)} · 每 Epoch ${p.steps_per_epoch} 步 · 最多新增 ${p.planned_steps} 步、${p.samples} 样本 · 时间预算 ${p.budget_seconds==null?'不限':p.budget_seconds+' 秒'}`);
+      const endStep=(p.initial_step??0)+p.planned_steps;
+      if(p.steps_per_epoch>0 && Number.isFinite(endStep))
+        el('#train-plan').append(` · 按当前每轮步数估算，累计上限约 ${num(endStep/p.steps_per_epoch)} 轮`);
+      if(p.config?.lr!=null)el('#train-plan').append(` · 配置学习率 ${p.config.lr}`);
       message('#train-command',p.command);
       message('#train-effective',JSON.stringify({parameters:p.parameters,architecture:p.architecture,array:p.array,...p.config},null,2));
       if(origin==='resume')el('#train-plan').append(` · 已完成 ${p.initial_step} 步 + 新增最多 ${p.planned_steps} 步 = 预计累计 ${p.initial_step+p.planned_steps} 步（时间预算可能使训练提前结束）`);
@@ -428,24 +438,34 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       (scope!=='context'||(job.experiment_id===owner&&(!groupId||job.group_id===groupId)))):result.runs;
     if(el('#gpu-queue').open)await refreshQueue(signal);
     if(disposed||signal.aborted)return;
-    const job=Array.isArray(result)?runs.find(row=>row.run_id===selected)||runs[0]:result.selected;
-    selected=job?.run_id;
+    const match=Array.isArray(result)?runs.find(row=>row.run_id===selected)||runs[0]:result.selected;
+    const absent=selectedRun&&selected===selectedRun&&match?.run_id!==selectedRun;
+    const job=absent?null:match;
+    if(!absent)selected=job?.run_id;
     const select=el('#job-select');
     const ordered=[...runs].sort((a,b)=>compareExperiments(experiments.get(a.experiment_id)||{},experiments.get(b.experiment_id)||{})||
       naturalOrder(b.date||b.run_id,a.date||a.run_id));
-    const markup=groupedOptions(ordered.map(j=>{
+    const markup=(absent?'<option value="" selected>对应运行不在本地，请手动选择</option>':'')+groupedOptions(ordered.map(j=>{
       const entry=experiments.get(j.experiment_id);
-      const date=j.date?.slice(0,10)||j.run_id.slice(0,10);
-      return [entry?experimentLabel(entry):'本地运行',j.run_id,[groupLabels.get(j.group_id),
-        j.kind==='train'?'训练':'验证评测',j.invalidation?'已失效':labels[j.status],date].filter(Boolean).join(' · ')];
+      const date=j.date?.slice(0,10);
+      const mic=j.config?.mic_count??(j.run_id===job?.run_id?job.config?.mic_count:null);
+      return [entry?experimentLabel(entry):'本地运行',j.run_id,[groupLabels.get(j.group_id),mic&&`${mic} MIC`,
+        j.kind==='train'?'训练':'验证评测',j.invalidation?'已失效':labels[j.status],date,j.run_id].filter(Boolean).join(' · ')];
     }),selected);
     if(lastOptions!==markup){select.innerHTML=markup;lastOptions=markup;}
-    if(!job){detailKey=undefined;el('#job-detail').innerHTML=note(scope==='context'?'当前范围暂无工作台运行。':'暂无工作台运行。');
+    if(!job){detailKey=undefined;el('#job-detail').innerHTML=note(absent?'未找到该本地任务，可在下方查看连续训练系列和历史归档。':scope==='context'?'当前范围暂无工作台运行。':'暂无工作台运行。');
       el('#job-result').replaceChildren();message('#job-log','');return;}
     const r=job.result || {};
     const key=`${selected}/${job.status}/${Boolean(r.run)}/${job.progress?.updated??''}/${job.waiting_reason??''}/${job.archive_failure??''}`;
     if(detailKey!==key) {
-      el('#job-detail').innerHTML=`<p>${esc(job.invalidation?'已失效':job.archive_failure?'训练完成，归档失败':labels[job.status])} · ${job.kind==='train'?'训练':'验证评测'} · ${esc(job.run_id)}</p>
+      const detail=el('#job-detail');
+      const diagnosticsOpen=detail.dataset.run===selected&&el('[data-job-diagnostics]')?.open;
+      if(detail.dataset.run!==selected){
+        el('#job-result').replaceChildren();
+        message('#job-log','');
+      }
+      detail.dataset.run=selected;
+      detail.innerHTML=`<p>${esc(job.invalidation?'已失效':job.archive_failure?'训练完成，归档失败':labels[job.status])} · ${job.kind==='train'?'训练':'验证评测'} · ${esc(job.run_id)}</p>
         ${job.progress?.target_step>0?`<progress aria-label="训练进度" value="${job.progress.step}" max="${job.progress.target_step}"></progress>`:''}
         ${job.waiting_reason?note(job.waiting_reason):''}
         ${job.failure||job.archive_failure||job.publication_failure?note(job.publication_failure||job.archive_failure||job.failure,true):''}${job.kind==='train'?progress(job):''}
@@ -465,30 +485,34 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
           ${['pending','failed'].includes(job.status)&&!r.latest_checkpoint_id?'<button id="discard-job">丢弃运行…</button>':''}
           ${job.experiment_id?`<a data-nav href="${esc(uri('/experiments',{id:job.experiment_id}))}">${esc(identityLabel(job.experiment_id))}</a>`:''}
         </div>`;
+      if(diagnosticsOpen&&el('[data-job-diagnostics]'))el('[data-job-diagnostics]').open=true;
       const act=(selector,fn)=>{
         const button=el(selector);if(!button)return;
         button.onclick=async()=>{button.disabled=true;try{await fn();}catch(error){message('#job-message',error.message);}finally{button.disabled=false;}};
       };
-      act('#pause-job',()=>queueAction('pause',{id:selected}));
-      act('#resume-queue-job',()=>queueAction('start',{id:selected}));
-      act('#cancel-job',()=>queueAction('cancel',{id:selected}));
-      act('#stop-job',async()=>{await post('training-stop',{id:selected});message('#job-message','正在等待本次更新结束并保存');});
+      act('#pause-job',()=>queueAction('pause',{id:job.run_id}));
+      act('#resume-queue-job',()=>queueAction('start',{id:job.run_id}));
+      act('#cancel-job',()=>queueAction('cancel',{id:job.run_id}));
+      act('#stop-job',async()=>{await post('training-stop',{id:job.run_id});message('#job-message','正在等待本次更新结束并保存');});
       act('#eval-job',async()=>{
-        const run=await post('training-evaluate',{id:selected,limit:Number(el('#eval-limit').value),perceptual:el('#eval-perceptual').checked});
+        const run=await post('training-evaluate',{id:job.run_id,limit:Number(el('#eval-limit').value),perceptual:el('#eval-perceptual').checked});
         selected=run.run_id;await refresh();
       });
-      act('#republish-job',async()=>{await post('training-republish',{id:selected});detailKey='';await refresh();});
+      act('#republish-job',async()=>{await post('training-republish',{id:job.run_id});detailKey='';await refresh();});
       act('#save-job',()=>saveDialog(job));
       act('#attach-job',()=>saveDialog(job));
       act('#discard-job',async()=>{
-        const preview=await post('training-discard',{id:selected});
+        const preview=await post('training-discard',{id:job.run_id});
         if(confirm(`确认丢弃此运行的 ${preview.candidates.length} 项文件（${preview.bytes.toLocaleString()} B）？`)){
-          await post('training-discard',{id:selected,confirm:true});await refresh();
+          await post('training-discard',{id:job.run_id,confirm:true});await refresh();
         }
       });
       if(job.kind==='evaluate'&&r.run&&job.status!=='discarded') {
-        const rows=await api('evaluation-summary',{id:selected},{signal});
-        el('#job-result').innerHTML=table(rows,[['algorithm','算法'],['si_sdr_db','SI-SDR (dB)',num],['si_sdri_db','SI-SDRi (dB)',num],['empty_power','空区功率',v=>num(v,6)],['rtf','RTF',num]]);
+        const evaluationId=selected;
+        const rows=await api('evaluation-summary',{id:evaluationId},{signal});
+        if(disposed||signal.aborted||evaluationId!==selected)return;
+        const summary=rows.map(row=>({...row,rtf:summaryMetric({...row,timing_status:row.timing_status||'legacy_unverified'},'rtf',5)}));
+        el('#job-result').innerHTML=table(summary,[['algorithm','算法'],['si_sdr_db','SI-SDR (dB)',num],['si_sdri_db','SI-SDRi (dB)',num],['empty_power','空区功率',monitorPower],['rtf','完整算法 RTF']]);
       } else if(job.kind==='train'&&(r.run||r.latest_checkpoint_id)&&job.status!=='discarded') {
         const runId=selected;
         const result=el('#job-result');
@@ -519,16 +543,24 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
       detailKey=key;
     }
     if(el('#job-logs').open) {
-      const log=await api('training-log',{id:selected},{signal});
-      if(!disposed&&!signal.aborted)message('#job-log',log.text);
+      const logId=selected;
+      const log=await api('training-log',{id:logId},{signal});
+      if(!disposed&&!signal.aborted&&logId===selected)message('#job-log',log.text);
     }
   }
   const safeRefresh=()=>refresh().catch(error=>{
     refreshError=error.message;
     message('#job-message',refreshError);
   });
-  if(el('#job-scope'))el('#job-scope').onchange=safeRefresh;
-  el('#job-select').onchange=event=>{selected=event.target.value;safeRefresh();};
+  if(el('#job-scope'))el('#job-scope').onchange=()=>{selected=undefined;safeRefresh();};
+  el('#job-select').onchange=event=>{
+    selected=event.target.value;
+    detailKey=undefined;
+    el('#job-detail').innerHTML=note('正在读取运行记录…');
+    el('#job-result').replaceChildren();
+    message('#job-log','');
+    safeRefresh();
+  };
   el('#job-refresh').onclick=safeRefresh;
   el('#job-logs').ontoggle=safeRefresh;
   const experiment=catalog.experiments.find(e=>e.experiment_id===owner);

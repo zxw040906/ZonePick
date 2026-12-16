@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 (async()=>{
-  const browser=await chromium.launch({args:['--no-sandbox','--no-proxy-server']});
+  const browser=await chromium.launch({...(process.env.ZONEPICK_CHROMIUM?{executablePath:process.env.ZONEPICK_CHROMIUM}:{}),args:['--no-sandbox','--no-proxy-server']});
   try{
     const base=process.env.ZONEPICK_URL||'http://127.0.0.1:8022';
     const page=await browser.newPage({permissions:['clipboard-read','clipboard-write'],viewport:{width:1440,height:940}});
@@ -34,6 +34,36 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
     assert.ok(result.rows.length&&result.rows.every(r=>r.zone==='FL'));
     await page.waitForFunction(total=>document.querySelector('[data-eval-rows]').innerText.includes(total+' 行'),result.total);
     if(process.env.ZONEPICK_SCREENSHOTS)await page.screenshot({path:process.env.ZONEPICK_SCREENSHOTS+'/metrics.png'});
+    const leakRequest=fetchRows();
+    await page.click('[data-show-leakage]');
+    const leakage=await (await leakRequest).json();
+    const powers=leakage.rows.map(row=>row.empty_power).filter(value=>value!=null);
+    assert.deepEqual(powers,[...powers].sort((a,b)=>b-a));
+    assert.equal(await page.inputValue('[data-row-filter][name=sort]'),'empty_power');
+    assert.equal(await page.inputValue('[data-row-filter][name=order]'),'desc');
+    const reset=fetchRows();
+    await page.click('[data-reset-rows]');
+    assert.deepEqual((await (await reset).json()).rows,raw.rows);
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.locator('#filter-id').isVisible(),false);
+    await page.click('#toggle-catalog');
+    await page.fill('#filter-id','id:'+id);
+    assert.equal(await page.locator('.experiment-card').count(),1);
+    await page.fill('#filter-id','EXP-0011');
+    await page.click('.experiment-card');
+    await page.waitForSelector('#experiment-detail h2');
+    await page.click('#toggle-catalog');
+    assert.equal(await page.inputValue('#filter-id'),'EXP-0011');
+    const title=data.experiments.find(item=>item.experiment_id===id).title;
+    await page.fill('#filter-id',title);
+    assert.ok(await page.locator('.experiment-card').count());
+    const six=data.experiments.find(item=>item.experiment_id.startsWith('R-dd11'));
+    if(six){
+      await page.fill('#filter-id',six.title);
+      assert.equal(await page.locator('.experiment-card[data-experiment-id="'+six.experiment_id+'"]').count(),1);
+    }
+    await page.setViewportSize({width:320,height:844});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
     assert.deepEqual(errors,[]);
     console.log(raw.total,'archive rows,',result.total,'FL rows, raw JSON and ordering verified');
   }finally{await browser.close()}
