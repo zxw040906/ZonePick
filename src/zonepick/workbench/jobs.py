@@ -18,7 +18,7 @@ import sys
 import time
 from zoneinfo import ZoneInfo
 
-from zonepick.training.config import MODELS, TIMEZONE, TrainingConfig, run_name
+from zonepick.training.config import MODELS, TIMEZONE, TrainingConfig, run_name, step_budget
 from zonepick.training.progress import process_started
 from zonepick.training.publication import COMPLETION
 from zonepick.datasets.generate import dump
@@ -273,7 +273,7 @@ class Jobs:
             raise ValueError("请填写适合该数据集的片段长度")
         resume_path, resumed = None, 0
         per_epoch = math.ceil(cfg["counts"]["train"] / config.batch_size)
-        consumed = 0
+        epoch, consumed = 0, 0
         source_id = config.resume or config.warm_start
         source_sha = None
         if source_id:
@@ -330,8 +330,9 @@ class Jobs:
                 indices = validation.validation_indices(count) if config.validation_samples is not None else list(range(count))
                 if state.get("validation_indices", indices) != indices:
                     raise ValueError("续训须保持原固定验证场景集合")
-                resumed, consumed = state["step"], state["consumed"]
-        steps = min(config.steps, per_epoch * config.epochs - consumed // config.batch_size) if config.epochs else config.steps
+                resumed, epoch, consumed = state["step"], state["epoch"], state["consumed"]
+        steps = step_budget(config.steps, config.epochs, per_epoch, config.batch_size,
+                            epoch=epoch, consumed=consumed)
         scene_count = cfg["counts"]["train"]
         def samples_after(updates):
             epochs, remainder = divmod(updates, per_epoch)
@@ -817,7 +818,10 @@ def worker(directory, nonce):
             result = evaluate(**resolved, split="val", mic_counts=(job["config"]["mic_count"],),
                               workers=2, publication_run=directory)
         status = "archived" if job.get("evaluation") else "pending"
-        if result.get("publication_failure"):
+        if job["kind"] == "train" and result.get("stop_reason") and result["start_step"] == result["end_step"]:
+            status = "cancelled"
+            result["train_steps"] = 0
+        elif result.get("publication_failure"):
             status = "publication_failed"
             job["publication_failure"] = result["publication_failure"]
         job.update(status=status, result=result)

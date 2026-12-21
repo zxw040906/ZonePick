@@ -84,6 +84,24 @@ def test_configuration_cli_roundtrip_and_budget(tmp_path):
         wb.jobs.resolve(asdict(config) | dict(dataset="../pilot_v2"))
 
 
+def test_worker_stopped_before_first_update_can_be_retried(tmp_path, monkeypatch):
+    from zonepick.training import train
+
+    wb = fixture_workbench(tmp_path)
+    directory = wb.jobs.directory("zero-updates")
+    directory.mkdir(parents=True)
+    jobs.dump(directory / "job.json", dict(run_id=directory.name, kind="train", status="running",
+        project=str(tmp_path), nonce="test", resolved={"dataset": "pilot_v2"}))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(train, "train", lambda *a, **kw: dict(start_step=1000, end_step=1000, stop_reason="signal"))
+    monkeypatch.setattr(jobs.signal, "signal", lambda *_: None)
+    jobs.worker(directory, "test")
+    job = wb.jobs.get(directory.name)
+    assert job["status"] == "cancelled"
+    assert job["result"] == dict(start_step=1000, end_step=1000, stop_reason="signal", train_steps=0)
+    assert not (directory / "publication").exists()
+
+
 def test_gpu_mapping_busy_and_lock(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

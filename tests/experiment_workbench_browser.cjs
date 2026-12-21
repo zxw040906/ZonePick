@@ -25,8 +25,18 @@ async function main() {
     const six=groups.find(group=>group.config.mic_count===6&&group.role==='control');
     assert.deepEqual({...eight.config,mic_count:6},six.config);
     const writes=[];
+    let releaseGroupResults;
+    const groupResultsGate=new Promise(resolve=>{releaseGroupResults=resolve;});
+    let groupResultsLoaded=false;
+    await page.route('**/api/v2/research-group-results?*',async route=>{
+      await groupResultsGate;
+      const result=await route.fetch();
+      await route.fulfill({response:result});
+      groupResultsLoaded=true;
+    },{times:1});
     await page.route('**/api/v2/**',async route=>{
       const request=route.request();
+      if(new URL(request.url()).pathname==='/api/v2/research-group-results')return route.fallback();
       if(request.method()==='GET')return route.continue();
       writes.push({path:new URL(request.url()).pathname,payload:request.postDataJSON()});
       if(writes.at(-1).path==='/api/v2/research-groups') {
@@ -61,10 +71,17 @@ async function main() {
     await page.getByRole('button',{name:'表格',exact:true}).click();
     const grid=page.getByRole('region',{name:'实验组表格'});
     assert.equal(await grid.locator('tbody tr').count(),groups.length);
+    // Complete the group readout while the copy dialog is still loading its configuration.
+    await page.route('**/api/v2/training-settings',async route=>{
+      releaseGroupResults();
+      await page.waitForFunction(()=>Array.from(document.querySelectorAll('tbody tr')).some(row=>row.textContent.includes('12 场景')));
+      await route.continue();
+    },{times:1});
     await grid.locator('tbody tr').filter({hasText:eight.name}).getByRole('button',{name:'复制配置'}).click();
     const dialog=page.getByRole('dialog',{name:'复制实验组配置'});
     const draft=dialog.locator('[data-draft-diff]');
     await draft.getByText('配置一致').waitFor();
+    assert.equal(groupResultsLoaded,true);
     await dialog.locator('[name="mic_count"]').selectOption('6');
     await dialog.locator('[name="role"]').selectOption('control');
     await dialog.locator('[name="name"]').fill('浏览器隔离六麦副本');

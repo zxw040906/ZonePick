@@ -355,7 +355,11 @@ class Workbench:
             return "7e3fa44b2c819062077cd4297e1409311fd6749af75bbc906082aac9b655fda2"
         # Workbench 2.0 changes scene inspection after the cached prediction
         # is read. The renderer, processing plan and numerical files are unchanged.
-        if signature == "f6ab44499ca56e41eb65d95f1868e60776ddc5394c6bc8172bd9ad16115f9948":
+        # The cumulative training budget changes no prediction code.
+        if signature in {
+            "f6ab44499ca56e41eb65d95f1868e60776ddc5394c6bc8172bd9ad16115f9948",
+            "ae6f0c8b2f429d515bb2d7bdda896329be14b5d5d771023de5130ed9a7ae5515",
+        }:
             return "8647add724f356e463d6616e3f099229279fdf3a563c0613ca1920aa78b53251"
         return signature
 

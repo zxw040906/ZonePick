@@ -6,7 +6,7 @@ import { compareExperiments, experimentLabel, groupedOptions, naturalOrder, wait
 
 const post = (route, data) => api(route, null, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
 const numeric = [
-  ['batch_size','批大小'], ['steps','新增步数上限'], ['epochs','可选 Epoch 上限'],
+  ['batch_size','批大小'], ['steps','新增步数上限'], ['epochs','累计 Epoch 上限（可选）'],
   ['l1_weight','SpatialNet L1 权重','any'], ['lr','学习率','any'], ['lr_decay','学习率衰减系数','any'], ['crop_seconds','片段秒数','any'],
   ['workers','读取进程'], ['seed','随机种子'], ['validation_interval','验证间隔（步）'],
   ['validation_samples','固定验证场景数'], ['time_budget','训练时间预算（秒）','any'],
@@ -44,6 +44,7 @@ function progress(job) {
 }
 
 export async function trainingConsole(container, onSaved, owner = "", selectedRun = "", query = new URLSearchParams()) {
+  container.innerHTML = '<p id="train-loading" role="status">正在读取训练配置…</p>';
   const [settings,catalog] = await Promise.all([api("training-settings"),api("research")]);
   if (!settings.datasets.length) {
     container.innerHTML = note('缺少可用的训练和验证分片。');
@@ -75,7 +76,7 @@ export async function trainingConsole(container, onSaved, owner = "", selectedRu
         <label>所属实验 <select name="experiment_id">${options([['','快速训练'],...catalog.experiments.filter(e=>e.status!=='invalidated').sort(compareExperiments).map(e=>[e.experiment_id,experimentLabel(e)])],owner)}</select></label><label>设备 <select name="device">${settings.gpus.map(g=>`<option value="cuda:${g.index}" ${g.authorized?'':'disabled'} title="${esc(g.authorized?g.name:'未授权')}">GPU ${g.index}</option>`).join('')}${options([['cpu','CPU']],'cpu')}</select></label>
         ${numericFields(false)}
       </div>
-      <p class="muted">步数和 Epoch 预算取先达到的一项。续训的步数表示本次新增更新。</p>
+      <p class="muted">达到新增步数、累计 Epoch 或时间预算中的任一上限即停止。</p>
       <details id="train-advanced"><summary>高级参数</summary><div class="grid train-fields">${numericFields(true)}</div>
         <div class="row">${booleans.map(([key,label])=>`<label><input type="checkbox" name="${key}"> ${label}</label>`).join('')}</div>
         <label>训练内固定增益 <select name="training_calibration"></select></label><div data-calibration-summary></div>

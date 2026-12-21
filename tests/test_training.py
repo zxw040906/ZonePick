@@ -52,8 +52,25 @@ def test_periodic_checkpoint_resume_matches_uninterrupted(tmp_path, monkeypatch)
     assert (continued["epoch"], continued["consumed"], continued["step"]) == (1, 2, 3)
     assert continued["scheduler"]["_last_lr"] == pytest.approx([0.00099])
     assert torch.equal(direct["torch_rng"], continued["torch_rng"])
+    assert direct["python_rng"] == continued["python_rng"]
+    assert direct["numpy_rng"][0] == continued["numpy_rng"][0]
+    assert (direct["numpy_rng"][1] == continued["numpy_rng"][1]).all()
+    assert direct["numpy_rng"][2:] == continued["numpy_rng"][2:]
+    assert direct["optimizer"]["param_groups"] == continued["optimizer"]["param_groups"]
+    for key, state in direct["optimizer"]["state"].items():
+        assert all(torch.equal(value, continued["optimizer"]["state"][key][name])
+                   for name, value in state.items())
     assert all(torch.equal(value, continued["model"][key]) for key, value in direct["model"].items())
     assert (tmp_path / first["checkpoint"]).with_name("step-1.pt").is_file()
+
+    bounded = training.train("unused", steps=10, epochs=2, resume=resumed["checkpoint"],
+                             keep_every=2, **dict(options, validation_interval=2))
+    assert bounded["start_step"] == 3 and bounded["end_step"] == 4
+    _, boundary = training.load_model(bounded["checkpoint"])
+    assert (boundary["epoch"], boundary["consumed"]) == (2, 0)
+    assert (tmp_path / bounded["checkpoint"]).with_name("keep-4.pt").is_file()
+    with pytest.raises(ValueError, match="已达到累计 Epoch 上限"):
+        training.train("unused", steps=10, epochs=2, resume=bounded["checkpoint"], **options)
 
     # 模拟安全停止请求在一次更新完成后到达。
     stopped = False

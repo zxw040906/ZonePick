@@ -599,11 +599,15 @@ export async function training(view, query) {
     finally{refreshingTraining=false;}
   }
   select.onchange=render;
-  if(requestedRun){await refreshSeries();await filterArchives();}
-  else await Promise.all([filterArchives(),refreshSeries()]);
   $('#training-refresh',view).onclick=refresh;
-  await refresh();
-  const disposeConsole=await trainingConsole($('#training-console',view), async()=>{await refreshSeries();await loadArchive();},query?.get('experiment')||'',query?.get('run')||'',query);
+  const loadHistory=async()=>{
+    if(requestedRun){await refreshSeries();await filterArchives();}
+    else await Promise.all([filterArchives(),refreshSeries()]);
+  };
+  const [disposeConsole]=await Promise.all([
+    trainingConsole($('#training-console',view), async()=>{await refreshSeries();await loadArchive();},owner||'',requestedRun||'',query),
+    loadHistory(),refresh()
+  ]);
   $('[data-train-jump="job-select"]',view).disabled=!$('#job-select',view);
   const timer=setInterval(refresh,10000);
   return ()=>{clearInterval(timer);disposeConsole();};

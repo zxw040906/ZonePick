@@ -124,6 +124,7 @@ export async function experimentGroups(container, entry, initialGroups, onChange
     update();
   }
   const dependencies=()=>Promise.all([api('models'),api('training-settings'),api('calibrations')]);
+  let openingConfig=false;
   container.onclick=async event=>{
     const view=event.target.closest('button[data-group-view]');
     if(view){showGroups(view.dataset.groupView);return;}
@@ -142,15 +143,16 @@ export async function experimentGroups(container, entry, initialGroups, onChange
       } catch(error){el('[data-group-status]').textContent=error.message;button.disabled=false;}
       return;
     }
-    button.disabled=true;
+    if(openingConfig)return;
+    openingConfig=button.disabled=true;
     el('[data-group-status]').textContent='正在读取训练模板和检查点…';
     try {
       const [library,settings,calibrations]=await dependencies();
-      if(!container.isConnected||!button.isConnected||container.hidden)return;
+      if(!container.isConnected||container.hidden)return;
       el('[data-group-status]').textContent='';
       configureGroup(container,entry,groups,action,previous,library,settings,calibrations,onChange);
     } catch(error){el('[data-group-status]').textContent=error.message;}
-    finally{button.disabled=false;}
+    finally{openingConfig=button.disabled=false;}
   };
 }
 

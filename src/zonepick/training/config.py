@@ -14,6 +14,15 @@ MODELS = {"neural_baseline_v0": (8, 6, 4, 3, 2), "spatialnet_small": (8, 6)}
 SPATIALNET_RANDOM_INITIALIZATION = "spatialnet-shared-layers-first-v1"
 
 
+def step_budget(steps, epochs, steps_per_epoch, batch_size, *, epoch=0, consumed=0):
+    if epochs is None:
+        return steps
+    remaining = (epochs - epoch) * steps_per_epoch - consumed // batch_size
+    if remaining <= 0:
+        raise ValueError("检查点已达到累计 Epoch 上限")
+    return min(steps, remaining)
+
+
 def run_name(model, mic, dataset, budget):
     stamp = datetime.now(ZoneInfo(TIMEZONE)).strftime("%Y-%m-%d_%H%M%S")
     display = {"spatialnet_small": "SpatialNet-small", "neural_baseline_v0": "CNN"}.get(model, model)
@@ -155,7 +164,7 @@ def add_train_arguments(parser):
     for name in ("mic_count", "batch_size", "steps", "epochs", "workers", "seed",
                  "validation_interval", "validation_samples", "keep_recent", "keep_every"):
         parser.add_argument("--" + name.replace("_", "-"), type=int, default=getattr(defaults, name),
-                            help="本次新增优化步数" if name == "steps" else None)
+                            help={"steps": "本次新增优化步数", "epochs": "累计 Epoch 上限"}.get(name))
     for name in ("lr", "lr_decay", "crop_seconds", "time_budget", "l1_weight"):
         parser.add_argument("--" + name.replace("_", "-"), type=float, default=getattr(defaults, name))
     parser.add_argument("--device", default=defaults.device)

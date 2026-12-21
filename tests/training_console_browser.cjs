@@ -120,7 +120,7 @@ async function stop(service) {
     await waitText('#train-plan','最多新增 50000 步');
     await page.locator('#start-train').click();
     await waitText('#train-message','已启动');
-    await waitText('#job-detail','训练损失');
+    await page.waitForFunction(()=>Number(document.querySelector('#job-detail progress')?.value)>0);
     const id=await page.locator('#job-select').inputValue();
     await page.reload();
     await waitText('#job-detail',id);

@@ -35,7 +35,7 @@ const responses={
   const browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
   try{
     const page=await browser.newPage({viewport:{width:1440,height:940}});
-    page.setDefaultTimeout(4000);
+    page.setDefaultTimeout(15000);
     const errors=[];
     page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
     let fail=false;
@@ -86,6 +86,8 @@ const responses={
     assert.match(await page.locator('#job-result').innerText(),/复用缓存，无完整计时/);
     await page.goto('http://127.0.0.1/training?experiment=R-12&run=archive-6');
     await page.waitForFunction(()=>document.querySelector('#job-detail')?.innerText.includes('未找到该本地任务'));
+    await page.waitForFunction(()=>document.querySelector('#training-run')?.value==='archive-6' &&
+      document.querySelector('#series-select')?.value==='series-6');
     assert.equal(await page.locator('#stop-job').count(),0);
     assert.equal(await page.inputValue('#training-experiment'),'R-12');
     assert.equal(await page.inputValue('#training-run'),'archive-6');

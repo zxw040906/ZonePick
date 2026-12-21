@@ -61,7 +61,7 @@ python -m zonepick experiment invalidate EXP-0001 runs/<run-id>/invalidation.md
 | EXP-0017 | EXP-0009 | SpatialNet 基线模型训练与收敛分析 |
 | R-a93ac905fe9041d5829cfe8ab60feb43 | EXP-0010 | [SpatialNet 输出幅度与极性约束研究](neural/R-a93ac905fe9041d5829cfe8ab60feb43_research/README.md) |
 | R-4ba6f8e2348e40c9baa5822345f8dd6f | EXP-0011 | [SpatialNet 尺度校准与波形重建损失联合优化研究](neural/R-4ba6f8e2348e40c9baa5822345f8dd6f_research/README.md) |
-| R-dd11524c6b91492d906f639832f44c2c | EXP-0012 | [6 麦四区拾音基线](neural/R-dd11524c6b91492d906f639832f44c2c_research/repetitions/) |
+| R-dd11524c6b91492d906f639832f44c2c | EXP-0012 | [6 麦四区拾音基线](neural/R-dd11524c6b91492d906f639832f44c2c_research/README.md) |
 
 开发验证见 [开发验证说明](../docs/DEVELOPMENT.md)。应用可用同一目录版本重复启动，编号映射只读。用户编辑和回收记录存于本地运行区。
 

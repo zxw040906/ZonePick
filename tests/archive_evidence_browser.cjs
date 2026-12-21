@@ -21,7 +21,6 @@ const base=process.env.ZONEPICK_URL||'http://127.0.0.1:8022';
       const archive=page.locator('#experiment-files');
       await page.goto(base+'/experiments?tab=files&id='+id('EXP-0012'));
       await archive.waitFor();
-      if(!await page.locator('#filter-id').isVisible())await page.locator('#toggle-catalog').click();
       if(!(await page.locator('#filter-id').isVisible())) await page.locator('#toggle-catalog').click();
       await page.locator('#filter-id').fill('6 麦四区拾音基线');
       assert.equal(await page.locator('#experiment-list .experiment-card').count(),1);
@@ -52,6 +51,17 @@ const base=process.env.ZONEPICK_URL||'http://127.0.0.1:8022';
       await page.route('**/api/v2/experiment-evaluations?*',url=>url.fulfill({status:503,json:{error:'服务暂不可用'}}),{times:1});
       await load.click();
       await results.getByText(/读取失败/).waitFor();
+      await load.click();
+      await results.locator('.evidence-run').first().waitFor();
+      assert.equal(await results.locator('.evidence-run').count(),2);
+      for(const count of [6,8]){
+        const evaluation=results.locator('.evidence-run').filter({hasText:`${count} 麦`});
+        await evaluation.locator('summary').click();
+        assert.match(await evaluation.innerText(),/验证集 · 12 场景 · 修订 1/);
+        assert.match(await evaluation.innerText(),/physical-M0-reverberant-v1/);
+        assert.match(await evaluation.innerText(),/val-000000 \/ val-000011/);
+      }
+      await page.route('**/api/v2/experiment-evaluations?*',route=>route.fulfill({json:{records:[]}}),{times:1});
       await load.click();
       await results.getByText(/未找到本实验的独立评测修订/).waitFor();
       await page.goto(base+'/experiments?tab=files&id='+id('EXP-0011'));

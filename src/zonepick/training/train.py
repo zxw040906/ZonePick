@@ -13,7 +13,7 @@ from threading import current_thread, main_thread
 from time import perf_counter
 import math
 
-from zonepick.training.config import SPATIALNET_RANDOM_INITIALIZATION, TIMEZONE, run_name
+from zonepick.training.config import SPATIALNET_RANDOM_INITIALIZATION, TIMEZONE, run_name, step_budget
 
 import numpy as np
 import torch
@@ -281,7 +281,8 @@ def _train(dataset, mic_count, steps, batch_size, workers, width, seed, device,
     requested_steps = steps
     if epochs is not None:
         per_rank = math.ceil(len(train_set) / world)
-        steps = min(steps, epochs * math.ceil(per_rank / batch_size) - consumed // batch_size)
+        steps = step_budget(steps, epochs, math.ceil(per_rank / batch_size), batch_size,
+                            epoch=epoch, consumed=consumed)
     validation_count = min(len(val_set), validation_samples or validation_batches * batch_size)
     validation_indices = (val_set.validation_indices(validation_count) if validation_samples is not None
                           else list(range(validation_count)))
