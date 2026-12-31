@@ -8,7 +8,8 @@ import h5py
 from zonepick.datasets.generate import digest, dump
 from zonepick.evaluation.incremental import METRICS, condition, prediction_keys
 from zonepick.experiments.evaluations import EvaluationArchive, evaluation_id
-from zonepick.simulation.car_geometry import load_car_geometry
+from zonepick.regions.car_zones import ZONE_ORDER
+from zonepick.simulation.car_geometry import LAYOUT_SIZES, load_car_geometry
 from zonepick.training.config import SPATIALNET_RANDOM_INITIALIZATION
 from zonepick.workbench.evaluations import available_snapshots, build_plan, _metric_versions
 from zonepick.workbench.jobs import local_child, lock, read
@@ -22,11 +23,17 @@ ARRAY_FIELDS = ("mic_count", "channel_ids")
 
 def shared_m0_layout(identity):
     mic = identity["mic_count"]
-    if mic not in (6, 8) or identity["reference"] != "physical-M0-reverberant-v1":
+    if mic not in LAYOUT_SIZES or identity["reference"] != "physical-M0-reverberant-v1":
         return False
-    layout = load_car_geometry().layout(mic)
-    return (list(layout.channel_ids) == identity["channel_ids"]
-            and layout.channel_ids[layout.reference_channel] == "M0")
+    # The frozen target is the M0 source image for every array. The two-mic
+    # layout uses M9 as its algorithm input reference and aligns classical output to M0.
+    return list(load_car_geometry().layout(mic).channel_ids) == identity["channel_ids"]
+
+
+def training_controls(plan):
+    # Initial validation logs a readout with an independent loader and save=False.
+    # Keep it in the plan for provenance, outside the training equivalence check.
+    return {key: value for key, value in plan["training_conditions"].items() if key != "validate_initial"}
 
 
 def cross_array_checks(plans):
@@ -42,7 +49,8 @@ def cross_array_checks(plans):
             for identity in identities),
         "same_random_training": all(
             plan["step"] == reference["step"]
-            and plan["training_conditions"] == reference["training_conditions"]
+            and (plan["role"] == "best") == (reference["role"] == "best")
+            and training_controls(plan) == training_controls(reference)
             and plan["training_conditions"]["initialization"] == SPATIALNET_RANDOM_INITIALIZATION
             for plan in plans),
         "matched_output": all(
@@ -101,6 +109,7 @@ def preview(jobs, request):
              for key in ("split", "start", "limit", "metrics")}
     force = request.get("force", False)
     items, plans, seen = [], [], set()
+    snapshots = {}
     for model in models:
         source = model.get("experiment", owner)
         variant = None
@@ -120,6 +129,11 @@ def preview(jobs, request):
                     raise ValueError("登记方案的实际参数已变化")
             if fixed_step is not None and source == owner and plan["step"] != fixed_step:
                 raise ValueError(f"此对照需要 {fixed_step} 步检查点")
+            if source not in snapshots:
+                snapshots[source] = {(row["stage"], row["role"]): row for row in available_snapshots(jobs, source)}
+            snapshot = snapshots[source].get((model["stage"], model["role"]))
+            if snapshot is None or snapshot["sha256"] != plan["identity"]["weight_sha256"]:
+                raise ValueError("阶段记录或权重摘要已变化，请重新预览")
         except (KeyError, OSError, ValueError, RuntimeError) as error:
             items.append(dict(model=model, error=str(error)))
             continue
@@ -136,7 +150,9 @@ def preview(jobs, request):
         cached = sum((jobs.root / "web-v2-preview" / (sha256(
             f"{key}:{scene}:{identity['mic_count']}".encode()).hexdigest()+".npy")).is_file()
                      for scene in identity["scene_ids"])
-        item = dict(model=dict(model, group_id=plan["group_id"]), source=source, checkpoint=plan["checkpoint_id"],
+        item = dict(group_name=snapshot["group_name"], training_budget=dict(step=snapshot["end_step"], epoch=snapshot["epoch"]),
+                    architecture=identity["model"], training_monitoring=plan["training_conditions"]["validate_initial"],
+                    model=dict(model, group_id=plan["group_id"]), source=source, checkpoint=plan["checkpoint_id"],
                     mic_count=identity["mic_count"], channel_ids=identity["channel_ids"],
                     step=plan["step"], series_id=plan["series_id"], l1_weight=plan["l1_weight"],
                     output_mode=plan["output_mode"], processing=processing(identity), variant=variant, execution_options=output,
@@ -184,7 +200,26 @@ def preview(jobs, request):
     if workflow:
         material.update(workflow=workflow, fixed_step=fixed_step,
                         objects=[item["model"].get("variant_id") for item in items])
-    return material | dict(items=items, can_submit=can_submit, preview_digest=digest(material))
+    diagnostics = {}
+    if plans:
+        for key in CONTROLS:
+            diagnostics[key] = [plan["identity"][key] for plan in plans]
+        diagnostics.update(
+            zone_order=list(ZONE_ORDER),
+            architecture=[plan["identity"]["model"] for plan in plans],
+            step=[plan["step"] for plan in plans],
+            group=[plan["group_id"] for plan in plans],
+            output=[processing(plan["identity"]) for plan in plans],
+            checkpoint_role=[plan["role"] for plan in plans],
+            same_random_training=[training_controls(plan) for plan in plans],
+            physical_M0_layout=[dict(reference=p["identity"]["reference"], channels=p["identity"]["channel_ids"])
+                                for p in plans],
+            same_spatialnet=[p["identity"]["model"] for p in plans],
+            matched_output=[dict(mode=p["output_mode"], **processing(p["identity"])) for p in plans])
+        if profile:
+            diagnostics["saved_protocol"] = [profile["protocol"], same]
+    return material | dict(items=items, diagnostics=diagnostics, can_submit=can_submit,
+                           preview_digest=digest(material))
 
 
 def scene_labels(jobs, protocol):

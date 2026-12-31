@@ -18,7 +18,7 @@ from zonepick.workbench import evaluations
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def stages(wb, *, spatial=False):
+def stages(wb, *, spatial=False, mic=6, mismatched_weights=False):
     compatible = {"dataset_version": "pilot_v2", "split_hash": "a" * 64}
     model = {"name": "neural_baseline_v0", "mic_count": 8}
     torch.manual_seed(28)
@@ -28,7 +28,7 @@ def stages(wb, *, spatial=False):
     for step in (100, 400):
         run = f"stage-{step}"
         if spatial:
-            model = dict(name="spatialnet_small", mic_count=8 if step == 100 else 6)
+            model = dict(name="spatialnet_small", mic_count=8 if step == 100 else mic)
             from zonepick.training.config import SPATIALNET_RANDOM_INITIALIZATION
 
             conditions = dict(step=100, initialization=SPATIALNET_RANDOM_INITIALIZATION,
@@ -37,7 +37,7 @@ def stages(wb, *, spatial=False):
             conditions = {}
         check = wb.project / "checkpoints" / run / "best.pt"
         check.parent.mkdir(parents=True)
-        torch.save(dict(model=build_model(**model).state_dict(), model_config=model,
+        torch.save(dict(model=build_model(**(model | {"mic_count": 6 if model["mic_count"] == 8 else 8} if mismatched_weights else model)).state_dict(), model_config=model,
                         compatibility=compatible, **conditions), check)
         sha = hashlib.sha256(check.read_bytes()).hexdigest()
         latest = check.with_name("latest.pt")
@@ -53,7 +53,7 @@ def stages(wb, *, spatial=False):
                     environment={"device":"cpu"}, training_steps=step, splits={"val":4,"test":4},
                     status="completed", development_validation=True)
         dump(directory / "metadata.json", meta)
-        dump(directory / "config.json", compatible)
+        dump(directory / "config.json", compatible | (dict(validate_initial=step == 100) if spatial else {}))
         dump(directory / "statistics.json", dict(start_step=step-1, end_step=step,
             latest_checkpoint_id=f"{run}.latest.pt", latest_checkpoint_sha256=latest_sha))
         seal_run(directory)
@@ -441,6 +441,90 @@ def test_native_cross_array_preview_preserves_saved_scope(tmp_path, monkeypatch)
     assert not rejected["can_submit"]
     assert any(check["field"] == "same_random_training" and not check["allowed"]
                for check in rejected["checks"])
+
+
+@pytest.mark.parametrize("mic", (8, 6))
+def test_paired_arrays_use_shared_target_and_ignore_monitoring(tmp_path, mic):
+    from zonepick.workbench.evaluation_profiles import preview
+
+    wb = fixture_workbench(tmp_path, samples=9600)
+    owner = stages(wb, spatial=True, mic=mic)
+    result = preview(wb.jobs, dict(id=owner, workflow="regular", split="val", start=0,
+                                  limit=1, metrics=[], variables=["mic_count"], models=[
+                                      dict(stage="stage-100", role="latest"),
+                                      dict(stage="stage-400", role="latest")]))
+    assert result["can_submit"]
+    assert [item["training_monitoring"] for item in result["items"]] == [True, False]
+    assert result["diagnostics"]["zone_order"] == ["FL", "FR", "RL", "RR"]
+    assert result["controls"]["reference"] == "physical-M0-reverberant-v1"
+
+
+@pytest.mark.parametrize("mic", (4, 3, 2))
+def test_cross_array_protocol_accepts_registered_layout_independently_of_model_support(mic):
+    from zonepick.simulation.car_geometry import load_car_geometry
+    from zonepick.training.config import SPATIALNET_RANDOM_INITIALIZATION
+    from zonepick.workbench.evaluation_profiles import cross_array_checks
+
+    plans = [dict(role="latest", step=120000, output_mode="deployment",
+                  training_conditions=dict(initialization=SPATIALNET_RANDOM_INITIALIZATION),
+                  identity=dict(mic_count=count, reference="physical-M0-reverberant-v1",
+                                channel_ids=list(load_car_geometry().layout(count).channel_ids),
+                                model=dict(name="spatialnet_small", mic_count=count))) for count in (8, mic)]
+    assert all(check["allowed"] for check in cross_array_checks(plans))
+    plans[1]["identity"]["output_processing"] = {"algorithm": "fixed"}
+    assert not next(c for c in cross_array_checks(plans) if c["field"] == "matched_output")["allowed"]
+
+
+@pytest.mark.parametrize(("field", "invalid"), [
+    ("dataset", "other_v2"), ("reference", "native-M9"),
+    ("scene_ids", ["val-000009"]), ("shard_sha256", {"val-000000": "e"*64})])
+def test_pair_preview_reports_conflicting_field(tmp_path, monkeypatch, field, invalid):
+    from zonepick.workbench import evaluation_profiles as profiles
+
+    wb = fixture_workbench(tmp_path, samples=9600)
+    owner = stages(wb, spatial=True)
+    build_plan = profiles.build_plan
+
+    def different_protocol(jobs, experiment, stage, *args, **kwargs):
+        result = build_plan(jobs, experiment, stage, *args, **kwargs)
+        if stage == "stage-400":
+            result["identity"][field] = invalid
+        return result
+
+    monkeypatch.setattr(profiles, "build_plan", different_protocol)
+    result = profiles.preview(wb.jobs, dict(id=owner, workflow="regular", split="val", start=0,
+                                           limit=1, metrics=[], variables=["mic_count"], models=[
+                                               dict(stage="stage-100", role="latest"),
+                                               dict(stage="stage-400", role="latest")]))
+    assert not result["can_submit"]
+    assert next(check for check in result["checks"] if check["field"] == field)["allowed"] is False
+    assert result["diagnostics"][field][1] == invalid
+
+
+def test_preview_requires_weights_to_match_the_selected_architecture(tmp_path):
+    from zonepick.workbench.evaluation_profiles import preview
+
+    wb = fixture_workbench(tmp_path, samples=9600)
+    owner = stages(wb, spatial=True, mismatched_weights=True)
+    request = dict(id=owner, workflow="regular", split="val", start=0, limit=1, metrics=[])
+    best = preview(wb.jobs, request | dict(models=[dict(stage="stage-100", role="best")]))
+    assert not best["can_submit"]
+    assert "模型结构" in best["items"][0]["error"]
+    final = preview(wb.jobs, request | dict(models=[dict(stage="stage-100", role="latest")]))
+    assert final["can_submit"]
+    assert final["items"][0]["checkpoint"] == "stage-100.latest.pt"
+
+
+def test_preview_blocks_wrong_target_order(trial):
+    wb, experiment = trial
+    path = wb.scenes / "pilot_v2/dataset_info.json"
+    import json
+
+    info = json.loads(path.read_text())
+    info["config"]["zone_order"] = ["FR", "FL", "RL", "RR"]
+    dump(path, info)
+    with pytest.raises(ValueError, match="区域输出顺序"):
+        plan(wb, experiment)
 
 
 def test_training_calibration_gradient_and_deployment_identity(tmp_path):

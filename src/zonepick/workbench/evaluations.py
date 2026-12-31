@@ -20,6 +20,7 @@ def available_snapshots(jobs, experiment):
     if result["experiment"]["status"] == "invalidated":
         return []
     snapshots = []
+    series_ids = None
     archive_root = (jobs.archive / result["experiment"]["result_path"]).resolve()
     repetitions = local_child(archive_root, "repetitions")
     for record in result["runs"]:
@@ -29,6 +30,22 @@ def available_snapshots(jobs, experiment):
         stage = meta["run_id"]
         if jobs.invalidation(stage):
             continue
+        if not stats.get("group_id") and stats.get("latest_checkpoint_sha256"):
+            try:
+                local = jobs.get(stage)
+            except FileNotFoundError:
+                local = {}
+            # Older publication bundles predate local continuation-group links.
+            if (local.get("experiment_id") == experiment and local.get("group_id")
+                    and (local.get("result") or {}).get("latest_checkpoint_sha256")
+                    == stats["latest_checkpoint_sha256"]):
+                from zonepick.workbench.series import training_series
+
+                if series_ids is None:
+                    series_ids = {item["run_id"]: series["id"]
+                                  for series in training_series(jobs, history=False) for item in series["stages"]}
+                stats = stats | dict(group_id=local["group_id"], group_name=local.get("group_name"),
+                                     training_series_id=series_ids.get(stage, stats.get("training_series_id", stage)))
         config_path = local_child(local_child(repetitions, stage), "config.json")
         config = read(config_path) if config_path.is_file() else {}
         train = config.get("train", {})
@@ -51,6 +68,7 @@ def available_snapshots(jobs, experiment):
                                   series_id=stats.get("training_series_id", stage),
                                   l1_weight=train.get("l1_weight"),
                                   training_calibration=train.get("training_calibration"),
+                                  end_step=end_step, epoch=stats.get("epoch"),
                                   step=stats.get("best_checkpoint_step", end_step)
                                   if role == "best" else check.get("step", end_step), role=role,
                                   checkpoint=check["id"], sha256=check["sha256"], exists=usable,
@@ -78,15 +96,23 @@ def build_plan(jobs, experiment, stage, role, split, start, limit, metrics, forc
     path = jobs.checkpoint(snapshot["checkpoint"])
     if expected_sha256 is not None and expected_sha256 != snapshot["sha256"]:
         raise ValueError("检查点内容与阶段摘要不一致")
-    from zonepick.training.train import read_checkpoint
+    from zonepick.training.train import load_model
 
-    state = read_checkpoint(path, expected_sha256=snapshot["sha256"])
+    try:
+        _, state = load_model(path, expected_sha256=snapshot["sha256"], raw=True)
+    except (RuntimeError, TypeError) as error:
+        raise ValueError("检查点权重与自身模型结构不匹配") from error
     dataset, info = jobs.dataset(snapshot["dataset"])
     config = info["config"]
     if any(state["compatibility"].get(key) != config[key] for key in ("dataset_version", "split_hash")):
         raise ValueError("检查点和数据划分不一致")
-    if config["split_hash"] != snapshot["split_hash"] or state["model_config"]["mic_count"] != snapshot["mic"]:
+    architecture = {"name": "neural_baseline_v0"} | state["model_config"]
+    if config["split_hash"] != snapshot["split_hash"] or architecture != snapshot["model_config"]:
         raise ValueError("检查点和阶段配置不一致")
+    from zonepick.regions.car_zones import ZONE_ORDER
+
+    if tuple(config.get("zone_order", ZONE_ORDER)) != ZONE_ORDER:
+        raise ValueError("数据集区域输出顺序必须为 FL、FR、RL、RR")
     available = max(0, config["counts"][split] - start)
     if limit > available:
         raise ValueError(f"请求 {limit} 个场景，起点 {start} 后仅有 {available} 个；请显式调整数量")

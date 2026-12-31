@@ -10,12 +10,19 @@ const metricPresets={basic:[],zones:['output_snr_db'],amplitude:['rms_ratio','rm
 metricPresets.all=optional.map(([key])=>key);
 const reasons = {imported:'历史导入', initial:'首次评测', supplement:'补算指标',
   numeric_drift:'独立数值修订', explicit_repeat:'重新评测'};
-const crossArrayChecks = {
-  physical_M0_layout:'请使用物理 M0 参考及登记的 8／6 MIC 阵列',
-  same_spatialnet:'请使用相同的 SpatialNet-small 主体配置',
-  same_random_training:'请核对随机初始化、训练步数、训练配置及验证条件',
-  matched_output:'请核对输出策略及各检查点的固定增益拟合范围',
+const protocolFields = {
+  dataset:'数据集版本', split_hash:'划分摘要', split:'数据划分', scene_ids:'场景范围',
+  shard_sha256:'声学分片摘要', mic_count:'麦克风数量', channel_ids:'通道布局',
+  reference:'参考语音', alignment:'时间对齐', protocol:'评测协议', sample_rate:'采样率',
+  classical_version:'指标与传统算法实现', architecture:'模型结构', output:'输出与校准策略',
+  step:'检查点步数', group:'实验组', saved_protocol:'已保存评测协议',
+  physical_M0_layout:'物理 M0 目标与登记阵列', same_spatialnet:'SpatialNet-small 主体结构',
+  same_random_training:'训练条件与检查点选择规则', matched_output:'输出策略与增益拟合范围',
 };
+function previewValue(value) {
+  if (Array.isArray(value) && value.length > 12) return `${value[0]} 至 ${value.at(-1)}（${value.length} 项）`;
+  return value == null ? '缺少记录' : typeof value === 'string' ? value : JSON.stringify(value);
+}
 const groupRange = row=>`${row.identity.split} · ${row.identity.scene_ids[0]}–${row.identity.scene_ids.at(-1)} · ${row.identity.scene_ids.length} 场景`;
 const startOf = row=>Number(row.identity.scene_ids[0].split('-').at(-1));
 const keyOf = row=>`${row.stage}:${row.role}`;
@@ -176,7 +183,7 @@ export function evaluationPanel(container, entry, {
     <button type="submit" data-eval-repeat data-eval-step="5">预览重新评测</button>
     </form><p data-eval-hint data-eval-step="3"></p><div data-single-registration data-eval-step="3"></div><details data-eval-batch data-eval-step="3"><summary>同条件批量评测</summary><label>加入模型检查点 <select data-batch-picker></select></label>
     <label>推理对象 <select data-batch-variant></select></label><button type="button" data-batch-add>加入所选对象</button>
-    <div class="toolbar"><label>固定训练步数 <input type="number" data-group-budget min="1" value="1000"></label>
+    <div class="toolbar"><label>固定训练步数 <input type="number" data-group-budget min="1" placeholder="输入累计步数"></label>
     <label>检查点规则 <select data-group-rule><option value="final">该步最终状态</option><option value="best">训练验证最优</option></select></label>
     <button type="button" data-batch-groups>加入勾选组</button>
     <button type="button" data-baseline-add>加入公共 A12000</button>
@@ -188,7 +195,7 @@ export function evaluationPanel(container, entry, {
     <details><summary>允许变化的研究变量</summary>
     <label><input type="checkbox" data-variable="architecture"> 模型结构</label>
     <label><input type="checkbox" data-variable="mic_count"> MIC 与通道布局</label>
-    <p>8／6 MIC 对照要求相同的随机初始化规则、训练条件、步数及输出策略。各组固定增益使用同一训练场景范围分别拟合。</p></details>
+    <p>跨麦数对照要求相同的随机初始化规则、训练条件、实际步数及输出策略。各组固定增益使用同一训练场景范围分别拟合。</p></details>
     <div data-group-picks></div><p data-batch-count class="muted"></p><ul data-batch-models></ul>
     <button type="button" data-clear-batch>清空对照对象</button></details>
       <button type="button" data-batch-start data-eval-step="5">预览对照评测</button>
@@ -370,7 +377,23 @@ export function evaluationPanel(container, entry, {
     if(generation!==previewGeneration||!container.isConnected)return;
     showStep(5);
     const actual=result.controls;
-    const blocked=result.checks.filter(check=>!check.allowed && crossArrayChecks[check.field]);
+    const label=item=>item.model.display||groupNames.get(item.model.group_id)||item.group_name||item.checkpoint||item.model.stage;
+    const compared=result.items.filter(item=>!item.error);
+    const blocked=result.checks.filter(check=>!check.allowed);
+    const allowed=result.checks.filter(check=>check.allowed&&!check.equal);
+    const diagnostic=result.diagnostics||{};
+    const describe=check=>{
+      let values=diagnostic[check.field]||[];
+      if(check.field==='same_random_training'){
+        const keys=Object.keys(values[0]||{}).filter(key=>new Set(values.map(value=>JSON.stringify(value[key]))).size>1);
+        values=values.map((value,index)=>Object.fromEntries([
+          ['检查点规则',checkpointRole(diagnostic.checkpoint_role[index])],['实际步数',diagnostic.step[index]],
+          ...keys.map(key=>[key,value[key]]),
+        ]));
+      }
+      const detail=values.map((value,index)=>`${check.field==='saved_protocol'?['保存值','当前值'][index]:label(compared[index])}：${previewValue(value)}`);
+      return `${protocolFields[check.field]||check.field}${detail.length?' · '+detail.join('；'):''}`;
+    };
     const collapsed=models.length-result.items.length;
     const stateLabels={reuse:'已有结果',supplement:'补算指标',derive:'复用原始预测并应用处理',inference:'需要推理',repeat:'显式重新评测'};
     plans.innerHTML=`<section class="panel"><h3>${mechanism()?'科研机制研究':'常规科研评测'} · 提交前核验</h3>
@@ -381,16 +404,22 @@ export function evaluationPanel(container, entry, {
       <p>研究变量 · ${esc(request.variables.map(key=>({group:'实验组',step:'训练步数',output:'输出策略',architecture:'模型结构',mic_count:'MIC 与通道布局'})[key]).join('、'))}</p>
       <p>评价指标 · SI-SDR、SI-SDRi、空区功率${request.metrics.length?'、'+esc(request.metrics.map(key=>optional.find(([id])=>id===key)?.[1]||key).join('、')):''}</p>
       <div class="evaluation-plan-items">${table(result.items.map(item=>({
-        model:item.model.display||groupNames.get(item.model.group_id)||'检查点',
+        model:label(item),
+        architecture:item.architecture?.name==='spatialnet_small'?'SpatialNet-small':item.architecture?.name||'—',
+        budget:item.training_budget?.step==null?'—':`${item.training_budget.epoch??'—'} Epoch · ${item.training_budget.step} 步`,
+        checkpoint:item.error?'—':`${checkpointRole(item.model.role)} · ${item.checkpoint}`,
         array:item.mic_count?`${item.mic_count} MIC · ${item.channel_ids.join(' / ')}`:'—',
         step:item.step??'—', output:item.error?'—':item.output_mode==='deployment'?(item.training_calibration?'完整模型 · 内置固定增益':'完整模型 · 主体网络'):
           item.variant?variantName(item.variant,indexedModels):outputLabel(item.output_mode),
         status:item.error||stateLabels[item.execution],
-      })),[['model','对象'],['array','阵列'],['step','实际步数'],['output','推理对象'],['status','执行方式']])}</div>
+      })),[['model','实验组'],['architecture','模型'],['array','阵列'],['budget','累计训练'],['checkpoint','检查点'],['step','实际步数'],['output','推理与校准'],['status','执行方式']])}</div>
       <details><summary>解析后的协议、数据摘要、完整场景与逐项比较</summary>
-      <pre>${esc(JSON.stringify({protocol:actual,checks:result.checks,scenes:result.scenes,
+      <pre>${esc(JSON.stringify({protocol:actual,checks:result.checks,diagnostic,scenes:result.scenes,
         pipelines:result.items.map(({step,l1_weight,raw_cached,processing,variant})=>({step,l1_weight,raw_cached,processing,variant:variant?.id}))},null,2))}</pre></details>
-      ${blocked.length?`<ul>${blocked.map(check=>`<li>${esc(crossArrayChecks[check.field])}</li>`).join('')}</ul>`:''}
+      ${compared.length?`<p>输出区域 · ${esc((diagnostic.zone_order||[]).join('、'))}</p>`:''}
+      ${allowed.length?`<details><summary>允许的实验差异</summary><ul>${allowed.map(check=>`<li>${esc(describe(check))}</li>`).join('')}</ul></details>`:''}
+      ${new Set(compared.map(item=>item.training_monitoring)).size>1?'<p>训练监控 · 各组续训前验证设置不同。此项只记录监控结果。</p>':''}
+      ${blocked.length?`<h4>阻止提交的条件</h4><ul>${blocked.map(check=>`<li>${esc(describe(check))}</li>`).join('')}</ul>`:''}
       ${needsExisting?'<p role="status">该范围与输出方式暂无评测记录，请选择已有记录或使用单模型评测。</p>'
         : result.can_submit?'<button type="button" class="primary" data-plan-submit>确认并提交</button>':'<p role="status">请先解决不可用项或未声明的条件差异。</p>'}</section>`;
     const button=$('[data-plan-submit]',plans);
@@ -851,13 +880,18 @@ export function evaluationPanel(container, entry, {
     if(!picked.length)throw Error('请先选择实验组。');
     const step=Number(el('[data-group-budget]').value);
     const best=el('[data-group-rule]').value==='best';
+    if(!best&&(!Number.isInteger(step)||step<1))throw Error('请输入共同的检查点步数。');
     return picked.map(groupId=>{
       const group=data.snapshots.filter(row=>row.group_id===groupId&&row.exists);
-      const available=group.filter(row=>best?row.role==='best':row.step===step&&row.role!=='best');
+      let available=group.filter(row=>best?row.role==='best':row.step===step&&row.role!=='best');
       if(new Set(available.map(row=>row.series_id)).size!==1){
         throw Error(`${groupNames.get(groupId)} 缺少指定步数的唯一训练系列，请手动明确选择检查点。`);
       }
-      if(best&&available.length!==1)throw Error(`${groupNames.get(groupId)} 有多个验证最优候选，请指定训练阶段的检查点。`);
+      if(best){
+        const end=Math.max(...available.map(row=>row.end_step??row.step));
+        available=available.filter(row=>(row.end_step??row.step)===end);
+        if(available.length!==1)throw Error(`${groupNames.get(groupId)} 有多个同预算的验证最优候选，请指定检查点。`);
+      }
       const latest=available.filter(row=>row.role==='latest');
       const chosen=latest.length?latest:available;
       if(new Set(chosen.map(row=>row.sha256)).size!==1)throw Error(`${groupNames.get(groupId)} 有多个该步权重，请明确选择。`);
